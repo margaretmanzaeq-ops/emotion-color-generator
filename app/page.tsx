@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import colorCodebook from "./color-codebook.json";
 
 type ColorEntry = { code: string; label: string; hex: string; metaphor: string };
@@ -52,6 +52,7 @@ function RecordRegister({ bands, recordedAt }: { bands: LayerBand[]; recordedAt:
 export default function Home() {
   const [context, setContext] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("emblem");
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [stateCodes, setStateCodes] = useState(["1.01.02", "1.02.01", "1.03.02"]);
   const [signalCodes, setSignalCodes] = useState(["2.01.01", "2.02.01"]);
   const [emotionCodes, setEmotionCodes] = useState(["3.05.02", "3.05.01"]);
@@ -60,6 +61,7 @@ export default function Home() {
   const [actions, setActions] = useState<Action[]>([{ code: "6.03.01", status: "已完成" }, { code: "6.01.01", status: "计划" }]);
   const [recordedAt, setRecordedAt] = useState<string | null>(null);
   const [notice, setNotice] = useState("已按编号生成六层满填色带");
+  const exportSvgRef = useRef<SVGSVGElement>(null);
 
   const stateByFamily = useMemo(() => new Map(stateCodes.map((code) => [familyOf(code), code])), [stateCodes]);
   const primaryEmotionCode = emotionCodes[0];
@@ -82,6 +84,26 @@ export default function Home() {
   function generate() { markRecordTime(); setNotice(viewMode === "emblem" ? "已生成纯几何编码纹章。" : "已生成纯几何六行略章。"); }
   const exportData = { contextText: context || undefined, recordedAt: recordedAt || undefined, stateCodes, signalCodes, emotions: emotionCodes.map((code, index) => ({ code, role: index === 0 ? "primary" : "additional" })), appraisalCodes, needs: needCodes.map((code, index) => ({ code, priority: index + 1 })), actions, visualization: { view: viewMode, layoutVersion: "filled-bands-v1", segmentOrder: "canonical-code", allocation: "equal-share", layoutSignature } };
   async function copyData() { await navigator.clipboard.writeText(JSON.stringify(exportData, null, 2)); setNotice("结构化数据已复制"); }
+  function svgBlob() {
+    const svg = exportSvgRef.current;
+    if (!svg) return null;
+    const source = new XMLSerializer().serializeToString(svg);
+    return new Blob([`<?xml version="1.0" encoding="UTF-8"?>${source}`], { type: "image/svg+xml;charset=utf-8" });
+  }
+  function downloadSvg() {
+    const blob = svgBlob();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob); const link = document.createElement("a");
+    link.href = url; link.download = "emotion-layers-record.svg"; link.click(); URL.revokeObjectURL(url);
+  }
+  function downloadPng() {
+    const blob = svgBlob();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob); const image = new Image();
+    image.onload = () => { const canvas = document.createElement("canvas"); canvas.width = 2160; canvas.height = 3200; const context2d = canvas.getContext("2d"); if (context2d) { context2d.fillStyle = "#f4f5f1"; context2d.fillRect(0, 0, canvas.width, canvas.height); context2d.drawImage(image, 0, 0, canvas.width, canvas.height); const link = document.createElement("a"); link.href = canvas.toDataURL("image/png"); link.download = "emotion-layers-record.png"; link.click(); } URL.revokeObjectURL(url); };
+    image.src = url;
+  }
+  useEffect(() => { const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setIsExportOpen(false); }; window.addEventListener("keydown", onKeyDown); return () => window.removeEventListener("keydown", onKeyDown); }, []);
 
   return <main className="appShell">
     <header className="topBar"><div><p className="eyebrow">Emotion Layers / v0.3</p><h1>情绪图层 色彩生成器</h1></div><div className="topActions"><button className="quietButton" type="button" onClick={reset}>清空</button><button className="primaryButton" type="button" onClick={generate}>生成图层</button></div></header>
@@ -99,10 +121,11 @@ export default function Home() {
       </aside>
       <section className="resultPanel" aria-label="色层生成结果">
         <div className="resultHeader"><div><p className="eyebrow">Filled Bands / v1</p><h2>本次情绪图层</h2></div><span className="recordLabel">手动组合 / 不作诊断</span></div>
-        <div className="viewSwitch" role="group" aria-label="呈现模式"><button className={viewMode === "emblem" ? "viewSwitchActive" : ""} type="button" onClick={() => setViewMode("emblem")} aria-pressed={viewMode === "emblem"}>纹章</button><button className={viewMode === "badge" ? "viewSwitchActive" : ""} type="button" onClick={() => setViewMode("badge")} aria-pressed={viewMode === "badge"}>略章</button></div>
+        <div className="resultActions"><div className="viewSwitch" role="group" aria-label="呈现模式"><button className={viewMode === "emblem" ? "viewSwitchActive" : ""} type="button" onClick={() => setViewMode("emblem")} aria-pressed={viewMode === "emblem"}>纹章</button><button className={viewMode === "badge" ? "viewSwitchActive" : ""} type="button" onClick={() => setViewMode("badge")} aria-pressed={viewMode === "badge"}>略章</button></div><button className="quietButton exportButton" type="button" onClick={() => setIsExportOpen(true)}>查看大图</button></div>
         {viewMode === "emblem" && <section className="filledCard emblemCard" aria-label="纯几何编码纹章"><div className="compositionHeading"><div><span className="smallLabel">Code emblem</span><h3>编码纹章</h3></div><p>核心不含文字或符号</p></div><div className="emblemStage"><div className="emblemCore"><svg className="emblemMap" viewBox="0 0 400 400" role="img" aria-label="由六层颜色构成的纯几何纹章"><title>纯几何编码纹章</title>{bands.map((band, index) => { const outer = 192 - index * 28; const inner = outer - 22; const share = 360 / band.segments.length; const phase = index % 2 === 0 ? 0 : 15; return <g key={band.layer}>{band.segments.map((segment, segmentIndex) => <path key={segment.code} d={ornamentPath(inner, outer, phase + segmentIndex * share, phase + (segmentIndex + 1) * share)} fill={segment.hex}><title>{`${segment.code} ${segment.label}`}</title></path>)}</g>; })}<polygon className="emblemCenter" points="200,166 229,183 229,217 200,234 171,217 171,183" /></svg></div><RecordRegister bands={bands} recordedAt={recordedAt} /></div></section>}
         {viewMode === "badge" && <section className="filledCard badgeCard" aria-label="纯几何六行略章"><div className="compositionHeading"><div><span className="smallLabel">Six band emblem</span><h3>六行略章</h3></div><p>略章核心不含文字或符号</p></div><div className="badgeStage"><div className="badgeCore" role="img" aria-label="由六行等分颜色色带组成的纯几何略章">{bands.map((band) => <div className="badgeBand" key={band.layer} title={`${band.label}：${band.segments.map((segment) => `${segment.code} ${segment.label}`).join("、")}`}>{band.segments.map((segment) => <i key={segment.code} style={{ backgroundColor: segment.hex }} />)}</div>)}</div><RecordRegister bands={bands} recordedAt={recordedAt} /></div></section>}
         <div className="metadataGrid"><section className="outputSection"><div className="outputHeading"><h3>标记设置</h3><span>不改变色块顺序或面积</span></div><div className="metadataControls"><div><strong>主情绪</strong>{emotionCodes.length ? emotionCodes.map((code) => <button className="markerControl" type="button" key={code} onClick={() => setPrimaryEmotion(code)}>{code === primaryEmotionCode ? "主" : "设主"} {entryByCode.get(code)?.label}</button>) : <span className="emptyText">尚未选择</span>}</div><div><strong>需要优先级</strong>{needCodes.length ? needCodes.map((code, index) => <span className="priorityControl" key={code}><em>P{index + 1}</em>{entryByCode.get(code)?.label}<button type="button" onClick={() => moveNeed(code, -1)} disabled={index === 0} aria-label={`上移 ${entryByCode.get(code)?.label}`}>↑</button><button type="button" onClick={() => moveNeed(code, 1)} disabled={index === needCodes.length - 1} aria-label={`下移 ${entryByCode.get(code)?.label}`}>↓</button></span>) : <span className="emptyText">尚未选择</span>}</div><div><strong>行动状态</strong>{actions.length ? actions.map((action) => <label className="actionControl" key={action.code}>{entryByCode.get(action.code)?.label}<select aria-label={`${entryByCode.get(action.code)?.label} 的执行状态`} value={action.status} onChange={(event) => setActionStatus(action.code, event.target.value as ActionStatus)}>{(["计划", "尝试中", "已完成", "未执行", "待调整"] as const).map((status) => <option key={status}>{status}</option>)}</select></label>) : <span className="emptyText">尚未选择</span>}</div></div></section><section className="outputSection"><div className="outputHeading"><h3>结构化输出</h3><button className="quietButton" type="button" onClick={copyData}>复制 JSON</button></div><pre>{JSON.stringify(exportData, null, 2)}</pre></section></div>
+        {isExportOpen && <div className="exportOverlay" role="dialog" aria-modal="true" aria-label="情绪图层大图预览"><div className="exportDialog"><header><div><span className="smallLabel">Shareable record</span><h3>情绪图层大图</h3></div><div><button className="quietButton" type="button" onClick={downloadSvg}>下载 SVG</button><button className="primaryButton" type="button" onClick={downloadPng}>下载 PNG</button><button className="quietButton" type="button" onClick={() => setIsExportOpen(false)}>关闭</button></div></header><div className="exportCanvas"><svg ref={exportSvgRef} className="exportSheet" viewBox="0 0 1080 1600" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="可下载的情绪图层记录大图"><rect width="1080" height="1600" fill="#f4f5f1" /><path d="M 66 62 H 1014" stroke="#16222a" strokeWidth="3" /><path d="M 66 1518 H 1014" stroke="#16222a" strokeWidth="3" /><text x="68" y="105" fill="#244a54" fontFamily="Georgia, serif" fontSize="40">情绪图层</text><text x="70" y="135" fill="#53686e" fontFamily="Arial, sans-serif" fontSize="16" letterSpacing="3">EMOTION LAYERS / MANUAL RECORD</text><text x="1010" y="111" textAnchor="end" fill="#53686e" fontFamily="Arial, sans-serif" fontSize="17">{recordedAt ?? "尚未生成"}</text><g transform="translate(270 175) scale(1.35)">{bands.map((band, index) => { const outer = 192 - index * 28; const inner = outer - 22; const share = 360 / band.segments.length; const phase = index % 2 === 0 ? 0 : 15; return <g key={band.layer}>{band.segments.map((segment, segmentIndex) => <path key={segment.code} d={ornamentPath(inner, outer, phase + segmentIndex * share, phase + (segmentIndex + 1) * share)} fill={segment.hex} stroke="#16222a" strokeWidth="1.25" strokeLinejoin="bevel" />)}</g>; })}<polygon points="200,166 229,183 229,217 200,234 171,217 171,183" fill="#f9faf7" stroke="#294952" strokeWidth="2" /></g><text x="70" y="785" fill="#244a54" fontFamily="Georgia, serif" fontSize="28">本次编码记录</text>{bands.map((band, index) => { const column = index % 2; const row = Math.floor(index / 2); const x = column === 0 ? 70 : 565; const y = 835 + row * 220; return <g key={band.layer} transform={`translate(${x} ${y})`}><path d="M 0 0 H 445 V 190 H 0 Z" fill="#ffffff" stroke="#aebfbd" strokeWidth="1" /><rect x="0" y="0" width="38" height="38" fill="#214b54" /><text x="19" y="25" textAnchor="middle" fill="#ffffff" fontFamily="Arial, sans-serif" fontSize="16" fontWeight="700">{band.layer}</text><text x="54" y="26" fill="#243c44" fontFamily="Arial, sans-serif" fontSize="19" fontWeight="700">{band.label}</text>{band.segments.map((segment, segmentIndex) => <g key={segment.code} transform={`translate(22 ${58 + segmentIndex * 28})`}><rect width="10" height="18" fill={segment.hex} stroke="#16222a" strokeWidth=".6" /><text x="20" y="14" fill="#354a51" fontFamily="Arial, sans-serif" fontSize="15">{segment.isFallback ? "未记录" : `${segment.code}  ${segment.label}`}{segment.marker ? `  ${segment.marker}` : ""}</text></g>)}</g>; })}</svg></div></div></div>}
       </section>
     </div>
   </main>;
