@@ -1,7 +1,16 @@
 "use client";
 
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { arc } from "d3-shape";
 import colorCodebook from "./color-codebook.json";
+import {
+  LAYOUT_VERSION,
+  canonicalSlot,
+  compareCanonicalCodes,
+  layoutSignature,
+  needSlot,
+  polarPoint,
+} from "./constellation-layout";
 
 type ColorEntry = {
   code: string;
@@ -123,6 +132,15 @@ function optionClass(selected: boolean) {
   return selected ? "option optionSelected" : "option";
 }
 
+function ringPath(innerRadius: number, outerRadius: number, startAngle: number, endAngle: number) {
+  return arc()({
+    innerRadius,
+    outerRadius,
+    startAngle: (startAngle * Math.PI) / 180,
+    endAngle: (endAngle * Math.PI) / 180,
+  }) ?? "";
+}
+
 export default function Home() {
   const [context, setContext] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("layers");
@@ -149,6 +167,18 @@ export default function Home() {
   const actionEntries = actions
     .map((action) => ({ ...action, entry: entryByCode.get(action.code) }))
     .filter((action): action is Action & { entry: ColorEntry } => Boolean(action.entry));
+  const orderedSignals = [...signals].sort((left, right) => compareCanonicalCodes(left.code, right.code));
+  const orderedEmotions = [...emotions].sort((left, right) => compareCanonicalCodes(left.code, right.code));
+  const orderedAppraisals = [...appraisals].sort((left, right) => compareCanonicalCodes(left.code, right.code));
+  const orderedActions = [...actionEntries].sort((left, right) => compareCanonicalCodes(left.code, right.code));
+  const primaryEmotionCode = emotionCodes[0];
+  const constellationSignature = `${layoutSignature([
+    ...signalCodes,
+    ...emotionCodes,
+    ...appraisalCodes,
+    ...needCodes,
+    ...actions.map((action) => action.code),
+  ])};primary:${primaryEmotionCode ?? "none"};needs:${needCodes.join(">")}`;
 
   const energyCode = stateByFamily.get("1.02");
   const clarityCode = stateByFamily.get("1.03");
@@ -245,6 +275,8 @@ export default function Home() {
     actions,
     visualization: {
       view: viewMode,
+      layoutVersion: LAYOUT_VERSION,
+      layoutSignature: constellationSignature,
       spatialGrammar: "body-emotion-meaning-need-action",
     },
   };
@@ -513,65 +545,86 @@ export default function Home() {
               </div>
               <span>同次觉察 / 并列呈现</span>
             </div>
-            <div className="constellationStage">
-              <div className="constellationRegion constellationSignals" aria-label="身体与行为信号">
-                <span className="constellationRegionLabel">身体信号</span>
-                {signals.length ? signals.map((entry, index) => (
-                  <span className={`signalShape signalShape${index % 4}`} key={entry.code}>
-                    <i style={{ backgroundColor: entry.hex }} />
-                    <span>{entry.label}</span>
-                  </span>
-                )) : <span className="constellationEmpty">尚未标记身体信号</span>}
-              </div>
+            <div className="radialStage">
+              <svg className="radialMap" viewBox="-260 -260 520 520" role="img" aria-label="按固定编号槽位排列的情绪同心圆图">
+                <title>情绪同心圆构型</title>
+                <circle className="radialBoundary" r="230" />
+                <circle className="radialGuide" r="181" />
+                <circle className="radialGuide" r="150" />
+                <circle className="radialGuide" r="94" />
+                <circle className="radialGuide" r="58" />
+                <circle className="radialCore" r="17" />
+                <text className="radialCoreLabel" y="4">此刻</text>
 
-              <div className="constellationEmotionField" aria-label="情绪节点">
-                <span className="constellationRegionLabel">情绪</span>
-                {emotions.length ? emotions.map((entry, index) => (
-                  <button
-                    className={`emotionNode emotionNode${index} ${index === 0 ? "emotionNodePrimary" : ""}`}
-                    type="button"
-                    key={entry.code}
-                    onClick={() => setPrimaryEmotion(entry.code)}
-                    style={{ backgroundColor: entry.hex }}
-                  >
-                    <span>{index === 0 ? "主情绪" : "共现"}</span>
-                    <strong>{entry.label}</strong>
+                {orderedAppraisals.map((entry) => {
+                  const slot = canonicalSlot(entry.code);
+                  return <path className="radialAppraisal" d={ringPath(76, 88, slot.angle - 2, slot.angle + 2)} fill={entry.hex} key={entry.code}><title>{`${entry.code} ${entry.label}`}</title></path>;
+                })}
+
+                {orderedSignals.map((entry) => {
+                  const slot = canonicalSlot(entry.code);
+                  return <path className="radialSignal" d={ringPath(163, 181, slot.angle - 2, slot.angle + 2)} fill={entry.hex} key={entry.code}><title>{`${entry.code} ${entry.label}`}</title></path>;
+                })}
+
+                {orderedEmotions.map((entry) => {
+                  const slot = canonicalSlot(entry.code);
+                  const isPrimary = entry.code === primaryEmotionCode;
+                  return (
+                    <g
+                      className="radialEmotion"
+                      role="button"
+                      tabIndex={0}
+                      key={entry.code}
+                      aria-label={`设 ${entry.label} 为主情绪`}
+                      onClick={() => setPrimaryEmotion(entry.code)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") setPrimaryEmotion(entry.code);
+                      }}
+                    >
+                      <path d={ringPath(96, isPrimary ? 151 : 142, slot.angle - 2.2, slot.angle + 2.2)} fill={entry.hex} />
+                      <title>{`${entry.code} ${entry.label}${isPrimary ? "，主情绪" : "，共现情绪"}`}</title>
+                    </g>
+                  );
+                })}
+
+                {needs.map((entry, index) => {
+                  const slot = needSlot(index + 1);
+                  const point = polarPoint(slot.angle, slot.radius);
+                  const size = index === 0 ? 35 : 23;
+                  return (
+                    <g className="radialNeed" transform={`translate(${point.x} ${point.y})`} key={entry.code}>
+                      <polygon points={`${-size * .55},${-size} ${size * .55},${-size} ${size},0 ${size * .55},${size} ${-size * .55},${size} ${-size},0`} fill={entry.hex} />
+                      <text y="4">P{index + 1}</text>
+                      <title>{`P${index + 1} ${entry.code} ${entry.label}`}</title>
+                    </g>
+                  );
+                })}
+
+                {orderedActions.map(({ entry, status }) => {
+                  const slot = canonicalSlot(entry.code);
+                  const point = polarPoint(slot.angle, slot.radius);
+                  return (
+                    <g className="radialAction" transform={`translate(${point.x} ${point.y}) rotate(${slot.angle})`} key={entry.code}>
+                      <path d="M0,-13 L9,7 L0,3 L-9,7 Z" fill={entry.hex} />
+                      <title>{`${entry.code} ${entry.label}，${status}`}</title>
+                    </g>
+                  );
+                })}
+
+                {!orderedEmotions.length && <text className="radialEmpty" y="-6">选择情绪后显示固定扇区</text>}
+              </svg>
+
+              <div className="radialKey" aria-label="构型节点清单">
+                {[...orderedSignals, ...orderedEmotions, ...orderedAppraisals, ...needs, ...orderedActions.map((item) => item.entry)].map((entry) => (
+                  <span className="radialKeyItem" key={entry.code}>
+                    <i style={{ backgroundColor: entry.hex }} />
                     <code>{entry.code}</code>
-                  </button>
-                )) : <span className="constellationEmpty emotionEmpty">选择情绪后，这里会出现可比较的色彩节点。</span>}
-              </div>
-
-              <div className="constellationRegion constellationMeaning" aria-label="情境意义">
-                <span className="constellationRegionLabel">情境意义</span>
-                {appraisals.length ? appraisals.map((entry) => (
-                  <span className="meaningShape" key={entry.code} style={{ borderColor: entry.hex }}>
-                    <i style={{ backgroundColor: entry.hex }} />{entry.label}
-                  </span>
-                )) : <span className="constellationEmpty">尚未添加意义判断</span>}
-              </div>
-
-              <div className="constellationRegion constellationNeeds" aria-label="此刻需要">
-                <span className="constellationRegionLabel">此刻需要</span>
-                {needs.length ? needs.map((entry, index) => (
-                  <span className="needShape" key={entry.code} style={{ borderColor: entry.hex }}>
-                    <i style={{ backgroundColor: entry.hex }} />
-                    <span>P{index + 1} {entry.label}</span>
-                  </span>
-                )) : <span className="constellationEmpty">尚未添加需要</span>}
-              </div>
-
-              <div className="constellationRegion constellationActions" aria-label="回应行动">
-                <span className="constellationRegionLabel">回应行动</span>
-                {actionEntries.length ? actionEntries.map(({ entry, status }) => (
-                  <span className="actionShape" key={entry.code} style={{ borderLeftColor: entry.hex }}>
-                    <i style={{ backgroundColor: entry.hex }} />
                     <span>{entry.label}</span>
-                    <small>{status}</small>
                   </span>
-                )) : <span className="constellationEmpty">尚未添加行动</span>}
+                ))}
               </div>
             </div>
-            <p className="constellationNote">位置区分信息类型；色彩保留编号含义；重叠与邻近仅表示同次觉察中的共现，不表示因果。</p>
+            <p className="constellationNote">{`构型 ${LAYOUT_VERSION}：相同编号、主情绪与优先级会生成相同位置；色彩相近时，以固定扇区、间隙和编号区分。`}</p>
           </section>
 
           <div className="outputGrid">

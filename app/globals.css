@@ -164,6 +164,31 @@ code { color: #64727d; font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monos
 .clarityClouded .emotionNode, .clarityClouded .meaningShape { opacity: .66; }
 .clarityClouded .emotionNode { outline: 1px dashed rgba(255,255,255,.55); outline-offset: -5px; }
 
+.radialStage { display: grid; grid-template-columns: minmax(300px, 1.2fr) minmax(180px, .8fr); align-items: center; gap: 16px; border: 1px solid rgba(76, 94, 104, .28); padding: 13px; background: rgba(255,255,255,.3); }
+.radialMap { display: block; width: 100%; max-width: 500px; margin: 0 auto; overflow: visible; }
+.radialBoundary { fill: rgba(255,255,255,.14); stroke: rgba(57, 75, 85, .42); stroke-width: 1.5; }
+.radialGuide { fill: none; stroke: rgba(57, 75, 85, .2); stroke-width: 1; stroke-dasharray: 2 4; }
+.radialSignal, .radialAppraisal, .radialEmotion path { stroke: rgba(32, 44, 51, .45); stroke-width: 1; }
+.radialAppraisal { stroke-width: .7; }
+.radialEmotion { cursor: pointer; }
+.radialEmotion path { transition: filter .15s ease, stroke-width .15s ease; }
+.radialEmotion:hover path, .radialEmotion:focus path { filter: brightness(1.08); stroke: #1e2a30; stroke-width: 2.5; }
+.radialNeed polygon { stroke: rgba(32, 44, 51, .55); stroke-width: 1.2; }
+.radialNeed text { fill: #fff; font: 700 10px ui-monospace, SFMono-Regular, Menlo, monospace; text-anchor: middle; pointer-events: none; }
+.radialAction path { stroke: rgba(32, 44, 51, .45); stroke-width: 1; }
+.radialCore { fill: #f8f8f4; stroke: #526570; stroke-width: 1.2; }
+.radialCoreLabel { fill: #41515a; font: 700 9px "Microsoft YaHei", "PingFang SC", sans-serif; text-anchor: middle; }
+.radialEmpty { fill: #6d7980; font: 12px "Microsoft YaHei", "PingFang SC", sans-serif; text-anchor: middle; }
+.radialKey { display: grid; gap: 5px; max-height: 385px; overflow: auto; padding-right: 4px; }
+.radialKeyItem { display: grid; grid-template-columns: 7px auto minmax(0, 1fr); align-items: center; gap: 6px; border-bottom: 1px solid rgba(68, 83, 92, .16); padding: 5px 0; color: #445158; font-size: 12px; }
+.radialKeyItem i { width: 7px; height: 18px; }
+.radialKeyItem span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.energyHigh .radialMap { filter: saturate(1.08) brightness(1.04); }
+.energyLow .radialMap { filter: brightness(.92) saturate(.88); }
+.claritySoft .radialEmotion, .claritySoft .radialAppraisal { opacity: .82; }
+.clarityClouded .radialEmotion, .clarityClouded .radialAppraisal { opacity: .66; }
+.clarityClouded .radialEmotion path { stroke-dasharray: 2 2; }
+
 .outputGrid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 20px; margin-top: 20px; }
 .outputSection { border-top: 2px solid #95aeb8; padding-top: 11px; min-width: 0; }
 .outputHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
@@ -195,6 +220,9 @@ pre { max-height: 300px; overflow: auto; margin: 0; padding: 12px; background: #
   .optionGrid, .outputGrid { grid-template-columns: 1fr; }
   .constellationCard { padding: 15px; }
   .constellationHeader { align-items: flex-start; flex-direction: column; }
+  .radialStage { grid-template-columns: 1fr; }
+  .radialMap { max-width: 440px; }
+  .radialKey { max-height: 220px; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
   .constellationStage { grid-template-columns: 1fr; grid-template-rows: auto; min-height: 0; padding: 10px; }
   .constellationSignals, .constellationEmotionField, .constellationMeaning, .constellationNeeds, .constellationActions { grid-column: 1; grid-row: auto; }
   .constellationSignals, .constellationMeaning, .constellationNeeds { min-height: 110px; }
