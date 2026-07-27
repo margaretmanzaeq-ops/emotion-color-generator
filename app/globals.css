@@ -61,43 +61,43 @@ code { color: #5f7078; font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monos
 .viewSwitch button:last-child { border-right: 0; }
 .viewSwitch .viewSwitchActive { background: var(--deep-teal); color: #fff; }
 
-.filledCard { position: relative; border: 1px solid #9aaeb0; padding: 27px; background: #fff; box-shadow: 8px 8px 0 rgba(37, 73, 81, .08); }
+.filledCard { position: relative; border: 1px solid #8ca3a6; padding: clamp(24px, 3vw, 42px); background: #fff; box-shadow: 10px 10px 0 rgba(37, 73, 81, .08); }
 .filledCard::before, .filledCard::after { position: absolute; width: 16px; height: 16px; content: ""; pointer-events: none; }
 .filledCard::before { top: -1px; left: -1px; border-top: 3px solid var(--brass); border-left: 3px solid var(--brass); }
 .filledCard::after { right: -1px; bottom: -1px; border-right: 3px solid var(--brass); border-bottom: 3px solid var(--brass); }
-.compositionHeading { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin-bottom: 24px; }
+.compositionHeading { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin-bottom: 18px; }
 .compositionHeading h3 { margin-top: 5px; font-family: Georgia, "Songti SC", "SimSun", serif; font-size: 22px; font-weight: 600; letter-spacing: .03em; }
 .compositionHeading p { margin: 0; color: #63747c; font-size: 12px; }
 .smallLabel { color: #627279; font: 700 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; }
 
 .badgeCard, .emblemCard { overflow: hidden; }
-.badgeStage, .emblemStage { position: relative; display: grid; grid-template-columns: minmax(300px, .95fr) minmax(270px, 1.05fr); align-items: center; gap: clamp(26px, 4vw, 64px); min-height: 450px; padding: 24px 0 12px; }
+.badgeStage, .emblemStage { position: relative; display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(208px, .55fr); align-items: center; gap: clamp(24px, 3vw, 46px); min-height: clamp(510px, 56vw, 660px); padding: 18px 0 12px; }
 .badgeStage::before, .emblemStage::before { position: absolute; top: 26px; right: 0; left: 0; height: 1px; background: #aebfbd; content: ""; }
 .badgeStage::after, .emblemStage::after { position: absolute; right: 0; bottom: 0; left: 0; height: 9px; border-top: 1px solid #b8c6c4; border-bottom: 2px solid var(--ink); content: ""; }
-.badgeCore { position: relative; display: grid; gap: 11px; align-self: center; padding: 34px 0 35px; }
+.badgeCore { position: relative; display: grid; gap: 15px; width: min(100%, 720px); justify-self: center; align-self: center; padding: 42px 0 43px; }
 .badgeCore::before, .badgeCore::after { position: absolute; left: 0; width: 50%; height: 4px; background: var(--brass); content: ""; }
 .badgeCore::before { top: 17px; }.badgeCore::after { right: 0; bottom: 17px; left: auto; }
-.badgeBand { display: flex; min-height: 46px; overflow: hidden; border: 1px solid rgba(19, 31, 36, .76); box-shadow: 5px 5px 0 rgba(27, 49, 55, .12); }
+.badgeBand { display: flex; min-height: clamp(54px, 7vw, 76px); overflow: hidden; border: 1px solid rgba(19, 31, 36, .82); box-shadow: 7px 7px 0 rgba(27, 49, 55, .13); }
 .badgeBand i { position: relative; display: block; flex: 1 1 0; min-width: 0; border-right: 1px solid rgba(19, 31, 36, .6); }
 .badgeBand i:last-child { border-right: 0; }
 .badgeBand i::after { position: absolute; top: 7px; right: 7px; left: 7px; border-top: 1px solid rgba(255, 255, 255, .46); content: ""; }
 .emblemCard { overflow: hidden; }
-.emblemCore { display: grid; place-items: center; min-width: 0; padding: 9px 0 24px; }
-.emblemMap { display: block; width: min(100%, 430px); overflow: visible; filter: drop-shadow(8px 9px 0 rgba(27, 49, 55, .12)); }
-.emblemMap path { stroke: rgba(19, 31, 36, .72); stroke-width: 1.35; stroke-linejoin: bevel; }
-.emblemCenter { fill: #f9faf7; stroke: #294952; stroke-width: 1.5; }
-.recordRegister { display: grid; align-self: stretch; align-content: center; padding: 24px 0 30px; }
-.recordTime { display: inline-flex; align-items: baseline; gap: 10px; justify-self: start; padding: 0 14px 9px 0; color: #607077; font-size: 10px; }
-.recordTime span { font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; }
-.recordTime strong { color: #38535b; font: 700 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.recordRegisterRow { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; min-height: 55px; border-top: 1px solid #b7c5c5; }
+.emblemCore { display: grid; place-items: center; min-width: 0; padding: 0 0 18px; }
+.emblemMap { display: block; width: min(100%, 630px); overflow: visible; filter: drop-shadow(11px 12px 0 rgba(27, 49, 55, .13)); }
+.emblemMap path { stroke: rgba(19, 31, 36, .8); stroke-width: 1.55; stroke-linejoin: bevel; }
+.emblemCenter { fill: #f9faf7; stroke: #294952; stroke-width: 2; }
+.recordRegister { display: grid; align-self: stretch; align-content: center; max-width: 255px; padding: 24px 0 30px; }
+.recordTime { display: inline-flex; align-items: baseline; gap: 8px; justify-self: start; padding: 0 10px 8px 0; color: #607077; font-size: 9px; }
+.recordTime span { font: 700 8px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; text-transform: uppercase; }
+.recordTime strong { color: #38535b; font: 700 9px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.recordRegisterRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; min-height: 48px; border-top: 1px solid #b7c5c5; }
 .recordRegisterRow:last-child { border-bottom: 1px solid #b7c5c5; }
-.recordRegisterRow > div { display: flex; align-items: center; gap: 9px; border-right: 1px solid #c5d0cf; color: #3c555d; }
-.recordRegisterRow b { display: grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border: 1px solid #789096; color: #244a54; font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.recordRegisterRow strong { font-size: 12px; line-height: 1.35; }
-.recordRegisterRow p { display: flex; flex-wrap: wrap; align-content: center; gap: 5px 9px; margin: 0; padding: 8px 0; color: #354a51; font-size: 11px; line-height: 1.45; }
+.recordRegisterRow > div { display: flex; align-items: center; gap: 7px; border-right: 1px solid #c5d0cf; color: #3c555d; }
+.recordRegisterRow b { display: grid; place-items: center; flex: 0 0 auto; width: 20px; height: 20px; border: 1px solid #789096; color: #244a54; font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.recordRegisterRow strong { font-size: 10px; line-height: 1.35; }
+.recordRegisterRow p { display: flex; flex-wrap: wrap; align-content: center; gap: 4px 7px; margin: 0; padding: 7px 0; color: #354a51; font-size: 9px; line-height: 1.4; }
 .recordRegisterRow p span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.recordRegisterRow p i { display: inline-block; width: 4px; height: 14px; border: 1px solid rgba(17, 29, 34, .48); }
+.recordRegisterRow p i { display: inline-block; width: 3px; height: 12px; border: 1px solid rgba(17, 29, 34, .48); }
 
 .outputHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 11px; }
 .outputHeading h3 { font-family: Georgia, "Songti SC", "SimSun", serif; font-size: 16px; font-weight: 600; }
@@ -117,5 +117,5 @@ code { color: #5f7078; font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monos
 .emptyText { color: #747f87; font-size: 12px; }
 pre { max-height: 300px; overflow: auto; margin: 0; padding: 12px; border-left: 3px solid var(--brass); background: #1c2a30; color: #dce7e8; font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-@media (max-width: 980px) { .appShell { padding: 24px; }.workspace { grid-template-columns: 1fr; }.resultPanel { position: static; padding-left: 0; border-left: 0; }.controlPanel { max-height: none; }.badgeStage, .emblemStage { grid-template-columns: minmax(260px, .8fr) minmax(300px, 1.2fr); gap: 24px; }.metadataGrid { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .appShell { padding: 24px; }.workspace { grid-template-columns: 1fr; }.resultPanel { position: static; padding-left: 0; border-left: 0; }.controlPanel { max-height: none; }.badgeStage, .emblemStage { grid-template-columns: minmax(0, 1.3fr) minmax(190px, .7fr); gap: 22px; min-height: 510px; }.metadataGrid { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .appShell { padding: 18px; }.topBar, .introRow, .resultHeader, .compositionHeading { align-items: flex-start; flex-direction: column; }.viewSwitch { margin-left: 0; }.viewSwitch button { min-width: 72px; }.topActions { width: 100%; }.topActions button { flex: 1; }.introRow { gap: 8px; }.notice { white-space: normal; }.sectionHeading { flex-direction: column; gap: 7px; }.sectionHeading p { text-align: left; max-width: none; }.optionGrid { grid-template-columns: 1fr; }.filledCard { padding: 18px; box-shadow: 4px 4px 0 rgba(37, 73, 81, .08); }.badgeStage, .emblemStage { display: flex; flex-direction: column; align-items: stretch; min-height: 0; gap: 12px; padding-top: 40px; }.emblemCore, .badgeCore { order: 1; padding: 4px 0 20px; }.emblemMap { width: min(100%, 360px); }.recordRegister { order: 2; padding: 12px 0 26px; }.recordRegisterRow { grid-template-columns: 92px minmax(0, 1fr); min-height: 52px; gap: 8px; }.recordRegisterRow > div { gap: 7px; }.recordRegisterRow p { gap: 4px 7px; font-size: 10px; }.badgeCore::before { top: 0; }.badgeCore::after { bottom: 0; }.badgeBand { min-height: 43px; }.metadataControls strong { flex-basis: 100%; } }
