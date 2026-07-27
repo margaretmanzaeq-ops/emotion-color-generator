@@ -143,7 +143,7 @@ function ringPath(innerRadius: number, outerRadius: number, startAngle: number, 
 
 export default function Home() {
   const [context, setContext] = useState("");
-  const [viewMode, setViewMode] = useState<ViewMode>("layers");
+  const [viewMode, setViewMode] = useState<ViewMode>("constellation");
   const [stateCodes, setStateCodes] = useState(["1.01.02", "1.02.01", "1.03.02"]);
   const [signalCodes, setSignalCodes] = useState(["2.01.01", "2.02.01"]);
   const [emotionCodes, setEmotionCodes] = useState(["3.05.02", "3.05.01"]);
@@ -167,12 +167,22 @@ export default function Home() {
   const actionEntries = actions
     .map((action) => ({ ...action, entry: entryByCode.get(action.code) }))
     .filter((action): action is Action & { entry: ColorEntry } => Boolean(action.entry));
+  const orderedStates = [...stateEntries].sort((left, right) => compareCanonicalCodes(left.code, right.code));
   const orderedSignals = [...signals].sort((left, right) => compareCanonicalCodes(left.code, right.code));
   const orderedEmotions = [...emotions].sort((left, right) => compareCanonicalCodes(left.code, right.code));
   const orderedAppraisals = [...appraisals].sort((left, right) => compareCanonicalCodes(left.code, right.code));
   const orderedActions = [...actionEntries].sort((left, right) => compareCanonicalCodes(left.code, right.code));
+  const constellationEntries = [
+    ...orderedStates,
+    ...orderedSignals,
+    ...orderedEmotions,
+    ...orderedAppraisals,
+    ...needs,
+    ...orderedActions.map((item) => item.entry),
+  ];
   const primaryEmotionCode = emotionCodes[0];
   const constellationSignature = `${layoutSignature([
+    ...stateCodes,
     ...signalCodes,
     ...emotionCodes,
     ...appraisalCodes,
@@ -545,30 +555,82 @@ export default function Home() {
               </div>
               <span>同次觉察 / 并列呈现</span>
             </div>
+            <p className="radialCount">{`${constellationEntries.length} 个构型元素 / ${emotions.length} 个情绪节点`}</p>
             <div className="radialStage">
               <svg className="radialMap" viewBox="-260 -260 520 520" role="img" aria-label="按固定编号槽位排列的情绪同心圆图">
                 <title>情绪同心圆构型</title>
-                <circle className="radialBoundary" r="230" />
-                <circle className="radialGuide" r="181" />
-                <circle className="radialGuide" r="150" />
+                <circle className="radialBoundary" r="238" />
+                <circle className="radialAtmosphere" r="218" />
+                <circle className="radialGuide" r="190" />
+                <circle className="radialGuide" r="151" />
                 <circle className="radialGuide" r="94" />
-                <circle className="radialGuide" r="58" />
-                <circle className="radialCore" r="17" />
+                <circle className="radialGuide" r="48" />
+
+                <g className="radialLayerLabels" aria-hidden="true">
+                  <text x="0" y="-226">1 状态</text>
+                  <text x="0" y="-194">2 信号</text>
+                  <text x="0" y="-155">3 情绪</text>
+                  <text x="0" y="-98">4 意义</text>
+                  <text x="0" y="-54">5 需要</text>
+                  <text x="0" y="-34">6 行动</text>
+                </g>
+
+                {constellationEntries.map((entry) => {
+                  const layer = entry.code.split(".")[0];
+                  const slot = layer === "5"
+                    ? needSlot(needCodes.indexOf(entry.code) + 1)
+                    : canonicalSlot(entry.code);
+                  const point = polarPoint(slot.angle, slot.radius);
+                  return <line className={`radialLink radialLink${layer}`} x1="0" y1="0" x2={point.x} y2={point.y} key={`link-${entry.code}`} />;
+                })}
+
+                <circle className="radialCore" r="29" />
                 <text className="radialCoreLabel" y="4">此刻</text>
 
-                {orderedAppraisals.map((entry) => {
+                {orderedStates.map((entry) => {
                   const slot = canonicalSlot(entry.code);
-                  return <path className="radialAppraisal" d={ringPath(76, 88, slot.angle - 2, slot.angle + 2)} fill={entry.hex} key={entry.code}><title>{`${entry.code} ${entry.label}`}</title></path>;
+                  const point = polarPoint(slot.angle, slot.radius);
+                  return (
+                    <g className="radialState" key={entry.code}>
+                      <path d={ringPath(198, 214, slot.angle - 6, slot.angle + 6)} fill={entry.hex} />
+                      <circle cx={point.x} cy={point.y} r="8" fill={entry.hex} />
+                      <text className="radialNodeCode" x={point.x} y={point.y + 3}>{entry.code.split(".")[2]}</text>
+                      <title>{`${entry.code} ${entry.label}`}</title>
+                    </g>
+                  );
                 })}
 
                 {orderedSignals.map((entry) => {
                   const slot = canonicalSlot(entry.code);
-                  return <path className="radialSignal" d={ringPath(163, 181, slot.angle - 2, slot.angle + 2)} fill={entry.hex} key={entry.code}><title>{`${entry.code} ${entry.label}`}</title></path>;
+                  const point = polarPoint(slot.angle, slot.radius);
+                  return (
+                    <g className="radialSignal" key={entry.code}>
+                      <path d={ringPath(166, 186, slot.angle - 5, slot.angle + 5)} fill={entry.hex} />
+                      <circle cx={point.x} cy={point.y} r="7" fill={entry.hex} />
+                      <text className="radialNodeCode" x={point.x} y={point.y + 3}>{entry.code.split(".")[2]}</text>
+                      <title>{`${entry.code} ${entry.label}`}</title>
+                    </g>
+                  );
+                })}
+
+                {orderedAppraisals.map((entry) => {
+                  const slot = canonicalSlot(entry.code);
+                  const point = polarPoint(slot.angle, slot.radius);
+                  return (
+                    <g className="radialAppraisal" key={entry.code}>
+                      <path d={ringPath(67, 82, slot.angle - 5, slot.angle + 5)} fill={entry.hex} />
+                      <circle cx={point.x} cy={point.y} r="6" fill={entry.hex} />
+                      <text className="radialNodeCode" x={point.x} y={point.y + 3}>{entry.code.split(".")[2]}</text>
+                      <title>{`${entry.code} ${entry.label}`}</title>
+                    </g>
+                  );
                 })}
 
                 {orderedEmotions.map((entry) => {
                   const slot = canonicalSlot(entry.code);
                   const isPrimary = entry.code === primaryEmotionCode;
+                  const point = polarPoint(slot.angle, slot.radius);
+                  const size = isPrimary ? 17 : 12;
                   return (
                     <g
                       className="radialEmotion"
@@ -581,7 +643,9 @@ export default function Home() {
                         if (event.key === "Enter" || event.key === " ") setPrimaryEmotion(entry.code);
                       }}
                     >
-                      <path d={ringPath(96, isPrimary ? 151 : 142, slot.angle - 2.2, slot.angle + 2.2)} fill={entry.hex} />
+                      <path className="radialEmotionBand" d={ringPath(95, isPrimary ? 154 : 146, slot.angle - 4.5, slot.angle + 4.5)} fill={entry.hex} />
+                      <circle cx={point.x} cy={point.y} r={size} fill={entry.hex} />
+                      <text className="radialNodeCode" x={point.x} y={point.y + 3}>{entry.code.split(".")[2]}</text>
                       <title>{`${entry.code} ${entry.label}${isPrimary ? "，主情绪" : "，共现情绪"}`}</title>
                     </g>
                   );
@@ -590,7 +654,7 @@ export default function Home() {
                 {needs.map((entry, index) => {
                   const slot = needSlot(index + 1);
                   const point = polarPoint(slot.angle, slot.radius);
-                  const size = index === 0 ? 35 : 23;
+                  const size = index === 0 ? 29 : 24;
                   return (
                     <g className="radialNeed" transform={`translate(${point.x} ${point.y})`} key={entry.code}>
                       <polygon points={`${-size * .55},${-size} ${size * .55},${-size} ${size},0 ${size * .55},${size} ${-size * .55},${size} ${-size},0`} fill={entry.hex} />
@@ -615,7 +679,7 @@ export default function Home() {
               </svg>
 
               <div className="radialKey" aria-label="构型节点清单">
-                {[...orderedSignals, ...orderedEmotions, ...orderedAppraisals, ...needs, ...orderedActions.map((item) => item.entry)].map((entry) => (
+                {constellationEntries.map((entry) => (
                   <span className="radialKeyItem" key={entry.code}>
                     <i style={{ backgroundColor: entry.hex }} />
                     <code>{entry.code}</code>
