@@ -25,6 +25,8 @@ type Preset = {
   actions: Action[];
 };
 
+type ViewMode = "layers" | "constellation";
+
 const entries = colorCodebook.entries as ColorEntry[];
 const entryByCode = new Map(entries.map((entry) => [entry.code, entry]));
 
@@ -123,6 +125,7 @@ function optionClass(selected: boolean) {
 
 export default function Home() {
   const [context, setContext] = useState("");
+  const [viewMode, setViewMode] = useState<ViewMode>("layers");
   const [stateCodes, setStateCodes] = useState(["1.01.02", "1.02.01", "1.03.02"]);
   const [signalCodes, setSignalCodes] = useState(["2.01.01", "2.02.01"]);
   const [emotionCodes, setEmotionCodes] = useState(["3.05.02", "3.05.01"]);
@@ -225,7 +228,11 @@ export default function Home() {
   }
 
   function generate() {
-    setNotice(`已生成 ${emotions.length || 0} 条情绪色带、${needs.length || 0} 条需要色带`);
+    setNotice(
+      viewMode === "constellation"
+        ? `已生成 ${emotions.length || 0} 个情绪节点的构型图。`
+        : `已生成 ${emotions.length || 0} 条情绪色带、${needs.length || 0} 条需要色带。`,
+    );
   }
 
   const exportData = {
@@ -236,6 +243,10 @@ export default function Home() {
     appraisalCodes,
     needs: needCodes.map((code, index) => ({ code, priority: index + 1 })),
     actions,
+    visualization: {
+      view: viewMode,
+      spatialGrammar: "body-emotion-meaning-need-action",
+    },
   };
 
   async function copyData() {
@@ -415,7 +426,26 @@ export default function Home() {
             <span className="recordLabel">手动组合 / 不作诊断</span>
           </div>
 
-          <div className={`layerCard ${energyClass} ${clarityClass}`} style={{ backgroundColor: adjustHex(atmosphere, 53) }}>
+          <div className="viewSwitch" role="group" aria-label="呈现模式">
+            <button
+              className={viewMode === "layers" ? "viewSwitchActive" : ""}
+              type="button"
+              onClick={() => setViewMode("layers")}
+              aria-pressed={viewMode === "layers"}
+            >
+              色层
+            </button>
+            <button
+              className={viewMode === "constellation" ? "viewSwitchActive" : ""}
+              type="button"
+              onClick={() => setViewMode("constellation")}
+              aria-pressed={viewMode === "constellation"}
+            >
+              情绪构型
+            </button>
+          </div>
+
+          <div className={`layerCard ${energyClass} ${clarityClass} ${viewMode === "layers" ? "viewActive" : "viewHidden"}`} style={{ backgroundColor: adjustHex(atmosphere, 53) }}>
             <div className="layerCardHeader">
               <div><span className="smallLabel">整体状态</span><strong>{stateEntries.map((entry) => entry.label).join(" · ") || "尚未选择"}</strong></div>
               <div className="atmosphereSwatches">
@@ -474,6 +504,75 @@ export default function Home() {
               )) : <span className="emptyText">行动不影响情绪的真假，只记录你愿意尝试什么。</span>}
             </div>
           </div>
+
+          <section className={`constellationCard ${energyClass} ${clarityClass} ${viewMode === "constellation" ? "viewActive" : "viewHidden"}`} style={{ backgroundColor: adjustHex(atmosphere, 58) }} aria-label="情绪构型图">
+            <div className="constellationHeader">
+              <div>
+                <span className="smallLabel">Spatial composition</span>
+                <h3>情绪构型</h3>
+              </div>
+              <span>同次觉察 / 并列呈现</span>
+            </div>
+            <div className="constellationStage">
+              <div className="constellationRegion constellationSignals" aria-label="身体与行为信号">
+                <span className="constellationRegionLabel">身体信号</span>
+                {signals.length ? signals.map((entry, index) => (
+                  <span className={`signalShape signalShape${index % 4}`} key={entry.code}>
+                    <i style={{ backgroundColor: entry.hex }} />
+                    <span>{entry.label}</span>
+                  </span>
+                )) : <span className="constellationEmpty">尚未标记身体信号</span>}
+              </div>
+
+              <div className="constellationEmotionField" aria-label="情绪节点">
+                <span className="constellationRegionLabel">情绪</span>
+                {emotions.length ? emotions.map((entry, index) => (
+                  <button
+                    className={`emotionNode emotionNode${index} ${index === 0 ? "emotionNodePrimary" : ""}`}
+                    type="button"
+                    key={entry.code}
+                    onClick={() => setPrimaryEmotion(entry.code)}
+                    style={{ backgroundColor: entry.hex }}
+                  >
+                    <span>{index === 0 ? "主情绪" : "共现"}</span>
+                    <strong>{entry.label}</strong>
+                    <code>{entry.code}</code>
+                  </button>
+                )) : <span className="constellationEmpty emotionEmpty">选择情绪后，这里会出现可比较的色彩节点。</span>}
+              </div>
+
+              <div className="constellationRegion constellationMeaning" aria-label="情境意义">
+                <span className="constellationRegionLabel">情境意义</span>
+                {appraisals.length ? appraisals.map((entry) => (
+                  <span className="meaningShape" key={entry.code} style={{ borderColor: entry.hex }}>
+                    <i style={{ backgroundColor: entry.hex }} />{entry.label}
+                  </span>
+                )) : <span className="constellationEmpty">尚未添加意义判断</span>}
+              </div>
+
+              <div className="constellationRegion constellationNeeds" aria-label="此刻需要">
+                <span className="constellationRegionLabel">此刻需要</span>
+                {needs.length ? needs.map((entry, index) => (
+                  <span className="needShape" key={entry.code} style={{ borderColor: entry.hex }}>
+                    <i style={{ backgroundColor: entry.hex }} />
+                    <span>P{index + 1} {entry.label}</span>
+                  </span>
+                )) : <span className="constellationEmpty">尚未添加需要</span>}
+              </div>
+
+              <div className="constellationRegion constellationActions" aria-label="回应行动">
+                <span className="constellationRegionLabel">回应行动</span>
+                {actionEntries.length ? actionEntries.map(({ entry, status }) => (
+                  <span className="actionShape" key={entry.code} style={{ borderLeftColor: entry.hex }}>
+                    <i style={{ backgroundColor: entry.hex }} />
+                    <span>{entry.label}</span>
+                    <small>{status}</small>
+                  </span>
+                )) : <span className="constellationEmpty">尚未添加行动</span>}
+              </div>
+            </div>
+            <p className="constellationNote">位置区分信息类型；色彩保留编号含义；重叠与邻近仅表示同次觉察中的共现，不表示因果。</p>
+          </section>
 
           <div className="outputGrid">
             <section className="outputSection">
