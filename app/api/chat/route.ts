@@ -177,7 +177,7 @@ const tools = [
     function: {
       name: "record_emotion_clues",
       description:
-        "先从完整对话中提取有证据的体验线索，并按理论信息域检索多个候选编码。此工具只检索、不写入画布；必须在看到候选的官方定义和边界后，再调用 select_theory_codes。",
+        "普通轮次只登记最新用户消息的信息增量，并把不同情境拆开；历史只用于识别延续、对照或修正。阶段整理或结束时才审计完整对话。此工具只检索、不写入画布。",
       parameters: {
         type: "object",
         properties: {
@@ -205,7 +205,7 @@ const tools = [
                 },
                 evidence: {
                   type: "string",
-                  description: "支持该线索的用户原话或忠实缩写，不超过 40 字",
+                  description: "支持该线索的用户原话片段，不超过 40 字；普通轮次必须来自最新用户消息",
                 },
                 certainty: {
                   type: "string",
@@ -241,12 +241,62 @@ const tools = [
                 },
                 evidence: {
                   type: "string",
-                  description: "支持修正的最新用户原话或忠实缩写",
+                  description: "支持修正的最新用户原话片段",
                 },
                 certainty: { type: "string", enum: ["explicit", "tentative"] },
               },
               required: ["layer", "removeCodes", "replacementObservation", "replacementSearchTerms", "evidence", "certainty"],
             },
+          },
+          situationMap: {
+            type: "object",
+            description: "把最新用户表达拆成独立情境，并说明它们的关系；不能把多个事件压成一句泛化情绪。",
+            properties: {
+              episodes: {
+                type: "array",
+                maxItems: 4,
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string", description: "本轮情境标识，例如 episode_1" },
+                    scene: { type: "string", description: "人物、场景或事件的中性短描述" },
+                    evidence: { type: "string", description: "支持该情境的最新用户原话，不超过 60 字" },
+                    affectSignal: { type: "string", description: "用户明确表达的情绪或体验；没有则传空字符串" },
+                    status: {
+                      type: "string",
+                      enum: ["new", "continued", "corrected", "historical_reference"],
+                    },
+                  },
+                  required: ["id", "scene", "evidence", "affectSignal", "status"],
+                },
+              },
+              relation: {
+                type: "string",
+                enum: ["single", "parallel", "contrast", "sequence", "unclear"],
+              },
+              primaryEpisodeId: { type: "string", description: "本轮最有情绪重量的情境；无法判断则传空字符串" },
+              evidenceScope: {
+                type: "string",
+                enum: ["none", "latest_turn", "correction", "historical_reconciliation"],
+              },
+              newEvidence: { type: "boolean" },
+            },
+            required: ["episodes", "relation", "primaryEpisodeId", "evidenceScope", "newEvidence"],
+          },
+          calibration: {
+            type: "object",
+            description: "记录用户对 AI 先前理解或问题的校准。部分同意时必须分别填写接受和拒绝的内容。",
+            properties: {
+              status: {
+                type: "string",
+                enum: ["none", "confirmed", "corrected", "rejected", "already_answered"],
+                description: "确认、纠正、否认，或用户指出这个问题已经回答过",
+              },
+              acceptedClaims: { type: "array", maxItems: 4, items: { type: "string" } },
+              rejectedClaims: { type: "array", maxItems: 4, items: { type: "string" } },
+              evidence: { type: "string", description: "支持校准判断的最新用户原话" },
+            },
+            required: ["status", "acceptedClaims", "rejectedClaims", "evidence"],
           },
           dialogueState: {
             type: "object",
@@ -372,7 +422,7 @@ const tools = [
           },
           note: { type: "string", description: "本轮信息增量的简短说明" },
         },
-        required: ["clues", "revisions", "dialogueState", "processSignals", "formulation", "note"],
+        required: ["clues", "revisions", "situationMap", "calibration", "dialogueState", "processSignals", "formulation", "note"],
       },
     },
   },
@@ -968,6 +1018,13 @@ function evidenceAppearsInUserMessages(evidence: string, messages: ClientMessage
       message.role === "user" &&
       normalizeEvidenceText(message.content).includes(normalizedEvidence),
   );
+}
+
+function evidenceAppearsInLatestUserMessage(evidence: string, messages: ClientMessage[]) {
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === "user");
+  return latestUserMessage
+    ? evidenceAppearsInUserMessages(evidence, [latestUserMessage])
+    : false;
 }
 
 function latestSubstantiveUserMessage(messages: ClientMessage[]) {
@@ -1675,7 +1732,7 @@ function systemPrompt(
 ${modeInstructions}
 
 每轮工作协议：
-1. 每轮先以“观察者”角色调用一次 record_emotion_clues：提取用户证据和候选编码，同时提交 processSignals 与 formulation。观察者不直接写回复；其概念化只是对话者待验证的建议。
+1. 每轮先以“观察者”角色调用一次 record_emotion_clues。普通轮次只登记最新用户消息带来的增量：先拆分 situationMap，再提交 calibration、processSignals、clues 和 formulation；历史消息只能用于判断延续、对照或修正，不能重新包装成新线索。只有阶段整理或结束才审计完整历史。观察者不直接写回复，其概念化只是待验证建议。
 2. 看到候选后，逐项对照官方 definition、boundary 和 layerRule。能够区分时调用 select_theory_codes；不能区分时必须 abstain，并提出一个真正能区分候选的问题。禁止因为候选排第一、名称相近或为了填满画布而选择。
 3. 编码处理完成后，服务端会给出本轮唯一 dialoguePlan。此时切换为“对话者”，只执行该交流动作；不要向用户汇报工具名、阶段或检索分数。
 4. 每条新增、替换或删除都必须有用户原话依据。身体信号、情绪、评价、需要和行动是不同信息域，不能自动互推；已有编码与新证据冲突时才修订。
@@ -1689,7 +1746,7 @@ ${modeInstructions}
 12. 禁止套话式承接，例如“我看见……”“我理解……”“听起来……”“谢谢你愿意分享……”“你的感受很正常……”。第一条消息直接贡献区分、连接、暂时理解、推进焦点或可执行选择之一；只换词复述用户原话不算回应。
 13. 用户一次描述多个情境时，先判断它们是并行、对照、先后还是无关，再完成比较、区分、连接或优先级选择中的一种；禁止逐件复述后只说“我理解”。像真人发消息：正常轮次输出 2 到 4 个短气泡，每个气泡只做一件事，并在气泡之间精确插入 [[BUBBLE]]。阶段/最终整理可用 1 到 3 个气泡。
 14. 语言口语化、简短、有停顿感。少用“梳理、觉察、承接、空间、允许自己”等咨询腔抽象词，除非用户先使用。
-15. AI 自己说过的话永远不是用户证据。只有用户明确确认后，观察者才能把某个 formulation 标为 confirmed。
+15. AI 自己说过的话永远不是用户证据。用户说“只是 B、不是 A”时，calibration 必须分别记录接受 B、拒绝 A；用户说“我不是说了吗”时标记 already_answered，不能把它当成新情绪，也不能再次追问同一焦点。只有用户明确确认后，观察者才能把对应 formulation 标为 confirmed。
 
 ${summaryProtocol}
 
@@ -2374,18 +2431,73 @@ export async function POST(request: Request) {
             conversationState,
             effectiveSessionCommand,
           );
+          const latestUserContent = clientMessages.at(-1)?.content || "";
+          const fullHistoryAudit = summaryRequested;
           turnObservation = sanitizeTurnObservation(
-            { processSignals: args.processSignals, formulation: args.formulation },
+            {
+              processSignals: args.processSignals,
+              situationMap: args.situationMap,
+              calibration: args.calibration,
+              formulation: args.formulation,
+            },
             turnObservation,
           );
-          turnObservation.processEvidence = evidenceAppearsInUserMessages(
+          const evidenceIsInScope = (evidence: string) => fullHistoryAudit
+            ? evidenceAppearsInUserMessages(evidence, clientMessages)
+            : evidenceAppearsInLatestUserMessage(evidence, clientMessages);
+          turnObservation.processEvidence = evidenceIsInScope(
             turnObservation.processEvidence,
-            clientMessages,
           ) ? turnObservation.processEvidence : "";
+          turnObservation.situationMap.episodes = turnObservation.situationMap.episodes.filter(
+            (episode) => evidenceIsInScope(episode.evidence),
+          );
+          const episodeIds = new Set(turnObservation.situationMap.episodes.map((episode) => episode.id));
+          if (!episodeIds.has(turnObservation.situationMap.primaryEpisodeId)) {
+            turnObservation.situationMap.primaryEpisodeId = "";
+          }
+          if (turnObservation.situationMap.episodes.length <= 1) {
+            turnObservation.situationMap.relation = "single";
+          }
+          if (!fullHistoryAudit) {
+            turnObservation.situationMap.evidenceScope = turnObservation.calibration.status === "corrected" ||
+              turnObservation.calibration.status === "rejected"
+                ? "correction"
+                : turnObservation.situationMap.episodes.length ? "latest_turn" : "none";
+            turnObservation.situationMap.newEvidence = turnObservation.situationMap.episodes.some(
+              (episode) => episode.status === "new" || episode.status === "corrected",
+            );
+          }
+          if (!evidenceAppearsInLatestUserMessage(turnObservation.calibration.evidence, clientMessages)) {
+            turnObservation.calibration = {
+              status: "none",
+              acceptedClaims: [],
+              rejectedClaims: [],
+              evidence: "",
+            };
+          } else {
+            turnObservation.calibration.acceptedClaims = turnObservation.calibration.acceptedClaims.filter(
+              (claim) => evidenceAppearsInLatestUserMessage(claim, clientMessages),
+            );
+            turnObservation.calibration.rejectedClaims = turnObservation.calibration.rejectedClaims.filter(
+              (claim) => evidenceAppearsInLatestUserMessage(claim, clientMessages),
+            );
+          }
+          if (turnObservation.calibration.status === "rejected") {
+            turnObservation.formulation.centralPattern = "";
+            turnObservation.formulation.confirmation = "rejected";
+            turnObservation.formulation.confidence = "low";
+          } else if (turnObservation.calibration.status === "corrected") {
+            const acceptedPattern = turnObservation.calibration.acceptedClaims.join("；").trim();
+            turnObservation.formulation.centralPattern = acceptedPattern;
+            turnObservation.formulation.confirmation = acceptedPattern ? "partial" : "rejected";
+            turnObservation.formulation.confidence = acceptedPattern ? "medium" : "low";
+          }
+          turnObservation.correction = turnObservation.calibration.status === "corrected" ||
+            turnObservation.calibration.status === "rejected" ||
+            (turnObservation.correction && Boolean(turnObservation.processEvidence));
           turnObservation.formulation.evidence = turnObservation.formulation.evidence.filter(
             (evidence) => evidenceAppearsInUserMessages(evidence, clientMessages),
           );
-          const latestUserContent = clientMessages.at(-1)?.content || "";
           const confirmsInterpretation = briefConfirmationTurn;
           const previousPattern = previousConversationState.centralPattern.trim();
           const currentPattern = turnObservation.formulation.centralPattern.trim();
@@ -2436,6 +2548,7 @@ export async function POST(request: Request) {
           });
           pendingTheoryClues.clear();
 
+          let ignoredOutOfScopeEvidence = 0;
           const rawClues = Array.isArray(args.clues) ? args.clues.slice(0, 4) : [];
           const additions = rawClues.flatMap((rawClue, index) => {
             if (!rawClue || typeof rawClue !== "object") return [];
@@ -2451,6 +2564,10 @@ export async function POST(request: Request) {
             }
             const observation = clue.observation.trim().slice(0, 160);
             const evidence = clue.evidence.trim().slice(0, 160);
+            if (!evidenceIsInScope(evidence)) {
+              ignoredOutOfScopeEvidence += 1;
+              return [];
+            }
             const searchTerms = stringList(clue.searchTerms, 4);
             const candidates = searchTheoryCodebook(
               clue.layer,
@@ -2496,6 +2613,10 @@ export async function POST(request: Request) {
             const searchTerms = stringList(revision.replacementSearchTerms, 4);
             if (!removeCodes.length && !observation) return [];
             const evidence = revision.evidence.trim().slice(0, 160);
+            if (!evidenceIsInScope(evidence)) {
+              ignoredOutOfScopeEvidence += 1;
+              return [];
+            }
             const candidates = observation
               ? searchTheoryCodebook(revision.layer, [observation, evidence, ...searchTerms], 8)
               : [];
@@ -2524,13 +2645,26 @@ export async function POST(request: Request) {
           traces.push({
             tool: "dialogue_observer",
             label: `观察会话 · ${dialoguePlan.moveLabel}`,
-            detail: `${turnObservation.engagement} · ${turnObservation.boundaryScope} · ${turnObservation.userAgency}`,
+            detail: `${turnObservation.situationMap.episodes.length} 个情境 · ${turnObservation.situationMap.relation} · ${turnObservation.calibration.status}`,
           });
+          if (ignoredOutOfScopeEvidence > 0) {
+            traces.push({
+              tool: "observer_evidence_guard",
+              label: `忽略 ${ignoredOutOfScopeEvidence} 条历史重复线索`,
+              detail: fullHistoryAudit
+                ? "证据没有出现在用户对话中"
+                : "普通轮次只允许最新用户消息产生新增或修订",
+            });
+          }
           result = {
             ontologyVersion,
             principles: ontologyPrinciples,
             dialogueState: conversationState,
             observation: turnObservation,
+            evidencePolicy: {
+              scope: fullHistoryAudit ? "full_history" : "latest_user_turn",
+              ignoredOutOfScopeEvidence,
+            },
             dialoguePlan,
             dialogueInstructions: dialoguePlanPrompt(dialoguePlan, turnObservation),
             clues: allPending.map((clue) => ({

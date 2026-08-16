@@ -487,6 +487,34 @@ test("replaces mechanical empathy templates with a multi-situation contribution"
                 arguments: JSON.stringify({
                   clues: [],
                   revisions: [],
+                  situationMap: {
+                    episodes: [
+                      {
+                        id: "episode_work",
+                        scene: "白天开会",
+                        evidence: "白天开会时我很烦",
+                        affectSignal: "烦",
+                        status: "new",
+                      },
+                      {
+                        id: "episode_home",
+                        scene: "回家处理家事",
+                        evidence: "回家处理家里的事，又觉得很累",
+                        affectSignal: "累",
+                        status: "new",
+                      },
+                    ],
+                    relation: "sequence",
+                    primaryEpisodeId: "episode_home",
+                    evidenceScope: "latest_turn",
+                    newEvidence: true,
+                  },
+                  calibration: {
+                    status: "none",
+                    acceptedClaims: [],
+                    rejectedClaims: [],
+                    evidence: "",
+                  },
                   dialogueState: {
                     stage: "experience",
                     focus: "区分两个情境带来的感受",
@@ -525,6 +553,8 @@ test("replaces mechanical empathy templates with a multi-situation contribution"
     }
     assert.equal(modelCalls, 2);
     const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.observation.situationMap.episodes.length, 2);
+    assert.equal(observerResult.observation.situationMap.relation, "sequence");
     assert.equal(observerResult.dialoguePlan.responseContract.multiSituation, true);
     assert.match(observerResult.dialogueInstructions, /比较、区分、连接或优先级选择/);
     return Response.json({
@@ -554,6 +584,233 @@ test("replaces mechanical empathy templates with a multi-situation contribution"
     assert.doesNotMatch(result.reply, /我看见|我理解/);
     assert.match(result.reply, /几个情境先分开看/);
     assert.ok(result.traces.some((trace) => trace.tool === "dialogue_style_guard"));
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("keeps accepted and rejected parts separate when the user corrects a formulation", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async (_input, init) => {
+    modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    if (modelCalls === 1) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "calibration-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  situationMap: {
+                    episodes: [{
+                      id: "episode_spending",
+                      scene: "投入之后等待结果",
+                      evidence: "花了之后看不到回报",
+                      affectSignal: "担心没有回报",
+                      status: "corrected",
+                    }],
+                    relation: "single",
+                    primaryEpisodeId: "episode_spending",
+                    evidenceScope: "correction",
+                    newEvidence: true,
+                  },
+                  calibration: {
+                    status: "corrected",
+                    acceptedClaims: ["花了之后看不到回报"],
+                    rejectedClaims: ["该不该花"],
+                    evidence: "我真正担心的不是该不该花，而是花了之后看不到回报",
+                  },
+                  dialogueState: {
+                    stage: "experience",
+                    focus: "区分投入顾虑和结果顾虑",
+                    missing: "",
+                    closureReadiness: "exploring",
+                    assessedLayers: ["3", "4"],
+                    unresolvedLayers: [],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "leading",
+                    responseBurden: "low",
+                    handoffToAssistant: false,
+                    correction: true,
+                    evidence: "我真正担心的不是该不该花，而是花了之后看不到回报",
+                  },
+                  formulation: {
+                    centralPattern: "既怕必须投入，又怕投入没有结果",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "high",
+                    confirmation: "confirmed",
+                    evidence: ["我真正担心的不是该不该花，而是花了之后看不到回报"],
+                  },
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    assert.equal(modelCalls, 2);
+    const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.observation.calibration.status, "corrected");
+    assert.deepEqual(observerResult.observation.calibration.acceptedClaims, ["花了之后看不到回报"]);
+    assert.deepEqual(observerResult.observation.calibration.rejectedClaims, ["该不该花"]);
+    assert.equal(observerResult.observation.formulation.centralPattern, "花了之后看不到回报");
+    assert.equal(observerResult.observation.formulation.confirmation, "partial");
+    assert.equal(observerResult.dialoguePlan.move, "clarify");
+    assert.match(observerResult.dialogueInstructions, /不得把两边都说成用户承认了/);
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "该不该花这一层撤回。[[BUBBLE]]现在只保留投入后看不到回报的担心。" } }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "user", content: "我最近一直在考虑要不要投入。" },
+          { role: "assistant", content: "你既怕必须花，又怕花了没有结果。" },
+          { role: "user", content: "我真正担心的不是该不该花，而是花了之后看不到回报。" },
+        ],
+        mode: "assessment",
+      }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("does not re-register historical evidence when the user says a focus was already answered", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async (_input, init) => {
+    modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    if (modelCalls === 1) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "already-answered-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [{
+                    layer: "3",
+                    observation: "围绕汇报结果持续挂念",
+                    searchTerms: ["担心"],
+                    evidence: "昨天我一直担心汇报没有结果",
+                    certainty: "explicit",
+                  }],
+                  revisions: [],
+                  situationMap: {
+                    episodes: [],
+                    relation: "single",
+                    primaryEpisodeId: "",
+                    evidenceScope: "none",
+                    newEvidence: false,
+                  },
+                  calibration: {
+                    status: "already_answered",
+                    acceptedClaims: [],
+                    rejectedClaims: [],
+                    evidence: "我不是又在说担心，只是表示这个问题已经回答过了",
+                  },
+                  dialogueState: {
+                    stage: "experience",
+                    focus: "换到尚未处理的新焦点",
+                    missing: "",
+                    closureReadiness: "exploring",
+                    assessedLayers: ["3"],
+                    unresolvedLayers: [],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "low_bandwidth",
+                    boundaryScope: "probe",
+                    declinedFocus: "重复确认担心",
+                    userAgency: "delegated",
+                    responseBurden: "high",
+                    handoffToAssistant: true,
+                    correction: false,
+                    evidence: "我不是又在说担心，只是表示这个问题已经回答过了",
+                  },
+                  formulation: {
+                    centralPattern: "",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "low",
+                    confirmation: "untested",
+                    evidence: [],
+                  },
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    assert.equal(modelCalls, 2);
+    assert.equal(body.tool_choice, "none");
+    const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.evidencePolicy.scope, "latest_user_turn");
+    assert.equal(observerResult.evidencePolicy.ignoredOutOfScopeEvidence, 1);
+    assert.equal(observerResult.clues.length, 0);
+    assert.equal(observerResult.observation.calibration.status, "already_answered");
+    assert.match(observerResult.dialogueInstructions, /禁止复述答案、重新确认或换词追问/);
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "这个焦点已经回答过，接下来换到尚未处理的部分。" } }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "user", content: "昨天我一直担心汇报没有结果。" },
+          { role: "assistant", content: "你是在担心汇报没有结果吗？" },
+          { role: "user", content: "我不是又在说担心，只是表示这个问题已经回答过了。" },
+        ],
+        mode: "assessment",
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.ok(result.traces.some((trace) => trace.tool === "observer_evidence_guard"));
     assert.equal(modelCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;

@@ -25,6 +25,8 @@ export type TurnObservation = {
   handoffToAssistant: boolean;
   correction: boolean;
   processEvidence: string;
+  situationMap: SituationMap;
+  calibration: TurnCalibration;
   formulation: {
     centralPattern: string;
     innerTension: string;
@@ -34,6 +36,27 @@ export type TurnObservation = {
     confirmation: "untested" | "partial" | "confirmed" | "rejected";
     evidence: string[];
   };
+};
+
+export type SituationMap = {
+  episodes: Array<{
+    id: string;
+    scene: string;
+    evidence: string;
+    affectSignal: string;
+    status: "new" | "continued" | "corrected" | "historical_reference";
+  }>;
+  relation: "single" | "parallel" | "contrast" | "sequence" | "unclear";
+  primaryEpisodeId: string;
+  evidenceScope: "none" | "latest_turn" | "correction" | "historical_reconciliation";
+  newEvidence: boolean;
+};
+
+export type TurnCalibration = {
+  status: "none" | "confirmed" | "corrected" | "rejected" | "already_answered";
+  acceptedClaims: string[];
+  rejectedClaims: string[];
+  evidence: string;
 };
 
 export type DialoguePlan = {
@@ -135,10 +158,18 @@ function detectsMultipleSituations(message: string) {
   return explicitPair || (clauses.length >= 2 && sceneShift);
 }
 
-function responseContract(move: DialogueMove, latestUserMessage: string): ResponseContract {
-  const multiSituation = detectsMultipleSituations(latestUserMessage);
+function responseContract(
+  move: DialogueMove,
+  latestUserMessage: string,
+  observation?: TurnObservation,
+): ResponseContract {
+  const multiSituation = (observation?.situationMap.episodes.length ?? 0) >= 2 ||
+    detectsMultipleSituations(latestUserMessage);
+  const alreadyAnswered = observation?.calibration.status === "already_answered";
   return {
-    requiredContribution: multiSituation
+    requiredContribution: alreadyAnswered
+      ? "用户指出该问题已经回答过：不得再次总结或换词追问，必须承认重复并推进到一个真正不同的焦点"
+      : multiSituation
       ? "用户描述了多个情境：本轮必须完成比较、区分、连接或优先级选择中的至少一种，禁止逐件复述"
       : moveContributions[move],
     multiSituation,
@@ -191,7 +222,7 @@ export function reviewCanvas(
         : canvasItemStatus(canvas[layer]),
     ]),
   ) as Record<LayerId, CanvasLayerStatus>;
-  const meaningfulEvidence = Boolean(
+  const meaningfulEvidence = observation.situationMap.newEvidence || Boolean(
     observation.processEvidence.trim() || observation.formulation.evidence.length,
   );
   const currentThreadStatus: CanvasReview["currentThreadStatus"] =
@@ -304,6 +335,19 @@ export function baselineTurnObservation(
     handoffToAssistant: handoff || topicBoundary,
     correction: false,
     processEvidence: "",
+    situationMap: {
+      episodes: [],
+      relation: "single",
+      primaryEpisodeId: "",
+      evidenceScope: "none",
+      newEvidence: false,
+    },
+    calibration: {
+      status: "none",
+      acceptedClaims: [],
+      rejectedClaims: [],
+      evidence: "",
+    },
     formulation: {
       centralPattern: state.centralPattern,
       innerTension: "",
@@ -324,6 +368,37 @@ export function sanitizeTurnObservation(value: unknown, fallback: TurnObservatio
   const formulation = raw.formulation && typeof raw.formulation === "object"
     ? raw.formulation as Record<string, unknown>
     : {};
+  const situation = raw.situationMap && typeof raw.situationMap === "object"
+    ? raw.situationMap as Record<string, unknown>
+    : {};
+  const calibration = raw.calibration && typeof raw.calibration === "object"
+    ? raw.calibration as Record<string, unknown>
+    : {};
+  const episodes = Array.isArray(situation.episodes)
+    ? situation.episodes.flatMap((value, index) => {
+        if (!value || typeof value !== "object") return [];
+        const episode = value as Record<string, unknown>;
+        const scene = compact(episode.scene, 120);
+        const evidence = compact(episode.evidence, 160);
+        if (!scene || !evidence) return [];
+        return [{
+          id: compact(episode.id, 40) || `episode_${index + 1}`,
+          scene,
+          evidence,
+          affectSignal: compact(episode.affectSignal, 120),
+          status: oneOf(
+            episode.status,
+            ["new", "continued", "corrected", "historical_reference"] as const,
+            "new",
+          ),
+        }];
+      }).slice(0, 4)
+    : fallback.situationMap.episodes;
+  const calibrationStatus = oneOf(
+    calibration.status,
+    ["none", "confirmed", "corrected", "rejected", "already_answered"] as const,
+    fallback.calibration.status,
+  );
   return {
     engagement: oneOf(process.engagement, ["open", "low_bandwidth", "overloaded"] as const, fallback.engagement),
     boundaryScope: oneOf(process.boundaryScope, ["none", "probe", "topic", "session"] as const, fallback.boundaryScope),
@@ -331,8 +406,29 @@ export function sanitizeTurnObservation(value: unknown, fallback: TurnObservatio
     userAgency: oneOf(process.userAgency, ["leading", "shared", "delegated"] as const, fallback.userAgency),
     responseBurden: oneOf(process.responseBurden, ["low", "medium", "high"] as const, fallback.responseBurden),
     handoffToAssistant: process.handoffToAssistant === true || fallback.handoffToAssistant,
-    correction: process.correction === true,
+    correction: process.correction === true || calibrationStatus === "corrected" || calibrationStatus === "rejected",
     processEvidence: compact(process.evidence, 160),
+    situationMap: {
+      episodes,
+      relation: oneOf(
+        situation.relation,
+        ["single", "parallel", "contrast", "sequence", "unclear"] as const,
+        episodes.length > 1 ? "unclear" : fallback.situationMap.relation,
+      ),
+      primaryEpisodeId: compact(situation.primaryEpisodeId, 40),
+      evidenceScope: oneOf(
+        situation.evidenceScope,
+        ["none", "latest_turn", "correction", "historical_reconciliation"] as const,
+        fallback.situationMap.evidenceScope,
+      ),
+      newEvidence: situation.newEvidence === true,
+    },
+    calibration: {
+      status: calibrationStatus,
+      acceptedClaims: stringList(calibration.acceptedClaims),
+      rejectedClaims: stringList(calibration.rejectedClaims),
+      evidence: compact(calibration.evidence, 160),
+    },
     formulation: {
       centralPattern: compact(formulation.centralPattern, 240) || fallback.formulation.centralPattern,
       innerTension: compact(formulation.innerTension, 240),
@@ -383,7 +479,7 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     overrides: Partial<DialoguePlan> = {},
   ) => decoratePlan(plan(move, focus, reason, {
     ...overrides,
-    responseContract: responseContract(move, latestUserMessage),
+    responseContract: responseContract(move, latestUserMessage, observation),
   }), review);
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
   if (summaryRequested) {
@@ -634,6 +730,13 @@ export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObs
 ${planValue.responseContract.multiSituation
   ? "用户包含多个情境。先识别它们的关系，再比较、区分、连接或选择优先焦点；不得把每个情境换词复述一遍。"
   : "回应用户具体内容不等于复述原话；第一条消息必须带来区分、连接、暂时理解、推进焦点或可执行选择中的一种。"}
+情境地图：${JSON.stringify(observation.situationMap)}
+用户校准：${JSON.stringify(observation.calibration)}
+${observation.calibration.status === "already_answered"
+  ? "用户已明确表示这个问题回答过。本轮禁止复述答案、重新确认或换词追问；直接进入一个尚未处理的新焦点。"
+  : observation.calibration.status === "corrected" || observation.calibration.status === "rejected"
+    ? "用户正在修正旧理解。先撤回 rejectedClaims，只保留 acceptedClaims 和最新证据；不得把两边都说成用户承认了。"
+    : "不要把观察者的关系推断写成用户已经确认的事实。"}
 编码—对话关系：${planValue.canvasGuidance.instruction}
 编码审视理由：${planValue.canvasGuidance.reason}
 ${planValue.canvasGuidance.mode === "bridge"
