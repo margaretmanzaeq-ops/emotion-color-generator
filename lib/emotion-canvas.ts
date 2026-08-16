@@ -74,6 +74,13 @@ export type DialogueMove =
   | "clarify"
   | "accompany";
 
+export type DialogueProposition = {
+  id: string;
+  text: string;
+  move: DialogueMove;
+  status: "pending" | "confirmed" | "rejected" | "corrected";
+};
+
 export type ConversationState = {
   stage: ConversationStage;
   focus: string;
@@ -92,9 +99,13 @@ export type ConversationState = {
   formulationStatus: "forming" | "testable" | "confirmed";
   centralPattern: string;
   awaitingResponse: boolean;
+  alreadyAnswered: boolean;
   lastQuestionFocus: string;
   resolvedFocus: string;
   pendingHypothesis: string;
+  awaitingConfirmation: boolean;
+  lastAssistantProposition: DialogueProposition | null;
+  resolvedPropositionIds: string[];
   forbiddenRestatements: string[];
 };
 
@@ -126,9 +137,13 @@ export function createConversationState(): ConversationState {
     formulationStatus: "forming",
     centralPattern: "",
     awaitingResponse: false,
+    alreadyAnswered: false,
     lastQuestionFocus: "",
     resolvedFocus: "",
     pendingHypothesis: "",
+    awaitingConfirmation: false,
+    lastAssistantProposition: null,
+    resolvedPropositionIds: [],
     forbiddenRestatements: [],
   };
 }
@@ -198,6 +213,7 @@ export function sanitizeConversationState(
       ? raw.centralPattern.trim().slice(0, 240)
       : fallback.centralPattern,
     awaitingResponse: raw.awaitingResponse === true,
+    alreadyAnswered: raw.alreadyAnswered === true,
     lastQuestionFocus: typeof raw.lastQuestionFocus === "string"
       ? raw.lastQuestionFocus.trim().slice(0, 180)
       : fallback.lastQuestionFocus,
@@ -207,6 +223,27 @@ export function sanitizeConversationState(
     pendingHypothesis: typeof raw.pendingHypothesis === "string"
       ? raw.pendingHypothesis.trim().slice(0, 240)
       : fallback.pendingHypothesis,
+    awaitingConfirmation: raw.awaitingConfirmation === true,
+    lastAssistantProposition: raw.lastAssistantProposition && typeof raw.lastAssistantProposition === "object"
+      ? (() => {
+          const proposition = raw.lastAssistantProposition as Partial<DialogueProposition>;
+          const move = proposition.move;
+          const validMove = move === "reflect" || move === "deepen" || move === "hypothesize" ||
+            move === "connect" || move === "pivot" || move === "organize" || move === "clarify" ||
+            move === "accompany";
+          const status = proposition.status === "confirmed" || proposition.status === "rejected" ||
+            proposition.status === "corrected" ? proposition.status : "pending";
+          const id = typeof proposition.id === "string" ? proposition.id.trim().slice(0, 80) : "";
+          const text = typeof proposition.text === "string" ? proposition.text.trim().replace(/\s+/g, " ").slice(0, 240) : "";
+          return id && text && validMove ? { id, text, move, status } : null;
+        })()
+      : fallback.lastAssistantProposition,
+    resolvedPropositionIds: Array.isArray(raw.resolvedPropositionIds)
+      ? raw.resolvedPropositionIds
+          .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+          .map((item) => item.trim().slice(0, 80))
+          .slice(-16)
+      : fallback.resolvedPropositionIds,
     forbiddenRestatements: Array.isArray(raw.forbiddenRestatements)
       ? raw.forbiddenRestatements
           .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))

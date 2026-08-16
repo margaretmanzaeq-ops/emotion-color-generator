@@ -3,6 +3,7 @@ import {
   layerIds,
   layerLabels,
   type ConversationState,
+  type DialogueProposition,
   type DialogueMove,
   type EmotionCanvas,
   type LayerId,
@@ -57,6 +58,8 @@ export type TurnCalibration = {
   acceptedClaims: string[];
   rejectedClaims: string[];
   evidence: string;
+  targetPropositionId: string;
+  referential: boolean;
 };
 
 export type DialoguePlan = {
@@ -80,6 +83,7 @@ export type ResponseContract = {
   prohibitedOpenings: string[];
   somaticProbeAllowed: boolean;
   somaticProbeReason: string;
+  allowedProbeLayers: LayerId[];
 };
 
 export type CanvasLayerStatus = "empty" | "tentative" | "supported" | "declined";
@@ -161,6 +165,11 @@ function detectsMultipleSituations(message: string) {
 }
 
 const somaticSignalPattern = /(?:身体|心口|胸口|呼吸|心跳|肩颈|喉咙|胃里|肚子|头皮|手心|发抖|出汗|僵住|发紧|胸闷|疼痛|酸痛|麻木)/;
+const domainSignalPatterns: Partial<Record<LayerId, RegExp>> = {
+  "4": /(?:意味着|说明你|有没有意义|价值判断|怎么看待自己|代表什么)/,
+  "5": /(?:需要什么|想守住|想保护|最在乎|想获得|希望得到|真正需要)/,
+  "6": /(?:下一步.{0,12}(?:做|行动)|打算怎么|准备怎么|怎么回应|采取什么|具体行动)/,
+};
 
 function observationHasSomaticEvidence(latestUserMessage: string, observation?: TurnObservation) {
   const evidence = [
@@ -176,6 +185,7 @@ function responseContract(
   latestUserMessage: string,
   observation?: TurnObservation,
   guidance?: CanvasGuidance,
+  state?: ConversationState,
 ): ResponseContract {
   const multiSituation = (observation?.situationMap.episodes.length ?? 0) >= 2 ||
     detectsMultipleSituations(latestUserMessage);
@@ -186,6 +196,16 @@ function responseContract(
   const intentionalSomaticBridge = observation?.calibration.status === "none" &&
     guidance?.mode === "bridge" && guidance.targetLayer === "2";
   const somaticProbeAllowed = !correction && (hasSomaticEvidence || intentionalSomaticBridge);
+  const allowedProbeLayers = new Set<LayerId>();
+  if (!correction && state) {
+    allowedProbeLayers.add(stageTargetLayer[state.stage]);
+    if (state.stage === "experience") allowedProbeLayers.add("3");
+    if (somaticProbeAllowed) allowedProbeLayers.add("2");
+    if (guidance?.mode === "bridge" && guidance.targetLayer) allowedProbeLayers.add(guidance.targetLayer);
+    for (const [layer, pattern] of Object.entries(domainSignalPatterns) as Array<[LayerId, RegExp]>) {
+      if (pattern.test(latestUserMessage)) allowedProbeLayers.add(layer);
+    }
+  }
   return {
     requiredContribution: alreadyAnswered
       ? "用户指出该问题已经回答过：不得再次总结或换词追问，必须承认重复并推进到一个真正不同的焦点"
@@ -203,6 +223,7 @@ function responseContract(
         : correction
           ? "用户正在纠正理解，本轮只能完成撤回和校准，不能索取身体信息"
           : "当前用户证据和对话计划都没有打开身体体验入口",
+    allowedProbeLayers: [...allowedProbeLayers],
   };
 }
 
@@ -304,7 +325,29 @@ export function reviewCanvas(
   };
 }
 
-function canvasGuidance(review: CanvasReview): CanvasGuidance {
+function bridgeGate(
+  layer: LayerId,
+  review: CanvasReview,
+  state: ConversationState,
+  observation: TurnObservation,
+) {
+  if (review.currentThreadStatus !== "checkpoint") return false;
+  if (observation.correction || observation.calibration.status !== "none") return false;
+  if (state.awaitingResponse && !state.alreadyAnswered) return false;
+
+  const currentTarget = stageTargetLayer[state.stage];
+  const isCurrentDomain = layer === currentTarget || (state.stage === "experience" && layer === "2");
+  if (!isCurrentDomain) return false;
+  if (layer === "5" && state.formulationStatus !== "confirmed") return false;
+  if (layer === "6" && state.stage !== "action") return false;
+  return true;
+}
+
+function canvasGuidance(
+  review: CanvasReview,
+  state: ConversationState,
+  observation: TurnObservation,
+): CanvasGuidance {
   if (review.closureEligible) {
     return {
       mode: "offer_closure",
@@ -314,8 +357,10 @@ function canvasGuidance(review: CanvasReview): CanvasGuidance {
       reason: "六层相关信息已有足够覆盖，核心理解稳定且没有未决层",
     };
   }
-  if (review.currentThreadStatus !== "active") {
-    const gap = review.relevantGaps.find((item) => item.priority !== "low");
+  if (review.currentThreadStatus === "checkpoint") {
+    const gap = review.relevantGaps.find(
+      (item) => item.priority !== "low" && bridgeGate(item.layer, review, state, observation),
+    );
     if (gap) {
       return {
         mode: "bridge",
@@ -331,14 +376,23 @@ function canvasGuidance(review: CanvasReview): CanvasGuidance {
     targetLayer: null,
     targetLabel: "当前项目",
     instruction: "当前对话仍有动力，继续回应正在进行的项目；编码空缺不能单独触发跳题",
-    reason: review.currentThreadStatus === "active" ? "最新一轮仍有实质信息" : "没有足够相关的编码缺口可作为自然桥梁",
+    reason: review.currentThreadStatus === "active"
+      ? "最新一轮仍有实质信息"
+      : review.currentThreadStatus === "stalled"
+        ? "当前轮正在纠错或处理边界，禁止借编码空缺切换领域"
+        : "候选缺口不属于当前阶段，或尚未满足该领域的前置条件",
   };
 }
 
-function decoratePlan(planValue: DialoguePlan, review?: CanvasReview) {
+function decoratePlan(
+  planValue: DialoguePlan,
+  review: CanvasReview | undefined,
+  state: ConversationState,
+  observation: TurnObservation,
+) {
   return {
     ...planValue,
-    canvasGuidance: review ? canvasGuidance(review) : {
+    canvasGuidance: review ? canvasGuidance(review, state, observation) : {
       mode: "stay",
       targetLayer: null,
       targetLabel: "当前项目",
@@ -375,6 +429,8 @@ export function baselineTurnObservation(
       acceptedClaims: [],
       rejectedClaims: [],
       evidence: "",
+      targetPropositionId: "",
+      referential: false,
     },
     formulation: {
       centralPattern: state.centralPattern,
@@ -456,6 +512,8 @@ export function sanitizeTurnObservation(value: unknown, fallback: TurnObservatio
       acceptedClaims: stringList(calibration.acceptedClaims),
       rejectedClaims: stringList(calibration.rejectedClaims),
       evidence: compact(calibration.evidence, 160),
+      targetPropositionId: compact(calibration.targetPropositionId, 80),
+      referential: calibration.referential === true,
     },
     formulation: {
       centralPattern: compact(formulation.centralPattern, 240) || fallback.formulation.centralPattern,
@@ -506,10 +564,10 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     reason: string,
     overrides: Partial<DialoguePlan> = {},
   ) => {
-    const decorated = decoratePlan(plan(move, focus, reason, overrides), review);
+    const decorated = decoratePlan(plan(move, focus, reason, overrides), review, state, observation);
     return {
       ...decorated,
-      responseContract: responseContract(move, latestUserMessage, observation, decorated.canvasGuidance),
+      responseContract: responseContract(move, latestUserMessage, observation, decorated.canvasGuidance, state),
     } satisfies DialoguePlan;
   };
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
@@ -636,6 +694,38 @@ function appendForbiddenRestatements(current: string[], additions: string[]) {
     .slice(-8);
 }
 
+function propositionId(text: string) {
+  const normalized = normalizeForOverlap(text);
+  let hash = 2166136261;
+  for (let index = 0; index < normalized.length; index += 1) {
+    hash ^= normalized.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `prop_${(hash >>> 0).toString(36)}`;
+}
+
+function assistantProposition(
+  planValue: DialoguePlan,
+  replyMessages: string[],
+): DialogueProposition | null {
+  if (planValue.move === "pivot" || planValue.move === "accompany") return null;
+  if (planValue.move === "clarify" && planValue.questionPolicy === "no_question") return null;
+  const generic = /^(?:这一点|下一步|先留在|现在真正需要|当前还没有|不再追|刚才的入口)/;
+  const candidates = replyMessages
+    .flatMap((message) => message.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [message])
+    .map((message) => message.trim())
+    .filter((message) => message.length >= 8 && !/[？?]/.test(message) && !generic.test(message))
+    .sort((left, right) => right.length - left.length);
+  const text = compact(candidates[0], 240);
+  if (normalizeForOverlap(text).length < 6) return null;
+  return {
+    id: propositionId(text),
+    text,
+    move: planValue.move,
+    status: "pending",
+  };
+}
+
 export function applyUserCalibrationToState(
   state: ConversationState,
   observation: TurnObservation,
@@ -645,24 +735,62 @@ export function applyUserCalibrationToState(
 
   const accepted = observation.calibration.acceptedClaims;
   const rejected = observation.calibration.rejectedClaims;
+  const proposition = state.lastAssistantProposition;
+  const targetsCurrentProposition = Boolean(
+    proposition && (
+      observation.calibration.targetPropositionId === proposition.id ||
+      observation.calibration.referential ||
+      status === "confirmed" ||
+      status === "already_answered"
+    ),
+  );
   const resolvedFocus = compact(
-    accepted.join("；") || state.pendingHypothesis || state.lastQuestionFocus || state.focus,
+    accepted.join("；") || (targetsCurrentProposition ? proposition?.text : "") ||
+      state.pendingHypothesis || state.lastQuestionFocus || state.focus,
     180,
   );
   const forbidden = status === "confirmed"
-    ? [state.pendingHypothesis, ...accepted]
+    ? [proposition?.text ?? "", state.pendingHypothesis, ...accepted]
     : status === "already_answered"
-      ? [state.lastQuestionFocus, state.pendingHypothesis]
-      : [state.pendingHypothesis, ...rejected];
+      ? [state.lastQuestionFocus, proposition?.text ?? "", state.pendingHypothesis]
+      : [proposition?.text ?? "", state.pendingHypothesis, ...rejected];
+  const propositionStatus = status === "confirmed" || status === "already_answered"
+    ? "confirmed"
+    : status === "rejected" ? "rejected" : "corrected";
+  const resolvedPropositionIds = targetsCurrentProposition && proposition
+    ? [...new Set([...state.resolvedPropositionIds, proposition.id])].slice(-16)
+    : state.resolvedPropositionIds;
 
   return {
     ...state,
     awaitingResponse: false,
-    lastQuestionFocus: "",
+    alreadyAnswered: true,
     resolvedFocus,
     pendingHypothesis: "",
+    awaitingConfirmation: false,
+    lastAssistantProposition: targetsCurrentProposition && proposition
+      ? { ...proposition, status: propositionStatus }
+      : proposition,
+    resolvedPropositionIds,
     forbiddenRestatements: appendForbiddenRestatements(state.forbiddenRestatements, forbidden),
   };
+}
+
+export function applyUserTurnToState(
+  state: ConversationState,
+  observation: TurnObservation,
+  latestUserMessage: string,
+) {
+  const calibrated = applyUserCalibrationToState(state, observation);
+  if (observation.calibration.status !== "none" || !state.awaitingResponse || !latestUserMessage.trim()) {
+    return calibrated;
+  }
+  return {
+    ...calibrated,
+    awaitingResponse: false,
+    alreadyAnswered: true,
+    resolvedFocus: compact(state.lastQuestionFocus || state.focus, 180),
+  } satisfies ConversationState;
 }
 
 export function applyDialogueResponseToState(
@@ -675,9 +803,7 @@ export function applyDialogueResponseToState(
     0,
   );
   const asksQuestion = questionCount > 0;
-  const pendingHypothesis = planValue.move === "hypothesize"
-    ? compact(planValue.focus, 240)
-    : state.pendingHypothesis;
+  const proposition = assistantProposition(planValue, replyMessages);
   return {
     ...state,
     lastMove: planValue.move,
@@ -686,8 +812,11 @@ export function applyDialogueResponseToState(
     declinedFocus: planValue.move === "pivot" ? "" : state.declinedFocus,
     userAgency: "shared",
     awaitingResponse: asksQuestion,
+    alreadyAnswered: asksQuestion ? false : state.alreadyAnswered,
     lastQuestionFocus: asksQuestion ? compact(planValue.focus, 180) : "",
-    pendingHypothesis,
+    pendingHypothesis: proposition?.text ?? "",
+    awaitingConfirmation: Boolean(proposition),
+    lastAssistantProposition: proposition ?? state.lastAssistantProposition,
   };
 }
 
@@ -800,6 +929,46 @@ export function guardDialogueReply(input: {
       (message) => !somaticSignalPattern.test(message),
     );
   }
+  const blockedDomainLayers = (Object.entries(domainSignalPatterns) as Array<[LayerId, RegExp]>)
+    .filter(([layer, pattern]) =>
+      !input.plan.responseContract.allowedProbeLayers.includes(layer) &&
+      replyMessages.some((message) => pattern.test(message) && !/(?:撤回|纠正|不是.{0,40}而是)/.test(message))
+    )
+    .map(([layer]) => layer);
+  if (blockedDomainLayers.length) {
+    replyMessages = replyMessages.filter((message) =>
+      !blockedDomainLayers.some((layer) => {
+        const pattern = domainSignalPatterns[layer];
+        return Boolean(pattern?.test(message)) && !/(?:撤回|纠正|不是.{0,40}而是)/.test(message);
+      })
+    );
+  }
+  const recentNormalized = input.recentAssistantMessages
+    .map(normalizeForOverlap)
+    .filter((message) => message.length >= 10);
+  const repeatsRecentAssistant = replyMessages.some((message) => {
+    if (/(?:撤回|纠正|刚才.{0,12}(?:错|不准确)|不是.{0,40}而是)/.test(message)) return false;
+    const normalizedMessage = normalizeForOverlap(message);
+    return normalizedMessage.length >= 10 && recentNormalized.some((recent) =>
+      normalizedMessage.includes(recent) ||
+      recent.includes(normalizedMessage) ||
+      (ngramOverlap(recent, normalizedMessage) >= 0.72 &&
+        ngramOverlap(normalizedMessage, recent) >= 0.72)
+    );
+  });
+  if (repeatsRecentAssistant) {
+    replyMessages = replyMessages.filter((message) => {
+      if (/(?:撤回|纠正|刚才.{0,12}(?:错|不准确)|不是.{0,40}而是)/.test(message)) return true;
+      const normalizedMessage = normalizeForOverlap(message);
+      if (normalizedMessage.length < 10) return true;
+      return !recentNormalized.some((recent) =>
+        normalizedMessage.includes(recent) ||
+        recent.includes(normalizedMessage) ||
+        (ngramOverlap(recent, normalizedMessage) >= 0.72 &&
+          ngramOverlap(normalizedMessage, recent) >= 0.72)
+      );
+    });
+  }
   const normalizedUser = normalizeForOverlap(input.latestUserMessage);
   let normalizedReply = normalizeForOverlap(replyMessages.join(""));
   const repeatedResolvedFocuses = (input.forbiddenRestatements ?? []).filter((focus) => {
@@ -828,9 +997,16 @@ export function guardDialogueReply(input: {
   if (hadMechanicalOpening) reasons.push("mechanical_opening");
   if (hadMechanicalOpening && recentMechanicalPattern > 0) reasons.push("repeated_style");
   if (blockedSomaticProbe) reasons.push("ungrounded_somatic_probe");
+  if (blockedDomainLayers.length) reasons.push(`ungrounded_domain_transition:${blockedDomainLayers.join(",")}`);
+  if (repeatsRecentAssistant) reasons.push("recent_reply_repetition");
   if (repeatedResolvedFocuses.length) reasons.push("resolved_focus_repetition");
   if (mirrorsUser) reasons.push("user_mirroring");
-  if (!replyMessages.length || mirrorsUser) {
+  if (!replyMessages.length && (repeatsRecentAssistant || repeatedResolvedFocuses.length)) {
+    replyMessages = input.plan.questionPolicy === "no_question"
+      ? ["这个结论已经记录，不再换一种说法重复。"]
+      : ["这个结论已经记录，不再重复。", "接下来只处理一个尚未回答的具体影响：它改变了什么？"];
+    reasons.push("action_recovery");
+  } else if (!replyMessages.length || mirrorsUser) {
     replyMessages = dialogueContributionRecovery(input.plan);
     reasons.push("action_recovery");
   } else if (
@@ -874,6 +1050,9 @@ ${observation.calibration.status === "already_answered"
 ${planValue.responseContract.somaticProbeAllowed
   ? "若询问身体体验，只能沿用户已有身体线索或规划器明确打开的身体入口继续，不替用户列举答案。"
   : "本轮不得突然列举‘心口发紧、胸闷、呼吸变化’等身体例子，也不得借身体层空缺改变当前话题。"}
+本轮允许主动探问的编码领域：${planValue.responseContract.allowedProbeLayers.length
+  ? planValue.responseContract.allowedProbeLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、")
+  : "无；只能完成当前校准或边界处理"}。未列出的意义、需要、行动或身体领域不能主动开启。
 编码—对话关系：${planValue.canvasGuidance.instruction}
 编码审视理由：${planValue.canvasGuidance.reason}
 ${planValue.canvasGuidance.mode === "bridge"
@@ -920,8 +1099,8 @@ export function confirmedProgressRecovery(planValue: DialoguePlan, state: Conver
   }
   if (planValue.move === "connect") {
     return [
-      "这一点按你的原意保留，不再向外扩写。",
-      `只沿当前事情继续：${focus}里还有哪个具体影响没有谈到？`,
+      "这一点已经确认，我不再重复。",
+      `接下来只看${focus}：还有哪一部分没有谈到？`,
     ];
   }
   if (planValue.move === "hypothesize") {

@@ -404,7 +404,298 @@ test("confirms only the quoted claim without expanding it into a broader judgmen
   }
 });
 
-test("uses a relevant canvas gap only after the current dialogue reaches a checkpoint", async () => {
+test("binds dui-a to the last proposition from a connect move and advances without another model call", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async () => {
+    modelCalls += 1;
+    if (modelCalls === 1) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "connect-proposition-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  situationMap: {
+                    episodes: [],
+                    relation: "single",
+                    primaryEpisodeId: "",
+                    evidenceScope: "none",
+                    newEvidence: false,
+                  },
+                  calibration: {
+                    status: "none",
+                    acceptedClaims: [],
+                    rejectedClaims: [],
+                    evidence: "",
+                    targetPropositionId: "",
+                    referential: false,
+                  },
+                  dialogueState: {
+                    stage: "meaning",
+                    focus: "作品意义和自我价值之间的关系",
+                    missing: "这个关系带来的直接感受",
+                    closureReadiness: "exploring",
+                    assessedLayers: ["3", "4"],
+                    unresolvedLayers: [],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "delegated",
+                    responseBurden: "low",
+                    handoffToAssistant: true,
+                    correction: false,
+                    evidence: "",
+                  },
+                  formulation: {
+                    centralPattern: "作品意义和自我价值被绑在一起",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "high",
+                    confirmation: "confirmed",
+                    evidence: [],
+                  },
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    if (modelCalls === 2) {
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: "作品有没有意义，对你来说会直接连到自己有没有创造价值的能力。" } }],
+      });
+    }
+    throw new Error("dui-a confirmation should use the deterministic transition");
+  };
+
+  try {
+    const firstResponse = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "继续" }],
+        mode: "assessment",
+        conversationState: {
+          stage: "meaning",
+          focus: "作品意义和自我价值之间的关系",
+          missing: "这个关系带来的直接感受",
+          closureReadiness: "exploring",
+          assessedLayers: ["3", "4"],
+          unresolvedLayers: [],
+          updateHistory: [1],
+          converged: false,
+          engagement: "open",
+          boundaryScope: "none",
+          declinedFocus: "",
+          userAgency: "shared",
+          lastMove: "reflect",
+          consecutiveQuestions: 0,
+          formulationStatus: "confirmed",
+          centralPattern: "作品意义和自我价值被绑在一起",
+        },
+      }),
+    });
+    assert.equal(firstResponse.status, 200);
+    const first = await firstResponse.json();
+    assert.equal(first.dialoguePlan.move, "connect");
+    assert.equal(first.conversationState.lastAssistantProposition.move, "connect");
+    assert.equal(first.conversationState.lastAssistantProposition.status, "pending");
+    const propositionId = first.conversationState.lastAssistantProposition.id;
+
+    const secondResponse = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "user", content: "继续" },
+          { role: "assistant", content: first.reply },
+          { role: "user", content: "对啊" },
+        ],
+        mode: "assessment",
+        conversationState: first.conversationState,
+      }),
+    });
+    assert.equal(secondResponse.status, 200);
+    const second = await secondResponse.json();
+    assert.equal(second.diagnostics.phase, "confirmation_transition");
+    assert.equal(second.conversationState.lastAssistantProposition.status, "confirmed");
+    assert.ok(second.conversationState.resolvedPropositionIds.includes(propositionId));
+    assert.ok(second.conversationState.forbiddenRestatements.some((item) => item.includes("作品有没有意义")));
+    assert.doesNotMatch(second.reply, /作品有没有意义.*创造价值|早就清楚|终于被说出来/);
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("routes dui-danshi through correction instead of treating it as a pure confirmation", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  const proposition = {
+    id: "prop_previous_meaning",
+    text: "作品没有意义就说明你没有创造价值的能力。",
+    move: "connect",
+    status: "pending",
+  };
+  globalThis.fetch = async (_input, init) => {
+    modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    if (modelCalls === 1) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "contrast-confirmation-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  situationMap: {
+                    episodes: [{
+                      id: "episode_result",
+                      scene: "作品结果尚未确定",
+                      evidence: "我说的是作品结果不确定",
+                      affectSignal: "不确定",
+                      status: "corrected",
+                    }],
+                    relation: "single",
+                    primaryEpisodeId: "episode_result",
+                    evidenceScope: "correction",
+                    newEvidence: true,
+                  },
+                  calibration: {
+                    status: "corrected",
+                    acceptedClaims: ["作品结果不确定"],
+                    rejectedClaims: [],
+                    evidence: "对，但是我说的是作品结果不确定，不是我已经没有能力。",
+                    targetPropositionId: proposition.id,
+                    referential: true,
+                  },
+                  dialogueState: {
+                    stage: "meaning",
+                    focus: "区分结果不确定和能力判断",
+                    missing: "",
+                    closureReadiness: "exploring",
+                    assessedLayers: ["3", "4"],
+                    unresolvedLayers: [],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "leading",
+                    responseBurden: "low",
+                    handoffToAssistant: false,
+                    correction: true,
+                    evidence: "对，但是我说的是作品结果不确定，不是我已经没有能力。",
+                  },
+                  formulation: {
+                    centralPattern: "作品结果不确定",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "medium",
+                    confirmation: "partial",
+                    evidence: ["我说的是作品结果不确定"],
+                  },
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.observation.calibration.status, "corrected");
+    assert.deepEqual(observerResult.observation.calibration.acceptedClaims, ["作品结果不确定"]);
+    assert.deepEqual(observerResult.observation.calibration.rejectedClaims, [proposition.text]);
+    assert.equal(observerResult.dialoguePlan.move, "clarify");
+    assert.equal(observerResult.dialoguePlan.questionPolicy, "no_question");
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "刚才把结果不确定扩大成了能力判断，这部分撤回。[[BUBBLE]]现在只保留作品结果还没有确定。" } }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "assistant", content: proposition.text },
+          { role: "user", content: "对，但是我说的是作品结果不确定，不是我已经没有能力。" },
+        ],
+        mode: "assessment",
+        conversationState: {
+          stage: "meaning",
+          focus: "作品结果和能力判断的关系",
+          missing: "",
+          closureReadiness: "exploring",
+          assessedLayers: ["3", "4"],
+          unresolvedLayers: [],
+          updateHistory: [1],
+          converged: false,
+          engagement: "open",
+          boundaryScope: "none",
+          declinedFocus: "",
+          userAgency: "shared",
+          lastMove: "connect",
+          consecutiveQuestions: 0,
+          formulationStatus: "testable",
+          centralPattern: proposition.text,
+          awaitingResponse: false,
+          alreadyAnswered: false,
+          lastQuestionFocus: "",
+          resolvedFocus: "",
+          pendingHypothesis: proposition.text,
+          awaitingConfirmation: true,
+          lastAssistantProposition: proposition,
+          resolvedPropositionIds: [],
+          forbiddenRestatements: [],
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.diagnostics.phase, "complete");
+    assert.equal(result.conversationState.lastAssistantProposition.status, "corrected");
+    assert.ok(result.conversationState.resolvedPropositionIds.includes(proposition.id));
+    assert.ok(result.conversationState.forbiddenRestatements.includes(proposition.text));
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("does not let an unresolved canvas gap skip the current dialogue stage", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -471,9 +762,9 @@ test("uses a relevant canvas gap only after the current dialogue reaches a check
     assert.equal(modelCalls, 2);
     assert.equal(body.tool_choice, "none");
     const observerResult = JSON.parse(body.messages.at(-1).content);
-    assert.equal(observerResult.dialoguePlan.canvasGuidance.mode, "bridge");
-    assert.equal(observerResult.dialoguePlan.canvasGuidance.targetLayer, "5");
-    assert.match(observerResult.dialogueInstructions, /自然桥接到此刻需要/);
+    assert.equal(observerResult.dialoguePlan.canvasGuidance.mode, "stay");
+    assert.equal(observerResult.dialoguePlan.canvasGuidance.targetLayer, null);
+    assert.doesNotMatch(observerResult.dialogueInstructions, /允许从当前内容自然桥接到此刻需要/);
     return Response.json({
       choices: [{
         message: {
@@ -520,6 +811,11 @@ test("uses a relevant canvas gap only after the current dialogue reaches a check
       }),
     });
     assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.doesNotMatch(result.reply, /想守住|真正需要|最在乎/);
+    assert.ok(result.traces.some((trace) =>
+      trace.tool === "dialogue_style_guard" && trace.detail.includes("ungrounded_domain_transition:5")
+    ));
     assert.equal(modelCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;
@@ -1017,6 +1313,8 @@ test("does not re-register historical evidence when the user says a focus was al
     assert.equal(response.status, 200);
     const result = await response.json();
     assert.ok(result.traces.some((trace) => trace.tool === "observer_evidence_guard"));
+    assert.equal(result.conversationState.alreadyAnswered, true);
+    assert.equal(result.conversationState.awaitingResponse, false);
     assert.equal(modelCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;

@@ -23,7 +23,7 @@ import {
 import {
   applyDialogueResponseToState,
   applyObservationToState,
-  applyUserCalibrationToState,
+  applyUserTurnToState,
   confirmedProgressRecovery,
   baselineTurnObservation,
   continuityRecovery,
@@ -296,8 +296,10 @@ const tools = [
               acceptedClaims: { type: "array", maxItems: 4, items: { type: "string" } },
               rejectedClaims: { type: "array", maxItems: 4, items: { type: "string" } },
               evidence: { type: "string", description: "支持校准判断的最新用户原话" },
+              targetPropositionId: { type: "string", description: "若本轮在回应上一条 AI 命题，填写状态机提供的 propositionId；否则传空字符串" },
+              referential: { type: "boolean", description: "用户的短确认或否定是否指向上一条 AI 命题" },
             },
-            required: ["status", "acceptedClaims", "rejectedClaims", "evidence"],
+            required: ["status", "acceptedClaims", "rejectedClaims", "evidence", "targetPropositionId", "referential"],
           },
           dialogueState: {
             type: "object",
@@ -808,11 +810,12 @@ function inferConversationIntent(
 function isBriefInterpretationConfirmation(
   latestUserMessage: string,
 ) {
+  if (/(?:但|不过|只是|可是|然而|同时|另外|还有)/.test(latestUserMessage)) return false;
   const normalized = latestUserMessage
     .replace(/[，。；、！!？?\s]/g, "")
     .trim();
   if (!normalized || normalized.length > 20) return false;
-  if (!/^(?:对|对的|是|是的|没错|就是这样|确实|差不多|很像|基本是|你说得对|完全正确|好的|好)$/.test(normalized)) {
+  if (!/^(?:嗯+)?(?:对(?:啊|呀|的)?|是(?:啊|呀|的)?|没错(?:啊|呀)?|就是(?:啊|呀|这样)?|确实(?:啊|呀)?|差不多|很像|基本是|你说得对(?:啊|呀)?|完全正确|可不是|好的?|嗯嗯)$/.test(normalized)) {
     return false;
   }
   return true;
@@ -1649,8 +1652,27 @@ function resolveConversationState(
   const proposedIndex = conversationStageIds.indexOf(proposed.stage);
   let stage = proposed.stage;
 
+  const canAdvanceTo = (target: ConversationState["stage"]) => {
+    if (target === "experience") return true;
+    if (target === "meaning") {
+      return previous.assessedLayers.includes("3") || Boolean(previous.centralPattern.trim());
+    }
+    if (target === "needs") {
+      return previous.assessedLayers.includes("4") && previous.formulationStatus === "confirmed";
+    }
+    if (target === "action") return previous.assessedLayers.includes("5");
+    if (target === "closure") {
+      return previous.assessedLayers.includes("6") &&
+        (previous.closureReadiness === "nearly_ready" || previous.closureReadiness === "ready");
+    }
+    return true;
+  };
+
   if (proposedIndex > previousIndex + 1) {
-    stage = conversationStageIds[previousIndex + 1];
+    const nextStage = conversationStageIds[previousIndex + 1];
+    stage = canAdvanceTo(nextStage) ? nextStage : previous.stage;
+  } else if (proposedIndex > previousIndex && !canAdvanceTo(proposed.stage)) {
+    stage = previous.stage;
   } else if (proposedIndex < previousIndex && movement !== "revisit") {
     stage = previous.stage;
   }
@@ -1767,6 +1789,7 @@ ${modeInstructions}
 14. 语言口语化、简短、有停顿感。少用“梳理、觉察、承接、空间、允许自己”等咨询腔抽象词，除非用户先使用。
 15. AI 自己说过的话永远不是用户证据。用户说“只是 B、不是 A”时，calibration 必须分别记录接受 B、拒绝 A；用户说“我不是说了吗”时标记 already_answered，不能把它当成新情绪，也不能再次追问同一焦点。只有用户明确确认后，观察者才能把对应 formulation 标为 confirmed。
 16. 用户引用某一句并说“说得很准”时，只确认引号里的命题；不得从“预设失败”扩写成“已经否定作品价值”、不得补出动机、身体反应或更深层人格结论。用户纠正理解的轮次只完成撤回和替换，不开启新的提问领域。
+17. “对啊、是啊、嗯对、没错啊”等短确认没有新体验证据，只用于校准上一条 proposition。若状态机提供 propositionId，calibration 必须用 targetPropositionId 指向它并设置 referential=true；不得把短确认本身编码为情绪，也不得据此推断“用户早就知道、终于说出来”等心理过程。“对，但是……”不是纯确认，必须继续处理“但是”后的新信息。
 
 ${summaryProtocol}
 
@@ -1774,7 +1797,7 @@ ${summaryProtocol}
 
 本轮服务端意图：${conversationIntent}。topic_skip 只表示拒绝当前问题；handoff 表示用户要求你主动贡献并推进；只有 pause 或 finish 才能停止。
 
-进度：当前第 ${turnNumber} 轮；轮次不是结束条件。当前阶段 ${conversationState.stage}；焦点：${conversationState.focus}；缺口：${conversationState.missing || "无"}；用户投入：${conversationState.engagement}；边界范围：${conversationState.boundaryScope}；主动权：${conversationState.userAgency}；上轮动作：${conversationState.lastMove}；连续提问：${conversationState.consecutiveQuestions}；等待回答：${conversationState.awaitingResponse ? "是" : "否"}；上个问题焦点：${conversationState.lastQuestionFocus || "无"}；已解决焦点：${conversationState.resolvedFocus || "无"}；待校准假设：${conversationState.pendingHypothesis || "无"}；禁止复述：${conversationState.forbiddenRestatements.join("｜") || "无"}；概念化状态：${conversationState.formulationStatus}；核心结构：${conversationState.centralPattern || "尚未形成"}；收束准备度：${conversationState.closureReadiness}；已评估 ${conversationState.assessedLayers.length}/6 层；未决层：${conversationState.unresolvedLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、") || "无"}；最近更新量：${conversationState.updateHistory.join(" → ") || "暂无"}；服务端收敛：${conversationState.converged ? "是" : "否"}。当前画布有记录 ${canvasCoverage(canvas)}/6 层：${coveredTopics(canvas)}。
+进度：当前第 ${turnNumber} 轮；轮次不是结束条件。当前阶段 ${conversationState.stage}；焦点：${conversationState.focus}；缺口：${conversationState.missing || "无"}；用户投入：${conversationState.engagement}；边界范围：${conversationState.boundaryScope}；主动权：${conversationState.userAgency}；上轮动作：${conversationState.lastMove}；连续提问：${conversationState.consecutiveQuestions}；等待回答：${conversationState.awaitingResponse ? "是" : "否"}；问题已回答：${conversationState.alreadyAnswered ? "是" : "否"}；上个问题焦点：${conversationState.lastQuestionFocus || "无"}；已解决焦点：${conversationState.resolvedFocus || "无"}；待校准命题：${conversationState.lastAssistantProposition ? `${conversationState.lastAssistantProposition.id}｜${conversationState.lastAssistantProposition.status}｜${conversationState.lastAssistantProposition.text}` : "无"}；等待命题校准：${conversationState.awaitingConfirmation ? "是" : "否"}；禁止复述：${conversationState.forbiddenRestatements.join("｜") || "无"}；概念化状态：${conversationState.formulationStatus}；核心结构：${conversationState.centralPattern || "尚未形成"}；收束准备度：${conversationState.closureReadiness}；已评估 ${conversationState.assessedLayers.length}/6 层；未决层：${conversationState.unresolvedLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、") || "无"}；最近更新量：${conversationState.updateHistory.join(" → ") || "暂无"}；服务端收敛：${conversationState.converged ? "是" : "否"}。当前画布有记录 ${canvasCoverage(canvas)}/6 层：${coveredTopics(canvas)}。
 
 专业对话规则库：${dialogueKnowledgeView.version}
 ${dialogueKnowledgeView.principles.map((principle, index) => `${index + 1}. ${principle}`).join("\n")}
@@ -1987,13 +2010,21 @@ export async function POST(request: Request) {
     const briefConfirmationTurn = isBriefInterpretationConfirmation(latestUserContent);
     const quotedConfirmationClaim = explicitlyConfirmedClaim(latestUserContent);
     const interpretationConfirmationTurn = briefConfirmationTurn || Boolean(quotedConfirmationClaim);
+    const confirmationProposition = previousConversationState.lastAssistantProposition;
     const confirmationTarget = quotedConfirmationClaim ||
+      confirmationProposition?.text ||
       previousConversationState.pendingHypothesis ||
       previousConversationState.centralPattern;
+    const confirmationTargetId = confirmationProposition && (
+      !quotedConfirmationClaim ||
+      confirmationProposition.text.includes(quotedConfirmationClaim) ||
+      quotedConfirmationClaim.includes(confirmationProposition.text)
+    ) ? confirmationProposition.id : "";
     const confirmsPreviousFormulation = interpretationConfirmationTurn &&
       Boolean(confirmationTarget.trim()) &&
       (
         Boolean(quotedConfirmationClaim) ||
+        Boolean(confirmationProposition) ||
         previousConversationState.formulationStatus === "testable" ||
         previousConversationState.lastMove === "hypothesize" ||
         previousConversationState.consecutiveQuestions === 0
@@ -2076,6 +2107,8 @@ export async function POST(request: Request) {
         acceptedClaims: [confirmationTarget],
         rejectedClaims: [],
         evidence: latestUserContent,
+        targetPropositionId: confirmationTargetId,
+        referential: true,
       };
       turnObservation.formulation = {
         ...turnObservation.formulation,
@@ -2084,7 +2117,7 @@ export async function POST(request: Request) {
         confirmation: "confirmed",
         evidence: [latestUserContent],
       };
-      conversationState = applyUserCalibrationToState(conversationState, turnObservation);
+      conversationState = applyUserTurnToState(conversationState, turnObservation, latestUserContent);
       const dialoguePlan = createDialoguePlan({
         intent: conversationIntent,
         latestUserMessage: latestUserContent,
@@ -2400,6 +2433,11 @@ export async function POST(request: Request) {
             tool: "dialogue_style_guard",
             label: styleGuard.reasons.includes("action_recovery")
               ? "用本轮动作替换机械复述"
+              : styleGuard.reasons.some((reason) => reason.startsWith("ungrounded_domain_transition"))
+                ? "阻止无前置条件的跨领域跳转"
+                : styleGuard.reasons.includes("recent_reply_repetition") ||
+                    styleGuard.reasons.includes("resolved_focus_repetition")
+                  ? "阻止重复上一结论"
               : "移除机械式承接",
             detail: styleGuard.reasons.join("、"),
           });
@@ -2515,14 +2553,32 @@ export async function POST(request: Request) {
               acceptedClaims: [],
               rejectedClaims: [],
               evidence: "",
+              targetPropositionId: "",
+              referential: false,
             };
           } else {
+            const referencedProposition = previousConversationState.lastAssistantProposition;
+            const targetsPreviousProposition = Boolean(
+              turnObservation.calibration.referential &&
+              referencedProposition &&
+              turnObservation.calibration.targetPropositionId === referencedProposition.id,
+            );
             turnObservation.calibration.acceptedClaims = turnObservation.calibration.acceptedClaims.filter(
               (claim) => evidenceAppearsInLatestUserMessage(claim, clientMessages),
             );
             turnObservation.calibration.rejectedClaims = turnObservation.calibration.rejectedClaims.filter(
               (claim) => evidenceAppearsInLatestUserMessage(claim, clientMessages),
             );
+            if (targetsPreviousProposition && referencedProposition) {
+              if (turnObservation.calibration.status === "confirmed") {
+                turnObservation.calibration.acceptedClaims = [referencedProposition.text];
+              } else if (
+                turnObservation.calibration.status === "rejected" ||
+                turnObservation.calibration.status === "corrected"
+              ) {
+                turnObservation.calibration.rejectedClaims = [referencedProposition.text];
+              }
+            }
           }
           if (
             explicitlyCorrectsInterpretation(latestUserContent) &&
@@ -2588,7 +2644,7 @@ export async function POST(request: Request) {
             turnObservation.handoffToAssistant = true;
           }
           conversationState = applyObservationToState(conversationState, turnObservation);
-          conversationState = applyUserCalibrationToState(conversationState, turnObservation);
+          conversationState = applyUserTurnToState(conversationState, turnObservation, latestUserContent);
           dialoguePlan = createDialoguePlan({
             intent: conversationIntent,
             latestUserMessage: latestUserContent,
