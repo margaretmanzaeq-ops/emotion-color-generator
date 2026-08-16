@@ -1,5 +1,12 @@
 import dialogueKnowledge from "@/app/dialogue-knowledge.json";
-import type { ConversationState, DialogueMove } from "@/lib/emotion-canvas";
+import {
+  layerIds,
+  layerLabels,
+  type ConversationState,
+  type DialogueMove,
+  type EmotionCanvas,
+  type LayerId,
+} from "@/lib/emotion-canvas";
 
 export type ConversationIntent =
   | "continue"
@@ -39,6 +46,31 @@ export type DialoguePlan = {
   reason: string;
   prohibited: string[];
   knowledgeVersion: string;
+  canvasGuidance: CanvasGuidance;
+};
+
+export type CanvasLayerStatus = "empty" | "tentative" | "supported" | "declined";
+
+export type CanvasGuidance = {
+  mode: "stay" | "bridge" | "offer_closure";
+  targetLayer: LayerId | null;
+  targetLabel: string;
+  instruction: string;
+  reason: string;
+};
+
+export type CanvasReview = {
+  layerStatus: Record<LayerId, CanvasLayerStatus>;
+  relevantGaps: Array<{
+    layer: LayerId;
+    priority: "high" | "medium" | "low";
+    relevance: number;
+    bridgeHint: string;
+  }>;
+  currentThreadStatus: "active" | "checkpoint" | "stalled";
+  stableWindow: number;
+  adequateCoverage: boolean;
+  closureEligible: boolean;
 };
 
 type PlanInput = {
@@ -47,6 +79,7 @@ type PlanInput = {
   state: ConversationState;
   observation: TurnObservation;
   summaryRequested: boolean;
+  canvas?: EmotionCanvas;
 };
 
 const moves = dialogueKnowledge.moves as Record<DialogueMove, {
@@ -70,6 +103,148 @@ function stringList(value: unknown, limit = 4) {
         .map((item) => compact(item, 120))
         .slice(0, limit)
     : [];
+}
+
+const stageTargetLayer: Record<ConversationState["stage"], LayerId> = {
+  context: "1",
+  experience: "3",
+  meaning: "4",
+  needs: "5",
+  action: "6",
+  closure: "3",
+};
+
+const bridgeHints: Record<LayerId, string> = {
+  "1": "从刚才这件事带来的整体状态切入，不要求用户重新讲完整经过",
+  "2": "从身体感觉或最先出现的动作切入，不把身体反应替用户补出来",
+  "3": "从当前感受的具体质地切入，不只重复情绪名称",
+  "4": "从这件事对用户意味着什么切入，不把意义写成人格结论",
+  "5": "从用户想守住、恢复或获得的东西切入，不把需要预设成答案",
+  "6": "从用户已经尝试过或正在考虑的回应切入，不凭空安排行动",
+};
+
+function trailingZeroCount(values: number[]) {
+  let count = 0;
+  for (let index = values.length - 1; index >= 0 && values[index] === 0; index -= 1) count += 1;
+  return count;
+}
+
+function canvasItemStatus(items: EmotionCanvas[LayerId][number][]): CanvasLayerStatus {
+  if (!items.length) return "empty";
+  if (items.some((item) => item.evidence?.includes("待确认"))) return "tentative";
+  return "supported";
+}
+
+export function reviewCanvas(
+  canvas: EmotionCanvas,
+  state: ConversationState,
+  observation: TurnObservation,
+): CanvasReview {
+  const declined = state.declinedFocus.trim();
+  const layerStatus = Object.fromEntries(
+    layerIds.map((layer) => [
+      layer,
+      canvas[layer].length === 0 && declined.includes(layerLabels[layer])
+        ? "declined"
+        : canvasItemStatus(canvas[layer]),
+    ]),
+  ) as Record<LayerId, CanvasLayerStatus>;
+  const meaningfulEvidence = Boolean(
+    observation.processEvidence.trim() || observation.formulation.evidence.length,
+  );
+  const currentThreadStatus: CanvasReview["currentThreadStatus"] =
+    observation.correction || observation.formulation.confirmation === "rejected"
+      ? "stalled"
+      : observation.boundaryScope === "probe" || observation.boundaryScope === "topic"
+        ? "stalled"
+        : meaningfulEvidence || observation.formulation.confirmation === "partial"
+          ? "active"
+          : state.consecutiveQuestions >= 2 || state.lastMove === "hypothesize" || state.lastMove === "connect"
+            ? "checkpoint"
+            : "active";
+
+  const targetLayer = stageTargetLayer[state.stage];
+  const relevantGaps = layerIds
+    .filter((layer) => layerStatus[layer] === "empty")
+    .filter((layer) => !declined || !declined.includes(layerLabels[layer]))
+    .map((layer) => {
+      const unresolved = state.unresolvedLayers.includes(layer);
+      const isStageTarget = layer === targetLayer;
+      return {
+        layer,
+        priority: unresolved ? "high" : isStageTarget ? "medium" : "low",
+        relevance: unresolved ? 3 : isStageTarget ? 2 : 1,
+        bridgeHint: bridgeHints[layer],
+      } as const;
+    })
+    .sort((left, right) => right.relevance - left.relevance);
+  const covered = layerIds.filter((layer) =>
+    layerStatus[layer] === "supported" || layerStatus[layer] === "tentative" ||
+    state.assessedLayers.includes(layer) || state.declinedFocus.includes(layerLabels[layer]),
+  ).length;
+  const coreCovered = ["3", "4", "5"].filter((layer) =>
+    layerStatus[layer as LayerId] !== "empty" || state.assessedLayers.includes(layer as LayerId),
+  ).length;
+  const adequateCoverage = covered >= 4 && coreCovered >= 2;
+  const stableWindow = trailingZeroCount(state.updateHistory);
+  const closureEligible = state.converged &&
+    state.closureReadiness === "ready" &&
+    adequateCoverage &&
+    state.unresolvedLayers.length === 0 &&
+    stableWindow >= 2;
+
+  return {
+    layerStatus,
+    relevantGaps,
+    currentThreadStatus,
+    stableWindow,
+    adequateCoverage,
+    closureEligible,
+  };
+}
+
+function canvasGuidance(review: CanvasReview): CanvasGuidance {
+  if (review.closureEligible) {
+    return {
+      mode: "offer_closure",
+      targetLayer: null,
+      targetLabel: "收束",
+      instruction: "当前编码覆盖和近期对话都已稳定，本轮自然提供整理、结束当前情景或继续三种选择，不要替用户自动结束",
+      reason: "六层相关信息已有足够覆盖，核心理解稳定且没有未决层",
+    };
+  }
+  if (review.currentThreadStatus !== "active") {
+    const gap = review.relevantGaps.find((item) => item.priority !== "low");
+    if (gap) {
+      return {
+        mode: "bridge",
+        targetLayer: gap.layer,
+        targetLabel: layerLabels[gap.layer],
+        instruction: `当前项目已出现自然停顿，可以从现有内容桥接到${layerLabels[gap.layer]}；${gap.bridgeHint}`,
+        reason: gap.priority === "high" ? "该层缺口会影响当前核心理解" : "当前阶段稳定后存在相关信息缺口",
+      };
+    }
+  }
+  return {
+    mode: "stay",
+    targetLayer: null,
+    targetLabel: "当前项目",
+    instruction: "当前对话仍有动力，继续回应正在进行的项目；编码空缺不能单独触发跳题",
+    reason: review.currentThreadStatus === "active" ? "最新一轮仍有实质信息" : "没有足够相关的编码缺口可作为自然桥梁",
+  };
+}
+
+function decoratePlan(planValue: DialoguePlan, review?: CanvasReview) {
+  return {
+    ...planValue,
+    canvasGuidance: review ? canvasGuidance(review) : {
+      mode: "stay",
+      targetLayer: null,
+      targetLabel: "当前项目",
+      instruction: "优先执行当前对话动作",
+      reason: "本轮没有提供编码审视结果",
+    },
+  } satisfies DialoguePlan;
 }
 
 export function baselineTurnObservation(
@@ -144,28 +319,42 @@ function plan(move: DialogueMove, focus: string, reason: string, overrides: Part
     reason,
     prohibited: ["重复被拒绝的问题", "把局部边界解释为会话结束", "用空泛安慰代替实质回应"],
     knowledgeVersion: dialogueKnowledge.version,
+    canvasGuidance: {
+      mode: "stay",
+      targetLayer: null,
+      targetLabel: "当前项目",
+      instruction: "优先执行当前对话动作",
+      reason: "本轮没有提供编码审视结果",
+    },
     ...overrides,
   };
 }
 
 export function createDialoguePlan(input: PlanInput): DialoguePlan {
-  const { intent, latestUserMessage, state, observation, summaryRequested } = input;
+  const { intent, latestUserMessage, state, observation, summaryRequested, canvas } = input;
+  const review = canvas ? reviewCanvas(canvas, state, observation) : undefined;
+  const makePlan = (
+    move: DialogueMove,
+    focus: string,
+    reason: string,
+    overrides: Partial<DialoguePlan> = {},
+  ) => decoratePlan(plan(move, focus, reason, overrides), review);
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
   if (summaryRequested) {
-    return plan("organize", formulationFocus, "用户明确要求阶段或最终整理", {
+    return makePlan("organize", formulationFocus, "用户明确要求阶段或最终整理", {
       questionPolicy: "no_question",
       mustContributeFirst: true,
       prohibited: ["继续扩展测评问题", "把编码标签直接展示给用户", "补写没有证据的心理结论"],
     });
   }
   if (intent === "topic_skip") {
-    return plan("pivot", formulationFocus, "用户拒绝的是当前问法或局部话题，会话仍然开放", {
+    return makePlan("pivot", formulationFocus, "用户拒绝的是当前问法或局部话题，会话仍然开放", {
       prohibited: ["说停在这里", "等待用户重新启动对话", "换一种说法重复追问原问题"],
     });
   }
   if (intent === "handoff" || observation.handoffToAssistant) {
     if (state.formulationStatus === "confirmed" && state.centralPattern) {
-      return plan(
+      return makePlan(
         "connect",
         state.missing || state.focus,
         "核心理解已经得到用户确认，用户要求 AI 主动推进下一个信息焦点",
@@ -175,7 +364,7 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
         },
       );
     }
-    return plan(
+    return makePlan(
       observation.formulation.centralPattern ? "connect" : "hypothesize",
       formulationFocus,
       `用户用“${latestUserMessage.slice(0, 24)}”把组织和推进责任交给 AI`,
@@ -186,23 +375,23 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     );
   }
   if (observation.correction || observation.formulation.confirmation === "rejected") {
-    return plan("clarify", state.focus, "用户正在纠正先前理解，需要先更新而不是继续推进");
+    return makePlan("clarify", state.focus, "用户正在纠正先前理解，需要先更新而不是继续推进");
   }
   if (observation.boundaryScope === "probe" || observation.boundaryScope === "topic") {
-    return plan("pivot", formulationFocus, "局部边界仍然有效，需要更换入口并降低回答负担");
+    return makePlan("pivot", formulationFocus, "局部边界仍然有效，需要更换入口并降低回答负担");
   }
   if (observation.engagement === "overloaded" || observation.responseBurden === "high") {
-    return plan("accompany", formulationFocus, "用户当前负担较高，本轮不继续索取信息", {
+    return makePlan("accompany", formulationFocus, "用户当前负担较高，本轮不继续索取信息", {
       mustContributeFirst: true,
     });
   }
   if (state.consecutiveQuestions >= 2) {
-    return plan(
+    return makePlan(
       observation.formulation.centralPattern ? "connect" : "reflect",
       formulationFocus,
       "此前已经连续提问，本轮必须先给出观察或理解",
       { questionPolicy: "optional", mustContributeFirst: true },
-    );
+  );
   }
   const proposedPattern = compact(observation.formulation.centralPattern);
   const storedPattern = compact(state.centralPattern);
@@ -212,7 +401,7 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     (state.formulationStatus !== "confirmed" || !storedPattern || proposedPattern !== storedPattern),
   );
   if (isNewUnconfirmedPattern) {
-    return plan("hypothesize", observation.formulation.centralPattern, "已有跨证据理解，但尚未获得用户校准");
+    return makePlan("hypothesize", observation.formulation.centralPattern, "已有跨证据理解，但尚未获得用户校准");
   }
   const stageMoves: Record<ConversationState["stage"], DialogueMove> = {
     context: "clarify",
@@ -222,7 +411,7 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     action: "organize",
     closure: "reflect",
   };
-  return plan(stageMoves[state.stage], state.focus, "沿当前谈话进程选择一个动作，不按空白编码跳题");
+  return makePlan(stageMoves[state.stage], state.focus, "沿当前谈话进程选择一个动作，不按空白编码跳题");
 }
 
 export function applyObservationToState(
@@ -273,6 +462,13 @@ export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObs
 问题策略：${planValue.questionPolicy}
 必须先贡献实质内容：${planValue.mustContributeFirst ? "是" : "否"}
 禁止：${planValue.prohibited.join("；")}
+编码—对话关系：${planValue.canvasGuidance.instruction}
+编码审视理由：${planValue.canvasGuidance.reason}
+${planValue.canvasGuidance.mode === "bridge"
+  ? `允许从当前内容自然桥接到${planValue.canvasGuidance.targetLabel}，但不要展示层级、编码号或“填空”意图。`
+  : planValue.canvasGuidance.mode === "offer_closure"
+    ? "本轮必须在角色语气中提供整理、结束当前情景或继续三种选择；只提出选择，不替用户自动结束。"
+    : "不要因为编码区存在空缺而打断正在发展的当前项目。"}
 观察者的暂时概念化：${JSON.stringify(observation.formulation)}
 输出 2 到 4 个自然短气泡，用 [[BUBBLE]] 分隔。先回应具体内容，再按本轮动作推进。除非用户明确暂停或结束，不能用“停在这里、不碰了、等你想说再说”等封闭表达。`;
 }

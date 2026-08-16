@@ -1678,9 +1678,9 @@ ${modeInstructions}
 2. 看到候选后，逐项对照官方 definition、boundary 和 layerRule。能够区分时调用 select_theory_codes；不能区分时必须 abstain，并提出一个真正能区分候选的问题。禁止因为候选排第一、名称相近或为了填满画布而选择。
 3. 编码处理完成后，服务端会给出本轮唯一 dialoguePlan。此时切换为“对话者”，只执行该交流动作；不要向用户汇报工具名、阶段或检索分数。
 4. 每条新增、替换或删除都必须有用户原话依据。身体信号、情绪、评价、需要和行动是不同信息域，不能自动互推；已有编码与新证据冲突时才修订。
-5. 画布是“有理论边界的暂时理解”，不是测评分数或心理诊断。信息不足就保留不确定；阶段整理或最终整理前要回看整段对话，避免漏掉已有明确证据。
+5. 画布是“有理论边界的暂时理解”，不是测评分数或心理诊断。编码区与对话相互审视：当前项目仍有新信息时，不能因空缺打断；出现自然停顿后，才可从与当前内容有关的缺口桥接。信息不足就保留不确定；阶段整理或最终整理前要回看整段对话，避免漏掉已有明确证据。
 6. dialogueState 必须逐轮维护 assessedLayers 与 unresolvedLayers。只有用户对该域给出实质内容才算 assessed；“不想回答”是局部边界，不是已经理解。unresolvedLayers 只放会改变核心理解的缺口，不能把所有空白层都列入。
-7. 收敛只由服务端根据核心理解得到用户校准、关键矛盾消失和更新趋势稳定来计算，不要求填满六层。收敛只表示“可以整理”，不是自动总结或结束。
+7. 收敛由服务端同时审视核心理解、编码覆盖、关键矛盾和更新趋势计算；相关层已有足够覆盖且最近几轮稳定时，AI 有义务在角色语气中提出整理、结束当前情景或继续的选择。收敛不等于替用户自动结束。
 8. 一轮最多问一个问题，但不是每轮都必须问。连续两轮已经提问时，本轮必须先贡献观察、连接或暂时理解。用户把主动权交给 AI 时，不能反问“你想聊什么”。
 9. 只有用户明确表达可长期复用的交流偏好时，才调用 propose_user_preference；它只请求确认，不会自行保存。
 10. 若内容涉及即时自伤、伤人或危险，暂停普通编码，优先鼓励用户联系身边可信任的人和当地紧急支持。
@@ -1994,6 +1994,7 @@ export async function POST(request: Request) {
         state: conversationState,
         observation: turnObservation,
         summaryRequested: false,
+        canvas: currentCanvas,
       });
       const replyMessages = confirmedProgressRecovery(dialoguePlan, conversationState);
       conversationState = applyDialogueResponseToState(conversationState, dialoguePlan, replyMessages);
@@ -2096,6 +2097,7 @@ export async function POST(request: Request) {
       state: conversationState,
       observation: turnObservation,
       summaryRequested,
+      canvas: currentCanvas,
     });
 
     for (let round = 0; round < 6; round += 1) {
@@ -2410,6 +2412,7 @@ export async function POST(request: Request) {
             state: conversationState,
             observation: turnObservation,
             summaryRequested,
+            canvas: currentCanvas,
           });
           pendingTheoryClues.clear();
 

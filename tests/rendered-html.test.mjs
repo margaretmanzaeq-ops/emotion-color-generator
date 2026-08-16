@@ -341,6 +341,130 @@ test("turns a short confirmation into progress instead of repeating the same hyp
   }
 });
 
+test("uses a relevant canvas gap only after the current dialogue reaches a checkpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async (_input, init) => {
+    modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    if (modelCalls === 1) {
+      assert.deepEqual(body.tool_choice, {
+        type: "function",
+        function: { name: "record_emotion_clues" },
+      });
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "checkpoint-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  dialogueState: {
+                    stage: "experience",
+                    focus: "确认当前感受",
+                    missing: "此刻想守住的东西",
+                    closureReadiness: "nearly_ready",
+                    assessedLayers: ["3"],
+                    unresolvedLayers: ["5"],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "shared",
+                    responseBurden: "low",
+                    handoffToAssistant: false,
+                    correction: false,
+                    evidence: "",
+                  },
+                  formulation: {
+                    centralPattern: "",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "low",
+                    confirmation: "untested",
+                    evidence: [],
+                  },
+                  note: "当前没有新增事实，检查相关缺口",
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    assert.equal(modelCalls, 2);
+    assert.equal(body.tool_choice, "none");
+    const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.dialoguePlan.canvasGuidance.mode, "bridge");
+    assert.equal(observerResult.dialoguePlan.canvasGuidance.targetLayer, "5");
+    assert.match(observerResult.dialogueInstructions, /自然桥接到此刻需要/);
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: "这件事已经比较清楚了。[[BUBBLE]]我们可以看看你想守住的东西。",
+        },
+      }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "我大概知道自己为什么烦了。" }],
+        canvas: {
+          "1": [],
+          "2": [],
+          "3": [{ code: "3.05.02", evidence: "担心汇报", source: "user" }],
+          "4": [],
+          "5": [],
+          "6": [],
+        },
+        mode: "assessment",
+        conversationState: {
+          stage: "experience",
+          focus: "确认当前感受",
+          missing: "此刻想守住的东西",
+          closureReadiness: "nearly_ready",
+          assessedLayers: ["3"],
+          unresolvedLayers: ["5"],
+          updateHistory: [2, 1, 0],
+          converged: false,
+          engagement: "open",
+          boundaryScope: "none",
+          declinedFocus: "",
+          userAgency: "shared",
+          lastMove: "reflect",
+          consecutiveQuestions: 2,
+          formulationStatus: "testable",
+          centralPattern: "",
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
 test("recovers DSML tool calls instead of showing the protocol in the chat", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
