@@ -1,0 +1,10 @@
+{
+  "sourceId": "luxton-2016-ai-behavioral-mental-health",
+  "metadata": "metadata.json",
+  "outputDirectory": "../../private-sources/luxton-2016-ai-behavioral-mental-health",
+  "copyImages": false,
+  "chunks": [
+    {"directoryName": "Artificial Intelligence in Behavioral and Mental Health Care (David D. Luxton) (z-library.sk, 1lib.sk, z-lib.sk).pdf-083bfb99-6ab8-49ad-9742-6d71d7410c5c", "expectedPages": 200},
+    {"directoryName": "Artificial Intelligence in Behavioral and Mental Health Care (David D. Luxton) (z-library.sk, 1lib.sk, z-lib.sk).pdf-9ba7d833-f20a-46d5-a03d-6b1353cab93b", "expectedPages": 109}
+  ]
+}

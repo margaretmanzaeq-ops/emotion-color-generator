@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/source-metadata.schema.json",
+  "sourceId": "linehan-2015-dbt-skills-training",
+  "title": "DBT Skills Training Manual, Second Edition",
+  "authors": ["Marsha M. Linehan"],
+  "year": 2015,
+  "category": "safety_boundary",
+  "language": "en",
+  "documentType": "book",
+  "doi": null,
+  "isbn": "9781462516995",
+  "citation": "Linehan MM. DBT Skills Training Manual. 2nd ed. New York: Guilford Press; 2015.",
+  "license": {"name": "All rights reserved; limited purchaser duplication license", "url": null, "distribution": "private_review_only"},
+  "access": "licensed_private",
+  "reviewStatus": "source_verified",
+  "notes": "The normalized full text is restricted to the Git-ignored private-sources directory. MoodLens may review crisis hierarchy, skill opt-out, validation, and treatment-scope boundaries, but must not reproduce handouts or teaching scripts or present DBT treatment as a product capability."
+}

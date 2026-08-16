@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moodlens.local/schemas/source-metadata.schema.json",
+  "title": "MoodLens professional source metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sourceId",
+    "title",
+    "authors",
+    "year",
+    "category",
+    "language",
+    "documentType",
+    "citation",
+    "license",
+    "access",
+    "reviewStatus"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "sourceId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "title": { "type": "string", "minLength": 1 },
+    "authors": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "year": { "type": "integer", "minimum": 1900, "maximum": 2100 },
+    "category": {
+      "enum": [
+        "safety_boundary",
+        "interview_method",
+        "case_formulation",
+        "dialogue_examples",
+        "emotion_theory",
+        "evaluation_guidance"
+      ]
+    },
+    "language": { "type": "string", "minLength": 2 },
+    "documentType": { "enum": ["guidance", "manual", "book", "paper", "case_collection"] },
+    "doi": { "type": ["string", "null"] },
+    "isbn": { "type": ["string", "null"] },
+    "citation": { "type": "string", "minLength": 1 },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "url", "distribution"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "url": { "type": ["string", "null"] },
+        "distribution": { "enum": ["private_review_only", "redistributable_with_conditions", "public_domain"] }
+      }
+    },
+    "access": { "enum": ["public", "private", "licensed_private"] },
+    "reviewStatus": { "enum": ["pending", "source_verified", "domain_reviewed", "approved", "rejected"] },
+    "notes": { "type": "string" }
+  }
+}

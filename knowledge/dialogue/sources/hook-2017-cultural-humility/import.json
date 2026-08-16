@@ -1,0 +1,10 @@
+{
+  "sourceId": "hook-2017-cultural-humility",
+  "metadata": "metadata.json",
+  "outputDirectory": "../../private-sources/hook-2017-cultural-humility",
+  "copyImages": false,
+  "chunks": [
+    {"directoryName": "Cultural Humility Engaging Diverse Identities in Therapy (Joshua N. Hook, Donald D. Davis, Jesse Owen etc.) (z-library.sk, 1lib.sk, z-lib.sk).pdf-77da634b-3df7-48ec-9e78-68833b1f023e", "expectedPages": 200},
+    {"directoryName": "Cultural Humility Engaging Diverse Identities in Therapy (Joshua N. Hook, Donald D. Davis, Jesse Owen etc.) (z-library.sk, 1lib.sk, z-lib.sk).pdf-5792fe72-618b-4905-8ea6-e6054759e51c", "expectedPages": 39}
+  ]
+}

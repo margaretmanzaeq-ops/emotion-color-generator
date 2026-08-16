@@ -1,27 +1,42 @@
 {
-  "name": "site-creator-vinext-starter",
+  "name": "moodlens-ai-local-lab",
   "version": "0.1.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev",
-    "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build",
-    "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
-    "test": "npm run build && node --test tests/rendered-html.test.mjs",
+    "dev": "vinext dev",
+    "build": "vinext build",
+    "start": "vinext start",
+    "test": "npm run knowledge:validate && npm run dialogue:compile && npm run build && node --test tests/*.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
+    "ontology:generate": "node scripts/generate-emotion-color-codebook.mjs && node scripts/generate-emotion-ontology.mjs",
+    "knowledge:import:who": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/who-2024-lmm-health/import.json",
+    "knowledge:import:mi": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/miller-rollnick-2023-mi4/import.json",
+    "knowledge:import:ivey": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/ivey-2018-intentional-interviewing/import.json",
+    "knowledge:import:eft": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/elliott-2004-learning-eft/import.json",
+    "knowledge:import:cultural-humility": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/hook-2017-cultural-humility/import.json",
+    "knowledge:import:ai-behavioral-health": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/luxton-2016-ai-behavioral-mental-health/import.json",
+    "knowledge:import:dbt": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/linehan-2015-dbt-skills-training/import.json",
+    "knowledge:validate": "node scripts/validate-dialogue-knowledge.mjs",
+    "dialogue:compile": "node scripts/compile-dialogue-knowledge.mjs",
+    "dialogue:compile:test": "node scripts/compile-dialogue-knowledge.mjs --channel test-only",
+    "dialogue:compile:test:dbt": "node scripts/compile-dialogue-knowledge.mjs --channel test-only --source linehan-2015-dbt-skills-training --output app/dialogue-knowledge.json",
+    "demo:prepare": "node scripts/compile-dialogue-knowledge.mjs --channel test-only --output app/dialogue-knowledge.json",
+    "dialogue:review": "node scripts/generate-dialogue-review-board.mjs",
+    "dialogue:review:apply": "node scripts/apply-dialogue-review.mjs",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
     "next": "16.2.6",
     "react": "19.2.6",
-    "react-dom": "19.2.6",
-    "react-loading-skeleton": "3.5.0"
+    "react-dom": "19.2.6"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.37.1",
+    "@cloudflare/workers-types": "^4.20260702.1",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",

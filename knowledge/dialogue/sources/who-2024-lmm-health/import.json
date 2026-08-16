@@ -1,0 +1,12 @@
+{
+  "sourceId": "who-2024-lmm-health",
+  "metadata": "metadata.json",
+  "outputDirectory": "../../private-sources/who-2024-lmm-health",
+  "copyImages": true,
+  "chunks": [
+    {
+      "directoryName": "9789240084759-eng.pdf-d6aabcea-41f5-4895-b8b3-2c275a9de465",
+      "expectedPages": 98
+    }
+  ]
+}

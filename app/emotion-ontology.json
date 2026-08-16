@@ -1,0 +1,3287 @@
+{
+  "version": "0.1-theory",
+  "generatedFrom": {
+    "manual": "knowledge/ontology/manuals/emotion_layers_codebook_v0.1.md",
+    "colors": "app/color-codebook.json"
+  },
+  "principles": [
+    "具体事件保持自由文本，不编码成情绪。",
+    "每个原子代码只回答一个问题；不同信息域不能互相替代。",
+    "任何一层都可以作为入口，不要求每次走完全部层级。",
+    "身体信号只能提示值得询问，不能自动推导情绪。",
+    "情绪、评价、需要和行动之间只建立用户确认的关联，不宣告固定因果。",
+    "允许多种情绪并存，也允许未知、跳过和自定义。",
+    "AI 不揭露所谓真正情绪；证据不足时必须保留不确定并请求区分。"
+  ],
+  "references": {
+    "shaver1987": "Shaver et al. (1987), Emotion knowledge: Further exploration of a prototype approach.",
+    "laros2005": "Laros & Steenkamp (2005), Emotions in consumer behavior: A hierarchical approach.",
+    "ortonyFoss1987": "Ortony, Clore & Foss (1987), The referential structure of the affective lexicon.",
+    "occ1988": "Ortony, Clore & Collins (1988), The Cognitive Structure of Emotions.",
+    "smithLazarus1993": "Smith & Lazarus (1993), Appraisal components, core relational themes, and the emotions.",
+    "cowenKeltner2017": "Cowen & Keltner (2017), Self-report captures 27 distinct categories of emotion bridged by continuous gradients.",
+    "demszky2020": "Demszky et al. (2020), GoEmotions: A Dataset of Fine-Grained Emotions.",
+    "zupan2023": "Zupan et al. (2023), Categorising emotion words is affected by available response options.",
+    "thomsonCrocker2013": "Thomson & Crocker (2013), A data-driven classification of feelings.",
+    "plutchik1980": "Plutchik (1980), Emotion: A Psychoevolutionary Synthesis.",
+    "panksepp2010": "Panksepp (2010), Affective neuroscience of the emotional BrainMind."
+  },
+  "layerRules": {
+    "1": {
+      "label": "整体体验状态",
+      "question": "我大致舒服吗、能量如何、清楚吗？",
+      "inclusion": "只记录用户主观报告的基调、唤醒或清晰度。",
+      "exclusion": "整体状态不等于具体情绪；不能由高唤醒直接推出焦虑或愤怒。",
+      "selectionRule": "每个二级组通常选择 0 或 1 个；相反体验用“混合”而不是并列相反基调。",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    "2": {
+      "label": "身体与行为信号",
+      "question": "我的身体或行动冲动怎样？",
+      "inclusion": "只记录用户明确观察到的身体反应、精力状态或行动冲动。",
+      "exclusion": "信号不是情绪，不能自动翻译成害怕、愤怒或悲伤。",
+      "selectionRule": "允许多选，但每项必须有用户原话或忠实缩写作为观察证据。",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    "3": {
+      "label": "情绪概念",
+      "question": "我感到什么？",
+      "inclusion": "记录用户主观体验的情绪家族或具体情绪词。",
+      "exclusion": "身体状态、关系处境、评价判断、需要和行动冲动不能冒充情绪词。",
+      "selectionRule": "具体词优先；只有方向已知但无法细分时使用家族码。允许 1 至 3 个跨家族情绪并存。",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    "4": {
+      "label": "情境意义/评价",
+      "question": "我把这件事理解成什么？",
+      "inclusion": "记录用户对目标、风险、损失、责任、标准、关系或价值的主观解释。",
+      "exclusion": "评价不是客观事实，也不能由某个情绪词反推出唯一原因。",
+      "selectionRule": "允许并列；只有用户表达或确认的意义才能写入。相反评价要保留情境备注而非机械删除。",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    "5": {
+      "label": "需要",
+      "question": "什么需要被保护、恢复或满足？",
+      "inclusion": "记录用户此刻希望获得、恢复或守住的条件。",
+      "exclusion": "需要不是情绪的唯一原因，也不能从评价自动推出。",
+      "selectionRule": "可多选并按用户优先级排序；AI 只能提出候选，不能替用户决定重要性。",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    "6": {
+      "label": "回应行动",
+      "question": "我决定或尝试怎样回应？",
+      "inclusion": "记录用户计划、尝试或完成的具体回应类型。",
+      "exclusion": "行动不是情绪，也不能反向证明前面的情绪或评价正确。",
+      "selectionRule": "行动类型与执行状态分开；只记录用户已经表达、选择或确认的行动。",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    "9": {
+      "label": "记录控制",
+      "question": "这里是否需要保留未知、跳过或自定义？",
+      "inclusion": "记录暂时不知道、暂不回答或用户自定义补充。",
+      "exclusion": "未知不等于没有感受，跳过不等于否认。",
+      "selectionRule": "尊重用户原词，不由系统擅自改写。",
+      "references": [
+        "zupan2023"
+      ]
+    }
+  },
+  "entries": [
+    {
+      "code": "1.01.01",
+      "label": "舒服",
+      "layer": "1",
+      "groupCode": "1.01",
+      "parentCode": null,
+      "coreMeaning": "主观上感到适宜、自在或被安放",
+      "boundary": "不等于快乐，也可以是安静。",
+      "definition": "主观上感到适宜、自在或被安放；不等于快乐，也可以是安静。",
+      "hex": "#B8D8C4",
+      "metaphor": "整体感受的环境光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.01.02",
+      "label": "不舒服",
+      "layer": "1",
+      "groupCode": "1.01",
+      "parentCode": null,
+      "coreMeaning": "有不适、抵触或负荷感，但暂时不能准确命名",
+      "boundary": "不等于身体疼痛。",
+      "definition": "有不适、抵触或负荷感，但暂时不能准确命名；不等于身体疼痛。",
+      "hex": "#C9A5A8",
+      "metaphor": "整体感受的环境光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.01.03",
+      "label": "混合",
+      "layer": "1",
+      "groupCode": "1.01",
+      "parentCode": null,
+      "coreMeaning": "同时存在相反或不同方向的体验，如高兴又害怕。",
+      "boundary": "",
+      "definition": "同时存在相反或不同方向的体验，如高兴又害怕。",
+      "hex": "#AAA1C4",
+      "metaphor": "整体感受的环境光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.01.04",
+      "label": "麻木/空",
+      "layer": "1",
+      "groupCode": "1.01",
+      "parentCode": null,
+      "coreMeaning": "主观感受变弱、空掉或难以触及",
+      "boundary": "不同于低落，低落仍可感到悲伤。",
+      "definition": "主观感受变弱、空掉或难以触及；不同于低落，低落仍可感到悲伤。",
+      "hex": "#949CA6",
+      "metaphor": "整体感受的环境光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.01.05",
+      "label": "中性/无明显倾向",
+      "layer": "1",
+      "groupCode": "1.01",
+      "parentCode": null,
+      "coreMeaning": "当下没有可辨认的舒适或不适倾向",
+      "boundary": "不同于麻木。",
+      "definition": "当下没有可辨认的舒适或不适倾向；不同于麻木。",
+      "hex": "#C7CDD3",
+      "metaphor": "整体感受的环境光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.01.99",
+      "label": "其他感受基调",
+      "layer": "1",
+      "groupCode": "1.01",
+      "parentCode": null,
+      "coreMeaning": "未被以上词覆盖的整体感受。",
+      "boundary": "",
+      "definition": "未被以上词覆盖的整体感受。",
+      "hex": "#B0B8BF",
+      "metaphor": "整体感受的环境光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.02.01",
+      "label": "高唤醒",
+      "layer": "1",
+      "groupCode": "1.02",
+      "parentCode": null,
+      "coreMeaning": "紧绷、活跃、难安静，可能是兴奋、愤怒或焦虑",
+      "boundary": "本身不带好坏。",
+      "definition": "紧绷、活跃、难安静，可能是兴奋、愤怒或焦虑；本身不带好坏。",
+      "hex": "#EEB85B",
+      "metaphor": "能量的亮度与活跃度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.02.02",
+      "label": "平稳",
+      "layer": "1",
+      "groupCode": "1.02",
+      "parentCode": null,
+      "coreMeaning": "身体和注意力没有明显加速或下降",
+      "boundary": "不同于快乐或放松。",
+      "definition": "身体和注意力没有明显加速或下降；不同于快乐或放松。",
+      "hex": "#91B5B4",
+      "metaphor": "能量的亮度与活跃度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.02.03",
+      "label": "低能量",
+      "layer": "1",
+      "groupCode": "1.02",
+      "parentCode": null,
+      "coreMeaning": "精力下降、迟缓或难启动",
+      "boundary": "不同于麻木，低能量仍可能有清晰感受。",
+      "definition": "精力下降、迟缓或难启动；不同于麻木，低能量仍可能有清晰感受。",
+      "hex": "#8291A4",
+      "metaphor": "能量的亮度与活跃度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.02.99",
+      "label": "其他唤醒状态",
+      "layer": "1",
+      "groupCode": "1.02",
+      "parentCode": null,
+      "coreMeaning": "不适合以上三类的能量体验。",
+      "boundary": "",
+      "definition": "不适合以上三类的能量体验。",
+      "hex": "#A5B3B6",
+      "metaphor": "能量的亮度与活跃度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.03.01",
+      "label": "清楚",
+      "layer": "1",
+      "groupCode": "1.03",
+      "parentCode": null,
+      "coreMeaning": "能大致说出自己在感受什么以及为何如此。",
+      "boundary": "",
+      "definition": "能大致说出自己在感受什么以及为何如此。",
+      "hex": "#71B6A4",
+      "metaphor": "清晰度与可辨识性",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.03.02",
+      "label": "有些模糊",
+      "layer": "1",
+      "groupCode": "1.03",
+      "parentCode": null,
+      "coreMeaning": "能辨认部分方向，但无法找到合适的具体词。",
+      "boundary": "",
+      "definition": "能辨认部分方向，但无法找到合适的具体词。",
+      "hex": "#B4A470",
+      "metaphor": "清晰度与可辨识性",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.03.03",
+      "label": "混乱/说不清",
+      "layer": "1",
+      "groupCode": "1.03",
+      "parentCode": null,
+      "coreMeaning": "体验很多、彼此冲突或无法组织",
+      "boundary": "不同于“中性”。",
+      "definition": "体验很多、彼此冲突或无法组织；不同于“中性”。",
+      "hex": "#9A83A4",
+      "metaphor": "清晰度与可辨识性",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "1.03.99",
+      "label": "其他清晰程度",
+      "layer": "1",
+      "groupCode": "1.03",
+      "parentCode": null,
+      "coreMeaning": "未被以上词覆盖的主观清晰度。",
+      "boundary": "",
+      "definition": "未被以上词覆盖的主观清晰度。",
+      "hex": "#A2B3B0",
+      "metaphor": "清晰度与可辨识性",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "2.01.01",
+      "label": "心跳加快/心慌",
+      "layer": "2",
+      "groupCode": "2.01",
+      "parentCode": null,
+      "coreMeaning": "明显感到心跳加速或心慌",
+      "boundary": "不自动等于恐惧。",
+      "definition": "明显感到心跳加速或心慌；不自动等于恐惧。",
+      "hex": "#CF5E5E",
+      "metaphor": "循环、呼吸与体温的暖色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.01.02",
+      "label": "胸闷/呼吸受限",
+      "layer": "2",
+      "groupCode": "2.01",
+      "parentCode": null,
+      "coreMeaning": "胸口压迫、呼吸不顺或难深呼吸",
+      "boundary": "与心跳加快可并存。",
+      "definition": "胸口压迫、呼吸不顺或难深呼吸；与心跳加快可并存。",
+      "hex": "#D2736A",
+      "metaphor": "循环、呼吸与体温的暖色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.01.03",
+      "label": "脸热/发烫",
+      "layer": "2",
+      "groupCode": "2.01",
+      "parentCode": null,
+      "coreMeaning": "面部发热、潮红",
+      "boundary": "常见于尴尬、愤怒或紧张。",
+      "definition": "面部发热、潮红；常见于尴尬、愤怒或紧张。",
+      "hex": "#D68776",
+      "metaphor": "循环、呼吸与体温的暖色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.01.04",
+      "label": "发抖/颤动",
+      "layer": "2",
+      "groupCode": "2.01",
+      "parentCode": null,
+      "coreMeaning": "肢体或声音不自主颤动",
+      "boundary": "与冷、疾病等非情绪因素也应区分。",
+      "definition": "肢体或声音不自主颤动；与冷、疾病等非情绪因素也应区分。",
+      "hex": "#CF7C5E",
+      "metaphor": "循环、呼吸与体温的暖色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.01.99",
+      "label": "其他自主神经信号",
+      "layer": "2",
+      "groupCode": "2.01",
+      "parentCode": null,
+      "coreMeaning": "例如出汗、发冷、呼吸急促。",
+      "boundary": "",
+      "definition": "例如出汗、发冷、呼吸急促。",
+      "hex": "#CC9B93",
+      "metaphor": "循环、呼吸与体温的暖色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.02.01",
+      "label": "肩颈紧/身体紧绷",
+      "layer": "2",
+      "groupCode": "2.02",
+      "parentCode": null,
+      "coreMeaning": "持续用力、僵硬或难放松",
+      "boundary": "不同于短暂的高唤醒。",
+      "definition": "持续用力、僵硬或难放松；不同于短暂的高唤醒。",
+      "hex": "#BF6F4A",
+      "metaphor": "肌肉、内脏与紧缩感的土色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.02.02",
+      "label": "咬牙/下颌紧",
+      "layer": "2",
+      "groupCode": "2.02",
+      "parentCode": null,
+      "coreMeaning": "下颌用力、咬紧牙关",
+      "boundary": "可与愤怒或克制有关，但不做推断。",
+      "definition": "下颌用力、咬紧牙关；可与愤怒或克制有关，但不做推断。",
+      "hex": "#C38955",
+      "metaphor": "肌肉、内脏与紧缩感的土色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.02.03",
+      "label": "胃缩紧/反胃",
+      "layer": "2",
+      "groupCode": "2.02",
+      "parentCode": null,
+      "coreMeaning": "胃部紧缩、翻腾或恶心",
+      "boundary": "不同于“厌恶”这一情绪词。",
+      "definition": "胃部紧缩、翻腾或恶心；不同于“厌恶”这一情绪词。",
+      "hex": "#C7A060",
+      "metaphor": "肌肉、内脏与紧缩感的土色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.02.99",
+      "label": "其他肌肉或内脏信号",
+      "layer": "2",
+      "groupCode": "2.02",
+      "parentCode": null,
+      "coreMeaning": "例如头痛、发麻、手脚冰凉。",
+      "boundary": "",
+      "definition": "例如头痛、发麻、手脚冰凉。",
+      "hex": "#BB9C81",
+      "metaphor": "肌肉、内脏与紧缩感的土色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.03.01",
+      "label": "疲惫",
+      "layer": "2",
+      "groupCode": "2.03",
+      "parentCode": null,
+      "coreMeaning": "需要休息、精力不足",
+      "boundary": "不等于悲伤或麻木。",
+      "definition": "需要休息、精力不足；不等于悲伤或麻木。",
+      "hex": "#69AB69",
+      "metaphor": "精力与恢复的植被色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.03.02",
+      "label": "有活力",
+      "layer": "2",
+      "groupCode": "2.03",
+      "parentCode": null,
+      "coreMeaning": "感到精力充足、容易行动",
+      "boundary": "不等于兴奋。",
+      "definition": "感到精力充足、容易行动；不等于兴奋。",
+      "hex": "#73B085",
+      "metaphor": "精力与恢复的植被色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.03.03",
+      "label": "放松",
+      "layer": "2",
+      "groupCode": "2.03",
+      "parentCode": null,
+      "coreMeaning": "肌肉和注意力可松开",
+      "boundary": "不同于释然，释然通常包含紧张解除后的意义。",
+      "definition": "肌肉和注意力可松开；不同于释然，释然通常包含紧张解除后的意义。",
+      "hex": "#7CB69F",
+      "metaphor": "精力与恢复的植被色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.03.99",
+      "label": "其他精力状态",
+      "layer": "2",
+      "groupCode": "2.03",
+      "parentCode": null,
+      "coreMeaning": "未被以上词覆盖的身体精力体验。",
+      "boundary": "",
+      "definition": "未被以上词覆盖的身体精力体验。",
+      "hex": "#9AACA0",
+      "metaphor": "精力与恢复的植被色信号",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.04.01",
+      "label": "想躲开/逃离",
+      "layer": "2",
+      "groupCode": "2.04",
+      "parentCode": null,
+      "coreMeaning": "想拉开距离、退出场景",
+      "boundary": "是行动冲动，不等于害怕。",
+      "definition": "想拉开距离、退出场景；是行动冲动，不等于害怕。",
+      "hex": "#7564A0",
+      "metaphor": "行动冲动的边缘标记",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.04.02",
+      "label": "想争辩/反击",
+      "layer": "2",
+      "groupCode": "2.04",
+      "parentCode": null,
+      "coreMeaning": "想指出、对抗或反击",
+      "boundary": "是行动冲动，不等于愤怒。",
+      "definition": "想指出、对抗或反击；是行动冲动，不等于愤怒。",
+      "hex": "#856EA6",
+      "metaphor": "行动冲动的边缘标记",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.04.03",
+      "label": "想哭/流泪",
+      "layer": "2",
+      "groupCode": "2.04",
+      "parentCode": null,
+      "coreMeaning": "想流泪或已经流泪",
+      "boundary": "可出现于悲伤、感动、愤怒或释然。",
+      "definition": "想流泪或已经流泪；可出现于悲伤、感动、愤怒或释然。",
+      "hex": "#9377AC",
+      "metaphor": "行动冲动的边缘标记",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.04.04",
+      "label": "沉默/冻结",
+      "layer": "2",
+      "groupCode": "2.04",
+      "parentCode": null,
+      "coreMeaning": "说不出话、停住或不想回应",
+      "boundary": "不同于主动暂停。",
+      "definition": "说不出话、停住或不想回应；不同于主动暂停。",
+      "hex": "#8C64A0",
+      "metaphor": "行动冲动的边缘标记",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.04.05",
+      "label": "反复确认/反刍",
+      "layer": "2",
+      "groupCode": "2.04",
+      "parentCode": null,
+      "coreMeaning": "不断查看、确认或在脑中重复事件",
+      "boundary": "不同于一次性的思考。",
+      "definition": "不断查看、确认或在脑中重复事件；不同于一次性的思考。",
+      "hex": "#9A6EA6",
+      "metaphor": "行动冲动的边缘标记",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "2.04.99",
+      "label": "其他行动冲动",
+      "layer": "2",
+      "groupCode": "2.04",
+      "parentCode": null,
+      "coreMeaning": "未被以上词覆盖的可觉察反应。",
+      "boundary": "",
+      "definition": "未被以上词覆盖的可觉察反应。",
+      "hex": "#9C92A5",
+      "metaphor": "行动冲动的边缘标记",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "ortonyFoss1987",
+        "thomsonCrocker2013"
+      ]
+    },
+    {
+      "code": "3.01.00",
+      "label": "快乐/满足家族",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": null,
+      "coreMeaning": "因获得、顺利、愉悦或安稳而产生的正向体验总称。",
+      "boundary": "",
+      "definition": "因获得、顺利、愉悦或安稳而产生的正向体验总称。",
+      "hex": "#D1AF3D",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.01",
+      "label": "开心/愉悦",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "当下直接的好心情",
+      "boundary": "比“满足”更即时。",
+      "definition": "当下直接的好心情；比“满足”更即时。",
+      "hex": "#F2C94C",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.02",
+      "label": "兴奋",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "高能量的愉悦和期待",
+      "boundary": "不同于平静的开心。",
+      "definition": "高能量的愉悦和期待；不同于平静的开心。",
+      "hex": "#F59E42",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.03",
+      "label": "满足",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "感到足够、圆满或不再缺少",
+      "boundary": "不同于短暂开心。",
+      "definition": "感到足够、圆满或不再缺少；不同于短暂开心。",
+      "hex": "#D5B65C",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.04",
+      "label": "感激",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "对他人、关系或获得之物的珍视",
+      "boundary": "不同于一般开心。",
+      "definition": "对他人、关系或获得之物的珍视；不同于一般开心。",
+      "hex": "#E5A968",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.05",
+      "label": "释然",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "原有紧张、担忧或负担被解除后的松开",
+      "boundary": "不同于“放松”的纯身体状态。",
+      "definition": "原有紧张、担忧或负担被解除后的松开；不同于“放松”的纯身体状态。",
+      "hex": "#9DC7A6",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.06",
+      "label": "希望",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "对未来存在可实现的积极可能",
+      "boundary": "不同于确定的开心。",
+      "definition": "对未来存在可实现的积极可能；不同于确定的开心。",
+      "hex": "#A8C970",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.01.99",
+      "label": "其他快乐/满足",
+      "layer": "3",
+      "groupCode": "3.01",
+      "parentCode": "3.01.00",
+      "coreMeaning": "例如欣慰、幸福、愉快。",
+      "boundary": "",
+      "definition": "例如欣慰、幸福、愉快。",
+      "hex": "#D6BF76",
+      "metaphor": "日光、获得与展开",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.00",
+      "label": "连接/爱家族",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": null,
+      "coreMeaning": "与人、群体或重要对象的靠近、关心与联结体验总称。",
+      "boundary": "",
+      "definition": "与人、群体或重要对象的靠近、关心与联结体验总称。",
+      "hex": "#C46875",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.01",
+      "label": "温暖",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "感到被善待、被照顾或愿意关心",
+      "boundary": "不同于身体发热。",
+      "definition": "感到被善待、被照顾或愿意关心；不同于身体发热。",
+      "hex": "#E5A0A5",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.02",
+      "label": "亲近",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "感到距离缩短、可以靠近",
+      "boundary": "不同于“想念”的缺席感。",
+      "definition": "感到距离缩短、可以靠近；不同于“想念”的缺席感。",
+      "hex": "#D98796",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.03",
+      "label": "牵挂/关心",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "对某人或某事持续在意",
+      "boundary": "可以是对他人的指向。",
+      "definition": "对某人或某事持续在意；可以是对他人的指向。",
+      "hex": "#C77F8E",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.04",
+      "label": "想念",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "因重要对象不在身边而希望靠近",
+      "boundary": "包含缺席。",
+      "definition": "因重要对象不在身边而希望靠近；包含缺席。",
+      "hex": "#B97991",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.05",
+      "label": "珍惜",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "认识到某段关系、人物或时刻的重要价值",
+      "boundary": "不同于感激的“受惠”重点。",
+      "definition": "认识到某段关系、人物或时刻的重要价值；不同于感激的“受惠”重点。",
+      "hex": "#D6A06A",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.06",
+      "label": "被支持感",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "感到有人站在自己一边或可依靠",
+      "boundary": "不同于“被认可”。",
+      "definition": "感到有人站在自己一边或可依靠；不同于“被认可”。",
+      "hex": "#98BDAE",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.02.99",
+      "label": "其他连接/爱",
+      "layer": "3",
+      "groupCode": "3.02",
+      "parentCode": "3.02.00",
+      "coreMeaning": "例如爱意、依恋、安心于关系中。",
+      "boundary": "",
+      "definition": "例如爱意、依恋、安心于关系中。",
+      "hex": "#D09AA2",
+      "metaphor": "体温、亲近与关系温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.00",
+      "label": "骄傲/被认可家族",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": null,
+      "coreMeaning": "与能力、成就、价值或社会肯定有关的正向自我体验总称。",
+      "boundary": "",
+      "definition": "与能力、成就、价值或社会肯定有关的正向自我体验总称。",
+      "hex": "#B99341",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.01",
+      "label": "自豪",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": "3.03.00",
+      "coreMeaning": "对自己或重要他人的成就感到骄傲",
+      "boundary": "不同于兴奋。",
+      "definition": "对自己或重要他人的成就感到骄傲；不同于兴奋。",
+      "hex": "#D2A642",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.02",
+      "label": "自信",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": "3.03.00",
+      "coreMeaning": "相信自己有能力处理事情",
+      "boundary": "偏向未来的胜任感。",
+      "definition": "相信自己有能力处理事情；偏向未来的胜任感。",
+      "hex": "#5EAA99",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.03",
+      "label": "成就感",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": "3.03.00",
+      "coreMeaning": "因完成目标、解决问题而有所得",
+      "boundary": "不同于他人给出的肯定。",
+      "definition": "因完成目标、解决问题而有所得；不同于他人给出的肯定。",
+      "hex": "#C9873A",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.04",
+      "label": "被认可感",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": "3.03.00",
+      "coreMeaning": "感到自己的能力、贡献或价值得到肯定",
+      "boundary": "不同于被支持。",
+      "definition": "感到自己的能力、贡献或价值得到肯定；不同于被支持。",
+      "hex": "#CDAE6A",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.05",
+      "label": "被看见感",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": "3.03.00",
+      "coreMeaning": "感到自己的存在、努力或独特处被注意到",
+      "boundary": "比被认可更宽。",
+      "definition": "感到自己的存在、努力或独特处被注意到；比被认可更宽。",
+      "hex": "#DEC37D",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.03.99",
+      "label": "其他骄傲/认可",
+      "layer": "3",
+      "groupCode": "3.03",
+      "parentCode": "3.03.00",
+      "coreMeaning": "例如扬眉吐气、胜任感。",
+      "boundary": "",
+      "definition": "例如扬眉吐气、胜任感。",
+      "hex": "#C3AA74",
+      "metaphor": "金属光泽、价值与认可",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.00",
+      "label": "愤怒/边界家族",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": null,
+      "coreMeaning": "与阻碍、冒犯、不公或边界受损相关的激活性体验总称。",
+      "boundary": "",
+      "definition": "与阻碍、冒犯、不公或边界受损相关的激活性体验总称。",
+      "hex": "#B9423C",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.01",
+      "label": "烦躁",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "持续、低到中强度的不耐烦或易被触发",
+      "boundary": "常不指向单一事件。",
+      "definition": "持续、低到中强度的不耐烦或易被触发；常不指向单一事件。",
+      "hex": "#D88876",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.02",
+      "label": "恼火",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "对某个具体行为或干扰感到不快",
+      "boundary": "比烦躁更有对象。",
+      "definition": "对某个具体行为或干扰感到不快；比烦躁更有对象。",
+      "hex": "#D76259",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.03",
+      "label": "愤怒",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "明确感到被伤害、阻碍或不公并出现对抗倾向。",
+      "boundary": "",
+      "definition": "明确感到被伤害、阻碍或不公并出现对抗倾向。",
+      "hex": "#C94D4A",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.04",
+      "label": "暴怒",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "强度很高、难以压下的愤怒",
+      "boundary": "不同于一般愤怒。",
+      "definition": "强度很高、难以压下的愤怒；不同于一般愤怒。",
+      "hex": "#962F3B",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.05",
+      "label": "怨恨",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "愤怒长期未被处理或未被修复后持续积累",
+      "boundary": "不同于一次性恼火。",
+      "definition": "愤怒长期未被处理或未被修复后持续积累；不同于一次性恼火。",
+      "hex": "#814051",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.06",
+      "label": "委屈",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "感到自己受到不公平对待却难以表达、难以被理解",
+      "boundary": "常可与悲伤并存。",
+      "definition": "感到自己受到不公平对待却难以表达、难以被理解；常可与悲伤并存。",
+      "hex": "#C97578",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.07",
+      "label": "不公平感",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "对资源、规则或对待方式失衡的感受",
+      "boundary": "可有愤怒但重点在公平判断。",
+      "definition": "对资源、规则或对待方式失衡的感受；可有愤怒但重点在公平判断。",
+      "hex": "#BA5A51",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.08",
+      "label": "嫉妒",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "因比较而担心自己不如他人、被取代或失去位置",
+      "boundary": "不同于单纯羡慕。",
+      "definition": "因比较而担心自己不如他人、被取代或失去位置；不同于单纯羡慕。",
+      "hex": "#9D6A54",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.04.99",
+      "label": "其他愤怒/边界",
+      "layer": "3",
+      "groupCode": "3.04",
+      "parentCode": "3.04.00",
+      "coreMeaning": "例如气愤、憋屈、敌意。",
+      "boundary": "",
+      "definition": "例如气愤、憋屈、敌意。",
+      "hex": "#C5726D",
+      "metaphor": "热、血流、警戒与边界",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.00",
+      "label": "恐惧/焦虑家族",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": null,
+      "coreMeaning": "与威胁、危险、不确定或失控风险有关的警觉性体验总称。",
+      "boundary": "",
+      "definition": "与威胁、危险、不确定或失控风险有关的警觉性体验总称。",
+      "hex": "#535F97",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.01",
+      "label": "紧张",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "面对要求、评价或不确定时的即时绷紧",
+      "boundary": "强度通常较低。",
+      "definition": "面对要求、评价或不确定时的即时绷紧；强度通常较低。",
+      "hex": "#7787B5",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.02",
+      "label": "担心",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "围绕未来结果反复挂念",
+      "boundary": "比紧张更偏向持续的思虑。",
+      "definition": "围绕未来结果反复挂念；比紧张更偏向持续的思虑。",
+      "hex": "#6978AC",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.03",
+      "label": "不安",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "有风险或不对劲的预感，但对象不一定清楚",
+      "boundary": "不同于恐慌。",
+      "definition": "有风险或不对劲的预感，但对象不一定清楚；不同于恐慌。",
+      "hex": "#7D7AA4",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.04",
+      "label": "害怕",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "对具体或可想象的威胁有明确回避感。",
+      "boundary": "",
+      "definition": "对具体或可想象的威胁有明确回避感。",
+      "hex": "#596A99",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.05",
+      "label": "恐慌",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "强烈、压倒性的害怕或失控感，常伴身体高唤醒。",
+      "boundary": "",
+      "definition": "强烈、压倒性的害怕或失控感，常伴身体高唤醒。",
+      "hex": "#454F7C",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.06",
+      "label": "警觉",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "注意力持续扫描风险、难放松",
+      "boundary": "不同于好奇的注意力。",
+      "definition": "注意力持续扫描风险、难放松；不同于好奇的注意力。",
+      "hex": "#64718E",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.07",
+      "label": "无措",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "不知道如何应对、缺少可行动感",
+      "boundary": "可与焦虑或悲伤并存。",
+      "definition": "不知道如何应对、缺少可行动感；可与焦虑或悲伤并存。",
+      "hex": "#7C8297",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.05.99",
+      "label": "其他恐惧/焦虑",
+      "layer": "3",
+      "groupCode": "3.05",
+      "parentCode": "3.05.00",
+      "coreMeaning": "例如忧虑、惊惧、戒备。",
+      "boundary": "",
+      "definition": "例如忧虑、惊惧、戒备。",
+      "hex": "#7D85AA",
+      "metaphor": "暮色、未知与风险扫描",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.00",
+      "label": "悲伤/失去家族",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": null,
+      "coreMeaning": "与失去、落空、分离或无力挽回有关的低落性体验总称。",
+      "boundary": "",
+      "definition": "与失去、落空、分离或无力挽回有关的低落性体验总称。",
+      "hex": "#5C80A3",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.01",
+      "label": "难过",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "直接而一般性的悲伤",
+      "boundary": "适合尚未细分的表达。",
+      "definition": "直接而一般性的悲伤；适合尚未细分的表达。",
+      "hex": "#7395B9",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.02",
+      "label": "失落",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "期待、位置、联系或所得没有了",
+      "boundary": "比难过更突出“落空”。",
+      "definition": "期待、位置、联系或所得没有了；比难过更突出“落空”。",
+      "hex": "#7C91B1",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.03",
+      "label": "孤独",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "缺少有意义的连接或被理解感",
+      "boundary": "不等于一个人待着。",
+      "definition": "缺少有意义的连接或被理解感；不等于一个人待着。",
+      "hex": "#687FA2",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.04",
+      "label": "失望",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "期待与现实不符",
+      "boundary": "可以带愤怒，也可以带悲伤。",
+      "definition": "期待与现实不符；可以带愤怒，也可以带悲伤。",
+      "hex": "#8794A9",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.05",
+      "label": "悲痛",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "面对重大损失时强烈而持续的哀伤",
+      "boundary": "比难过强度高。",
+      "definition": "面对重大损失时强烈而持续的哀伤；比难过强度高。",
+      "hex": "#506A8C",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.06",
+      "label": "空虚",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "感到内在缺乏内容、意义或连接",
+      "boundary": "与麻木可并存，但空虚仍可被体验到。",
+      "definition": "感到内在缺乏内容、意义或连接；与麻木可并存，但空虚仍可被体验到。",
+      "hex": "#8E9BA8",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.07",
+      "label": "无力",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "感到无法改变或挽回",
+      "boundary": "不同于身体疲惫。",
+      "definition": "感到无法改变或挽回；不同于身体疲惫。",
+      "hex": "#6C7186",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.06.99",
+      "label": "其他悲伤/失去",
+      "layer": "3",
+      "groupCode": "3.06",
+      "parentCode": "3.06.00",
+      "coreMeaning": "例如沮丧、哀伤、心酸。",
+      "boundary": "",
+      "definition": "例如沮丧、哀伤、心酸。",
+      "hex": "#8B9EB1",
+      "metaphor": "水、收缩与失去后的沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.00",
+      "label": "羞耻/内疚家族",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": null,
+      "coreMeaning": "与自我评价、社会评价、做错或伤害他人有关的自我意识情绪总称。",
+      "boundary": "",
+      "definition": "与自我评价、社会评价、做错或伤害他人有关的自我意识情绪总称。",
+      "hex": "#87687A",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.01",
+      "label": "尴尬",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "因社交失误、被注意或不合时宜而短暂不自在",
+      "boundary": "不同于深层羞耻。",
+      "definition": "因社交失误、被注意或不合时宜而短暂不自在；不同于深层羞耻。",
+      "hex": "#B58A9D",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.02",
+      "label": "羞愧",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "对“我这个人不够好/不该被看见”的负面自我感受",
+      "boundary": "指向整体自我。",
+      "definition": "对“我这个人不够好/不该被看见”的负面自我感受；指向整体自我。",
+      "hex": "#8C637E",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.03",
+      "label": "自责",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "把不好的结果主要归因于自己",
+      "boundary": "是可记录的自我评价，也可能与内疚并存。",
+      "definition": "把不好的结果主要归因于自己；是可记录的自我评价，也可能与内疚并存。",
+      "hex": "#9D7289",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.04",
+      "label": "内疚",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "因自己的具体行为可能伤害了他人或违背承诺而不安",
+      "boundary": "指向行为而非整体自我。",
+      "definition": "因自己的具体行为可能伤害了他人或违背承诺而不安；指向行为而非整体自我。",
+      "hex": "#A06D72",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.05",
+      "label": "后悔",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "希望过去做出不同选择",
+      "boundary": "未必包含对他人的伤害。",
+      "definition": "希望过去做出不同选择；未必包含对他人的伤害。",
+      "hex": "#B67E6A",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.06",
+      "label": "觉得自己不够好",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "胜任、价值或可接受性受到怀疑",
+      "boundary": "不同于具体事件的内疚。",
+      "definition": "胜任、价值或可接受性受到怀疑；不同于具体事件的内疚。",
+      "hex": "#79677A",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.07.99",
+      "label": "其他羞耻/内疚",
+      "layer": "3",
+      "groupCode": "3.07",
+      "parentCode": "3.07.00",
+      "coreMeaning": "例如难为情、愧疚、懊悔。",
+      "boundary": "",
+      "definition": "例如难为情、愧疚、懊悔。",
+      "hex": "#A18C98",
+      "metaphor": "向内收拢的暗玫瑰与自我注视",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.00",
+      "label": "厌恶/排斥家族",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": null,
+      "coreMeaning": "与想远离、不愿接触或认为不合适有关的排斥性体验总称。",
+      "boundary": "",
+      "definition": "与想远离、不愿接触或认为不合适有关的排斥性体验总称。",
+      "hex": "#808F5B",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.01",
+      "label": "反感",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": "3.08.00",
+      "coreMeaning": "轻到中等程度的不喜欢",
+      "boundary": "不同于强烈的恶心。",
+      "definition": "轻到中等程度的不喜欢；不同于强烈的恶心。",
+      "hex": "#A4AD71",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.02",
+      "label": "厌恶",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": "3.08.00",
+      "coreMeaning": "对对象、行为或观念有明显排斥",
+      "boundary": "可带道德评价。",
+      "definition": "对对象、行为或观念有明显排斥；可带道德评价。",
+      "hex": "#859455",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.03",
+      "label": "恶心",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": "3.08.00",
+      "coreMeaning": "强烈的生理或心理排斥，常带身体感受",
+      "boundary": "不同于胃部不适本身。",
+      "definition": "强烈的生理或心理排斥，常带身体感受；不同于胃部不适本身。",
+      "hex": "#6B7749",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.04",
+      "label": "厌烦",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": "3.08.00",
+      "coreMeaning": "对重复、拖延或持续刺激感到不耐受",
+      "boundary": "不同于愤怒的被冒犯感。",
+      "definition": "对重复、拖延或持续刺激感到不耐受；不同于愤怒的被冒犯感。",
+      "hex": "#A39A62",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.05",
+      "label": "抗拒",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": "3.08.00",
+      "coreMeaning": "不想接受、进入或继续某件事",
+      "boundary": "可同时包含恐惧、厌恶或边界感。",
+      "definition": "不想接受、进入或继续某件事；可同时包含恐惧、厌恶或边界感。",
+      "hex": "#72825C",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.08.99",
+      "label": "其他厌恶/排斥",
+      "layer": "3",
+      "groupCode": "3.08",
+      "parentCode": "3.08.00",
+      "coreMeaning": "例如嫌弃、排斥、抵触。",
+      "boundary": "",
+      "definition": "例如嫌弃、排斥、抵触。",
+      "hex": "#9AA385",
+      "metaphor": "避开、腐败警报与排斥",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.09.00",
+      "label": "惊讶/意识到家族",
+      "layer": "3",
+      "groupCode": "3.09",
+      "parentCode": null,
+      "coreMeaning": "因新信息、反差或突然理解而发生的定向体验总称。",
+      "boundary": "",
+      "definition": "因新信息、反差或突然理解而发生的定向体验总称。",
+      "hex": "#47A0AE",
+      "metaphor": "闪现、信息与重新定向",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.09.01",
+      "label": "惊讶",
+      "layer": "3",
+      "groupCode": "3.09",
+      "parentCode": "3.09.00",
+      "coreMeaning": "事件明显出乎预料",
+      "boundary": "不自动表示喜欢或害怕。",
+      "definition": "事件明显出乎预料；不自动表示喜欢或害怕。",
+      "hex": "#55B7C3",
+      "metaphor": "闪现、信息与重新定向",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.09.02",
+      "label": "困惑",
+      "layer": "3",
+      "groupCode": "3.09",
+      "parentCode": "3.09.00",
+      "coreMeaning": "信息难以理解、彼此矛盾或缺少线索",
+      "boundary": "不同于焦虑的威胁感。",
+      "definition": "信息难以理解、彼此矛盾或缺少线索；不同于焦虑的威胁感。",
+      "hex": "#6C9FAE",
+      "metaphor": "闪现、信息与重新定向",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.09.03",
+      "label": "意识到/顿悟",
+      "layer": "3",
+      "groupCode": "3.09",
+      "parentCode": "3.09.00",
+      "coreMeaning": "突然看清联系、意义或事实",
+      "boundary": "不同于一般惊讶。",
+      "definition": "突然看清联系、意义或事实；不同于一般惊讶。",
+      "hex": "#4FA6A1",
+      "metaphor": "闪现、信息与重新定向",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.09.04",
+      "label": "好奇",
+      "layer": "3",
+      "groupCode": "3.09",
+      "parentCode": "3.09.00",
+      "coreMeaning": "被未知信息吸引并愿意探索",
+      "boundary": "不同于担心的风险扫描。",
+      "definition": "被未知信息吸引并愿意探索；不同于担心的风险扫描。",
+      "hex": "#79B78D",
+      "metaphor": "闪现、信息与重新定向",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.09.99",
+      "label": "其他惊讶/意识到",
+      "layer": "3",
+      "groupCode": "3.09",
+      "parentCode": "3.09.00",
+      "coreMeaning": "例如震惊、恍然大悟。",
+      "boundary": "",
+      "definition": "例如震惊、恍然大悟。",
+      "hex": "#76B2BC",
+      "metaphor": "闪现、信息与重新定向",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.99.01",
+      "label": "自定义情绪词",
+      "layer": "3",
+      "groupCode": "3.99",
+      "parentCode": null,
+      "coreMeaning": "用户输入一个尚未收录、但确实用来描述主观情绪的词",
+      "boundary": "应保留原词。",
+      "definition": "用户输入一个尚未收录、但确实用来描述主观情绪的词；应保留原词。",
+      "hex": "#798596",
+      "metaphor": "尚未归类的开放空间",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "3.99.02",
+      "label": "无法命名的情绪",
+      "layer": "3",
+      "groupCode": "3.99",
+      "parentCode": null,
+      "coreMeaning": "确实有情绪，但目前找不到词",
+      "boundary": "与 `1.03.03` 可同时使用。",
+      "definition": "确实有情绪，但目前找不到词；与 `1.03.03` 可同时使用。",
+      "hex": "#81889C",
+      "metaphor": "尚未归类的开放空间",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "shaver1987",
+        "laros2005",
+        "cowenKeltner2017",
+        "demszky2020",
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "4.01.01",
+      "label": "目标被阻碍",
+      "layer": "4",
+      "groupCode": "4.01",
+      "parentCode": null,
+      "coreMeaning": "想达到的结果被人、规则或条件拦住",
+      "boundary": "不同于纯粹的资源不足。",
+      "definition": "想达到的结果被人、规则或条件拦住；不同于纯粹的资源不足。",
+      "hex": "#54A08B",
+      "metaphor": "路径、目标与掌舵",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.01.02",
+      "label": "目标实现/接近",
+      "layer": "4",
+      "groupCode": "4.01",
+      "parentCode": null,
+      "coreMeaning": "进展、获得或达成预期",
+      "boundary": "可连接快乐、成就感。",
+      "definition": "进展、获得或达成预期；可连接快乐、成就感。",
+      "hex": "#5BA99C",
+      "metaphor": "路径、目标与掌舵",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.01.03",
+      "label": "计划被打断",
+      "layer": "4",
+      "groupCode": "4.01",
+      "parentCode": null,
+      "coreMeaning": "原有安排无法照常进行",
+      "boundary": "可引发烦躁，但不等同烦躁。",
+      "definition": "原有安排无法照常进行；可引发烦躁，但不等同烦躁。",
+      "hex": "#65AEAB",
+      "metaphor": "路径、目标与掌舵",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.01.04",
+      "label": "失去掌控感",
+      "layer": "4",
+      "groupCode": "4.01",
+      "parentCode": null,
+      "coreMeaning": "感到自己无法影响局面或决定下一步",
+      "boundary": "不同于一时不知怎么做。",
+      "definition": "感到自己无法影响局面或决定下一步；不同于一时不知怎么做。",
+      "hex": "#549AA0",
+      "metaphor": "路径、目标与掌舵",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.01.99",
+      "label": "其他目标/掌控意义",
+      "layer": "4",
+      "groupCode": "4.01",
+      "parentCode": null,
+      "coreMeaning": "与目标、愿望、选择权有关的其他解释。",
+      "boundary": "",
+      "definition": "与目标、愿望、选择权有关的其他解释。",
+      "hex": "#86A29F",
+      "metaphor": "路径、目标与掌舵",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.02.01",
+      "label": "感到危险/受威胁",
+      "layer": "4",
+      "groupCode": "4.02",
+      "parentCode": null,
+      "coreMeaning": "认为自己、关系、资源或重要事物可能受损。",
+      "boundary": "",
+      "definition": "认为自己、关系、资源或重要事物可能受损。",
+      "hex": "#5B7CA9",
+      "metaphor": "安全边界与远处风险",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.02.02",
+      "label": "感到不确定",
+      "layer": "4",
+      "groupCode": "4.02",
+      "parentCode": null,
+      "coreMeaning": "结果、规则或他人意图不清楚",
+      "boundary": "不一定构成威胁。",
+      "definition": "结果、规则或他人意图不清楚；不一定构成威胁。",
+      "hex": "#657CAE",
+      "metaphor": "安全边界与远处风险",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.02.03",
+      "label": "应对资源不足",
+      "layer": "4",
+      "groupCode": "4.02",
+      "parentCode": null,
+      "coreMeaning": "觉得时间、能力、支持或信息不够",
+      "boundary": "不同于道德上的做错。",
+      "definition": "觉得时间、能力、支持或信息不够；不同于道德上的做错。",
+      "hex": "#6F7DB3",
+      "metaphor": "安全边界与远处风险",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.02.04",
+      "label": "未来仍有希望",
+      "layer": "4",
+      "groupCode": "4.02",
+      "parentCode": null,
+      "coreMeaning": "认为局面仍可能转好",
+      "boundary": "不同于已经实现目标。",
+      "definition": "认为局面仍可能转好；不同于已经实现目标。",
+      "hex": "#5B62A9",
+      "metaphor": "安全边界与远处风险",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.02.99",
+      "label": "其他安全/应对意义",
+      "layer": "4",
+      "groupCode": "4.02",
+      "parentCode": null,
+      "coreMeaning": "与风险、确定性、应对能力有关的其他解释。",
+      "boundary": "",
+      "definition": "与风险、确定性、应对能力有关的其他解释。",
+      "hex": "#8F95A8",
+      "metaphor": "安全边界与远处风险",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.03.01",
+      "label": "已经失去",
+      "layer": "4",
+      "groupCode": "4.03",
+      "parentCode": null,
+      "coreMeaning": "重要的人、物、机会、身份或联系已不在。",
+      "boundary": "",
+      "definition": "重要的人、物、机会、身份或联系已不在。",
+      "hex": "#6492A6",
+      "metaphor": "失去、距离与沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.03.02",
+      "label": "可能失去",
+      "layer": "4",
+      "groupCode": "4.03",
+      "parentCode": null,
+      "coreMeaning": "尚未失去，但担心失去",
+      "boundary": "更常连接焦虑。",
+      "definition": "尚未失去，但担心失去；更常连接焦虑。",
+      "hex": "#6D92AB",
+      "metaphor": "失去、距离与沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.03.03",
+      "label": "难以挽回",
+      "layer": "4",
+      "groupCode": "4.03",
+      "parentCode": null,
+      "coreMeaning": "感到结果基本不可逆",
+      "boundary": "不同于一时的目标受阻。",
+      "definition": "感到结果基本不可逆；不同于一时的目标受阻。",
+      "hex": "#7794B1",
+      "metaphor": "失去、距离与沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.03.04",
+      "label": "关系被拉远",
+      "layer": "4",
+      "groupCode": "4.03",
+      "parentCode": null,
+      "coreMeaning": "感到距离、回应或亲近程度下降",
+      "boundary": "不同于独处本身。",
+      "definition": "感到距离、回应或亲近程度下降；不同于独处本身。",
+      "hex": "#647EA6",
+      "metaphor": "失去、距离与沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.03.99",
+      "label": "其他损失意义",
+      "layer": "4",
+      "groupCode": "4.03",
+      "parentCode": null,
+      "coreMeaning": "与失去、结束、分离有关的其他解释。",
+      "boundary": "",
+      "definition": "与失去、结束、分离有关的其他解释。",
+      "hex": "#949FA8",
+      "metaphor": "失去、距离与沉降",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.04.01",
+      "label": "认为他人有责任",
+      "layer": "4",
+      "groupCode": "4.04",
+      "parentCode": null,
+      "coreMeaning": "把不良结果主要归因于他人的行为、选择或疏忽。",
+      "boundary": "",
+      "definition": "把不良结果主要归因于他人的行为、选择或疏忽。",
+      "hex": "#B7584E",
+      "metaphor": "他人行为、冲突与边界压力",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.04.02",
+      "label": "感到被伤害/冒犯",
+      "layer": "4",
+      "groupCode": "4.04",
+      "parentCode": null,
+      "coreMeaning": "感到自己受到贬低、攻击或不当对待",
+      "boundary": "不同于一般意见分歧。",
+      "definition": "感到自己受到贬低、攻击或不当对待；不同于一般意见分歧。",
+      "hex": "#BB6D58",
+      "metaphor": "他人行为、冲突与边界压力",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.04.03",
+      "label": "边界被越过",
+      "layer": "4",
+      "groupCode": "4.04",
+      "parentCode": null,
+      "coreMeaning": "时间、身体、隐私、选择权或情感空间没有被尊重。",
+      "boundary": "",
+      "definition": "时间、身体、隐私、选择权或情感空间没有被尊重。",
+      "hex": "#BF8163",
+      "metaphor": "他人行为、冲突与边界压力",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.04.04",
+      "label": "感到不公平",
+      "layer": "4",
+      "groupCode": "4.04",
+      "parentCode": null,
+      "coreMeaning": "规则、资源或对待方式失衡",
+      "boundary": "可与他人责任并存。",
+      "definition": "规则、资源或对待方式失衡；可与他人责任并存。",
+      "hex": "#B77B4E",
+      "metaphor": "他人行为、冲突与边界压力",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.04.99",
+      "label": "其他他人责任意义",
+      "layer": "4",
+      "groupCode": "4.04",
+      "parentCode": null,
+      "coreMeaning": "与他人行为、权利、边界有关的其他解释。",
+      "boundary": "",
+      "definition": "与他人行为、权利、边界有关的其他解释。",
+      "hex": "#B39084",
+      "metaphor": "他人行为、冲突与边界压力",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.05.01",
+      "label": "认为自己做错",
+      "layer": "4",
+      "groupCode": "4.05",
+      "parentCode": null,
+      "coreMeaning": "对某个行为、选择或后果有责任感",
+      "boundary": "可连接内疚。",
+      "definition": "对某个行为、选择或后果有责任感；可连接内疚。",
+      "hex": "#A26793",
+      "metaphor": "自我标准与社会目光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.05.02",
+      "label": "违背自己的标准",
+      "layer": "4",
+      "groupCode": "4.05",
+      "parentCode": null,
+      "coreMeaning": "行为不符合自己的价值、承诺或期待",
+      "boundary": "不一定伤害他人。",
+      "definition": "行为不符合自己的价值、承诺或期待；不一定伤害他人。",
+      "hex": "#A87195",
+      "metaphor": "自我标准与社会目光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.05.03",
+      "label": "感到不被尊重",
+      "layer": "4",
+      "groupCode": "4.05",
+      "parentCode": null,
+      "coreMeaning": "感觉人格、劳动、意见或边界没有获得应有对待。",
+      "boundary": "",
+      "definition": "感觉人格、劳动、意见或边界没有获得应有对待。",
+      "hex": "#AE7A98",
+      "metaphor": "自我标准与社会目光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.05.04",
+      "label": "担心被否定/贬低",
+      "layer": "4",
+      "groupCode": "4.05",
+      "parentCode": null,
+      "coreMeaning": "预期他人会看低自己",
+      "boundary": "不同于实际感到被冒犯。",
+      "definition": "预期他人会看低自己；不同于实际感到被冒犯。",
+      "hex": "#A26785",
+      "metaphor": "自我标准与社会目光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.05.05",
+      "label": "感到自己不够胜任",
+      "layer": "4",
+      "groupCode": "4.05",
+      "parentCode": null,
+      "coreMeaning": "怀疑能力、表现或资格",
+      "boundary": "不同于已做错具体事情。",
+      "definition": "怀疑能力、表现或资格；不同于已做错具体事情。",
+      "hex": "#A87188",
+      "metaphor": "自我标准与社会目光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.05.99",
+      "label": "其他自我标准意义",
+      "layer": "4",
+      "groupCode": "4.05",
+      "parentCode": null,
+      "coreMeaning": "与自我评价、社会评价有关的其他解释。",
+      "boundary": "",
+      "definition": "与自我评价、社会评价有关的其他解释。",
+      "hex": "#A894A0",
+      "metaphor": "自我标准与社会目光",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.06.01",
+      "label": "感到不被看见",
+      "layer": "4",
+      "groupCode": "4.06",
+      "parentCode": null,
+      "coreMeaning": "自己的存在、努力或体验没有被注意到",
+      "boundary": "不同于不被认可。",
+      "definition": "自己的存在、努力或体验没有被注意到；不同于不被认可。",
+      "hex": "#B67790",
+      "metaphor": "关系距离与归属温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.06.02",
+      "label": "感到不被理解",
+      "layer": "4",
+      "groupCode": "4.06",
+      "parentCode": null,
+      "coreMeaning": "觉得他人没有把握自己的意思或感受",
+      "boundary": "可即使被看见仍发生。",
+      "definition": "觉得他人没有把握自己的意思或感受；可即使被看见仍发生。",
+      "hex": "#BB8193",
+      "metaphor": "关系距离与归属温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.06.03",
+      "label": "感到不被接纳",
+      "layer": "4",
+      "groupCode": "4.06",
+      "parentCode": null,
+      "coreMeaning": "担心或感觉自己不属于这里、不能以真实样子存在。",
+      "boundary": "",
+      "definition": "担心或感觉自己不属于这里、不能以真实样子存在。",
+      "hex": "#C18B97",
+      "metaphor": "关系距离与归属温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.06.04",
+      "label": "感到被拒绝/抛下",
+      "layer": "4",
+      "groupCode": "4.06",
+      "parentCode": null,
+      "coreMeaning": "关系中的接近、回应或承诺被撤回",
+      "boundary": "比不被理解更强调关系断开。",
+      "definition": "关系中的接近、回应或承诺被撤回；比不被理解更强调关系断开。",
+      "hex": "#B67780",
+      "metaphor": "关系距离与归属温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.06.05",
+      "label": "感到被支持/连接",
+      "layer": "4",
+      "groupCode": "4.06",
+      "parentCode": null,
+      "coreMeaning": "感到有人理解、回应、站在自己一边",
+      "boundary": "不同于能力被认可。",
+      "definition": "感到有人理解、回应、站在自己一边；不同于能力被认可。",
+      "hex": "#BB8185",
+      "metaphor": "关系距离与归属温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.06.99",
+      "label": "其他关系意义",
+      "layer": "4",
+      "groupCode": "4.06",
+      "parentCode": null,
+      "coreMeaning": "与归属、亲近、回应有关的其他解释。",
+      "boundary": "",
+      "definition": "与归属、亲近、回应有关的其他解释。",
+      "hex": "#B9A6AB",
+      "metaphor": "关系距离与归属温度",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.07.01",
+      "label": "喜欢/想靠近",
+      "layer": "4",
+      "groupCode": "4.07",
+      "parentCode": null,
+      "coreMeaning": "认为对象符合偏好、值得接近",
+      "boundary": "不同于需要关系连接。",
+      "definition": "认为对象符合偏好、值得接近；不同于需要关系连接。",
+      "hex": "#92A25D",
+      "metaphor": "价值、偏好与接近/远离",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.07.02",
+      "label": "不喜欢/想远离",
+      "layer": "4",
+      "groupCode": "4.07",
+      "parentCode": null,
+      "coreMeaning": "认为对象不符合偏好、希望拉开距离",
+      "boundary": "不同于危险威胁。",
+      "definition": "认为对象不符合偏好、希望拉开距离；不同于危险威胁。",
+      "hex": "#8DA867",
+      "metaphor": "价值、偏好与接近/远离",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.07.03",
+      "label": "价值被触碰/违背",
+      "layer": "4",
+      "groupCode": "4.07",
+      "parentCode": null,
+      "coreMeaning": "事件触及重要原则或道德判断",
+      "boundary": "可引发愤怒、厌恶或羞愧。",
+      "definition": "事件触及重要原则或道德判断；可引发愤怒、厌恶或羞愧。",
+      "hex": "#89AD71",
+      "metaphor": "价值、偏好与接近/远离",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "4.07.99",
+      "label": "其他偏好/价值意义",
+      "layer": "4",
+      "groupCode": "4.07",
+      "parentCode": null,
+      "coreMeaning": "与吸引、排斥、价值判断有关的其他解释。",
+      "boundary": "",
+      "definition": "与吸引、排斥、价值判断有关的其他解释。",
+      "hex": "#9BA38F",
+      "metaphor": "价值、偏好与接近/远离",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "occ1988",
+        "smithLazarus1993"
+      ]
+    },
+    {
+      "code": "5.01.00",
+      "label": "安全",
+      "layer": "5",
+      "groupCode": "5.01",
+      "parentCode": null,
+      "coreMeaning": "希望免于伤害、风险或威胁，也可指心理安全。",
+      "boundary": "",
+      "definition": "希望免于伤害、风险或威胁，也可指心理安全。",
+      "hex": "#5487AB",
+      "metaphor": "安全的稳定蓝",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.02.00",
+      "label": "休息与恢复",
+      "layer": "5",
+      "groupCode": "5.02",
+      "parentCode": null,
+      "coreMeaning": "需要睡眠、食物、安静、减负或身体恢复",
+      "boundary": "不同于逃避。",
+      "definition": "需要睡眠、食物、安静、减负或身体恢复；不同于逃避。",
+      "hex": "#789B7F",
+      "metaphor": "恢复的鼠尾草绿",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.03.00",
+      "label": "信息与确定性",
+      "layer": "5",
+      "groupCode": "5.03",
+      "parentCode": null,
+      "coreMeaning": "希望知道事实、规则、计划或下一步",
+      "boundary": "不同于要求别人认可。",
+      "definition": "希望知道事实、规则、计划或下一步；不同于要求别人认可。",
+      "hex": "#509BB4",
+      "metaphor": "信息与清晰的天青",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.04.00",
+      "label": "被理解",
+      "layer": "5",
+      "groupCode": "5.04",
+      "parentCode": null,
+      "coreMeaning": "希望自己的意思和体验被认真听见、准确把握。",
+      "boundary": "",
+      "definition": "希望自己的意思和体验被认真听见、准确把握。",
+      "hex": "#8F7FA4",
+      "metaphor": "被理解的柔和紫灰",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.05.00",
+      "label": "尊重",
+      "layer": "5",
+      "groupCode": "5.05",
+      "parentCode": null,
+      "coreMeaning": "希望人格、意见、劳动、时间和选择权被平等对待。",
+      "boundary": "",
+      "definition": "希望人格、意见、劳动、时间和选择权被平等对待。",
+      "hex": "#B99146",
+      "metaphor": "尊重与价值的金色",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.06.00",
+      "label": "连接与陪伴",
+      "layer": "5",
+      "groupCode": "5.06",
+      "parentCode": null,
+      "coreMeaning": "希望靠近、回应、归属或可依靠的关系。",
+      "boundary": "",
+      "definition": "希望靠近、回应、归属或可依靠的关系。",
+      "hex": "#BD7581",
+      "metaphor": "连接与陪伴的暖玫瑰",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.07.00",
+      "label": "空间与自主",
+      "layer": "5",
+      "groupCode": "5.07",
+      "parentCode": null,
+      "coreMeaning": "希望拥有独处、选择、拒绝或按自己节奏行动的余地。",
+      "boundary": "",
+      "definition": "希望拥有独处、选择、拒绝或按自己节奏行动的余地。",
+      "hex": "#5DA29C",
+      "metaphor": "空间与自主的青绿",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.08.00",
+      "label": "边界",
+      "layer": "5",
+      "groupCode": "5.08",
+      "parentCode": null,
+      "coreMeaning": "希望明确什么可以、什么不可以，并让界限被遵守。",
+      "boundary": "",
+      "definition": "希望明确什么可以、什么不可以，并让界限被遵守。",
+      "hex": "#B15E4E",
+      "metaphor": "边界的砖红",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.09.00",
+      "label": "修复",
+      "layer": "5",
+      "groupCode": "5.09",
+      "parentCode": null,
+      "coreMeaning": "希望澄清、道歉、补偿、重建信任或让关系回到可承受状态。",
+      "boundary": "",
+      "definition": "希望澄清、道歉、补偿、重建信任或让关系回到可承受状态。",
+      "hex": "#BF8B69",
+      "metaphor": "修复的柔和杏色",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.10.00",
+      "label": "掌控感与能力",
+      "layer": "5",
+      "groupCode": "5.10",
+      "parentCode": null,
+      "coreMeaning": "希望重新获得选择、可行动性、资源或胜任体验。",
+      "boundary": "",
+      "definition": "希望重新获得选择、可行动性、资源或胜任体验。",
+      "hex": "#499281",
+      "metaphor": "掌控与能力的深青绿",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.11.00",
+      "label": "表达",
+      "layer": "5",
+      "groupCode": "5.11",
+      "parentCode": null,
+      "coreMeaning": "希望让感受、立场或需要被说出、写下或呈现。",
+      "boundary": "",
+      "definition": "希望让感受、立场或需要被说出、写下或呈现。",
+      "hex": "#9F61A8",
+      "metaphor": "表达的紫红墨水",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.12.00",
+      "label": "庆祝与分享",
+      "layer": "5",
+      "groupCode": "5.12",
+      "parentCode": null,
+      "coreMeaning": "希望让喜悦、成果或重要时刻得到回应和共同见证。",
+      "boundary": "",
+      "definition": "希望让喜悦、成果或重要时刻得到回应和共同见证。",
+      "hex": "#D7B83C",
+      "metaphor": "庆祝与分享的亮金黄",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "5.99.00",
+      "label": "其他需要",
+      "layer": "5",
+      "groupCode": "5.99",
+      "parentCode": null,
+      "coreMeaning": "以上未覆盖但用户能清楚表述的需要。",
+      "boundary": "",
+      "definition": "以上未覆盖但用户能清楚表述的需要。",
+      "hex": "#798296",
+      "metaphor": "开放的未命名需要",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.01.01",
+      "label": "暂停",
+      "layer": "6",
+      "groupCode": "6.01",
+      "parentCode": null,
+      "coreMeaning": "在回应、发送消息或做决定前先留出短暂间隔。",
+      "boundary": "",
+      "definition": "在回应、发送消息或做决定前先留出短暂间隔。",
+      "hex": "#54966B",
+      "metaphor": "稳定、落地与恢复行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.01.02",
+      "label": "身体照顾",
+      "layer": "6",
+      "groupCode": "6.01",
+      "parentCode": null,
+      "coreMeaning": "睡眠、吃饭、喝水、活动身体、呼吸或降低刺激。",
+      "boundary": "",
+      "definition": "睡眠、吃饭、喝水、活动身体、呼吸或降低刺激。",
+      "hex": "#5AA07F",
+      "metaphor": "稳定、落地与恢复行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.01.03",
+      "label": "离开刺激源",
+      "layer": "6",
+      "groupCode": "6.01",
+      "parentCode": null,
+      "coreMeaning": "暂时离开造成过载或危险的场景",
+      "boundary": "不同于回避所有问题。",
+      "definition": "暂时离开造成过载或危险的场景；不同于回避所有问题。",
+      "hex": "#62A793",
+      "metaphor": "稳定、落地与恢复行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.01.99",
+      "label": "其他稳定行动",
+      "layer": "6",
+      "groupCode": "6.01",
+      "parentCode": null,
+      "coreMeaning": "其他有助于恢复基本稳定的做法。",
+      "boundary": "",
+      "definition": "其他有助于恢复基本稳定的做法。",
+      "hex": "#849A90",
+      "metaphor": "稳定、落地与恢复行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.02.01",
+      "label": "写下记录",
+      "layer": "6",
+      "groupCode": "6.02",
+      "parentCode": null,
+      "coreMeaning": "用文字、语音或图像把经验外化",
+      "boundary": "不同于反复反刍。",
+      "definition": "用文字、语音或图像把经验外化；不同于反复反刍。",
+      "hex": "#41A5AA",
+      "metaphor": "表达、沟通与信息流动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.02.02",
+      "label": "向可信任的人表达",
+      "layer": "6",
+      "groupCode": "6.02",
+      "parentCode": null,
+      "coreMeaning": "寻求倾听、陪伴或共同整理",
+      "boundary": "不同于要求对方解决一切。",
+      "definition": "寻求倾听、陪伴或共同整理；不同于要求对方解决一切。",
+      "hex": "#459BB5",
+      "metaphor": "表达、沟通与信息流动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.02.03",
+      "label": "请求澄清/信息",
+      "layer": "6",
+      "groupCode": "6.02",
+      "parentCode": null,
+      "coreMeaning": "向相关人确认事实、计划、意图或规则。",
+      "boundary": "",
+      "definition": "向相关人确认事实、计划、意图或规则。",
+      "hex": "#4E8EBC",
+      "metaphor": "表达、沟通与信息流动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.02.99",
+      "label": "其他表达行动",
+      "layer": "6",
+      "groupCode": "6.02",
+      "parentCode": null,
+      "coreMeaning": "未被以上词覆盖的表达与连接方式。",
+      "boundary": "",
+      "definition": "未被以上词覆盖的表达与连接方式。",
+      "hex": "#719FAD",
+      "metaphor": "表达、沟通与信息流动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.03.01",
+      "label": "拆解下一步",
+      "layer": "6",
+      "groupCode": "6.03",
+      "parentCode": null,
+      "coreMeaning": "将大问题转成一个可执行的小步骤",
+      "boundary": "适合资源不足或失控感。",
+      "definition": "将大问题转成一个可执行的小步骤；适合资源不足或失控感。",
+      "hex": "#B1613E",
+      "metaphor": "介入、修复与向前行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.03.02",
+      "label": "清楚表达边界",
+      "layer": "6",
+      "groupCode": "6.03",
+      "parentCode": null,
+      "coreMeaning": "说明允许与不允许的行为、时间或方式",
+      "boundary": "不同于攻击。",
+      "definition": "说明允许与不允许的行为、时间或方式；不同于攻击。",
+      "hex": "#BD7542",
+      "metaphor": "介入、修复与向前行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.03.03",
+      "label": "道歉或修复",
+      "layer": "6",
+      "groupCode": "6.03",
+      "parentCode": null,
+      "coreMeaning": "对确实造成的伤害承担责任、澄清或补偿",
+      "boundary": "不等于无条件自责。",
+      "definition": "对确实造成的伤害承担责任、澄清或补偿；不等于无条件自责。",
+      "hex": "#C18B4E",
+      "metaphor": "介入、修复与向前行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.03.04",
+      "label": "允许哀伤",
+      "layer": "6",
+      "groupCode": "6.03",
+      "parentCode": null,
+      "coreMeaning": "给失去和悲痛留出时间、仪式或表达空间",
+      "boundary": "不同于放弃解决问题。",
+      "definition": "给失去和悲痛留出时间、仪式或表达空间；不同于放弃解决问题。",
+      "hex": "#B1893E",
+      "metaphor": "介入、修复与向前行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.03.05",
+      "label": "庆祝或分享成果",
+      "layer": "6",
+      "groupCode": "6.03",
+      "parentCode": null,
+      "coreMeaning": "让积极经验得到标记、分享或延续。",
+      "boundary": "",
+      "definition": "让积极经验得到标记、分享或延续。",
+      "hex": "#BDA042",
+      "metaphor": "介入、修复与向前行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "6.03.99",
+      "label": "其他问题处理",
+      "layer": "6",
+      "groupCode": "6.03",
+      "parentCode": null,
+      "coreMeaning": "其他现实可行的回应。",
+      "boundary": "",
+      "definition": "其他现实可行的回应。",
+      "hex": "#B29470",
+      "metaphor": "介入、修复与向前行动",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "plutchik1980",
+        "panksepp2010"
+      ]
+    },
+    {
+      "code": "9.00.01",
+      "label": "暂时不知道",
+      "layer": "9",
+      "groupCode": "9.00",
+      "parentCode": null,
+      "coreMeaning": "用户愿意记录，但目前无法判断某一域",
+      "boundary": "不是“没有感受”。",
+      "definition": "用户愿意记录，但目前无法判断某一域；不是“没有感受”。",
+      "hex": "#89929F",
+      "metaphor": "保留、未知与暂不判断",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "9.00.02",
+      "label": "暂不回答",
+      "layer": "9",
+      "groupCode": "9.00",
+      "parentCode": null,
+      "coreMeaning": "用户选择跳过，不应被系统推断为否认或中性。",
+      "boundary": "",
+      "definition": "用户选择跳过，不应被系统推断为否认或中性。",
+      "hex": "#9298A5",
+      "metaphor": "保留、未知与暂不判断",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "zupan2023"
+      ]
+    },
+    {
+      "code": "9.00.03",
+      "label": "自定义补充",
+      "layer": "9",
+      "groupCode": "9.00",
+      "parentCode": null,
+      "coreMeaning": "对某个域添加原始表述，原词需保留，不由系统擅自改写。",
+      "boundary": "",
+      "definition": "对某个域添加原始表述，原词需保留，不由系统擅自改写。",
+      "hex": "#9A9EAC",
+      "metaphor": "保留、未知与暂不判断",
+      "source": "情绪图层编码手册 v0.1",
+      "references": [
+        "zupan2023"
+      ]
+    }
+  ]
+}

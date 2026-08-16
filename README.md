@@ -1,98 +1,80 @@
-# vinext-starter
+# MoodLens AI · 本地情绪画布实验室
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+一个用于探索“多模式情绪记录 + 主动信息采集 + 用户可控个性化”的本地 Demo。
 
-## Prerequisites
+用户可选择直接记录、AI 引导式评估或自定义角色扮演。两种 AI 模式会逐轮对照已有记录，按最新证据新增、替换或移除六层颜色编码。对话没有自动轮次上限：用户可以随时做不打断交流的阶段整理，也只有用户明确选择时才结束。
 
-- Node.js `>=22.13.0`
+## 当前能力
 
-## Quick Start
+- 三种入口：带完整选项解释的直接记录、主动追问的引导式评估、用户定义情景的角色扮演。
+- 使用 `deepseek-v4-flash` 进行自然多轮对话，轮次只显示进度，不会触发自动结束。
+- 引导式对话沿“事情—感受—意义—需要—行动—收束”逐层推进；每轮保存当前焦点，避免随画布空缺随机跳题。
+- 信息更新达到收敛门槛时，AI 只在自然回复后柔和提醒一次“整理此刻 / 继续聊”；“整理此刻”生成阶段描述但不结束，只有用户明确结束才结束会话。
+- 用户说“不想谈这个”只跳过当前话题，说“先缓一缓”只暂停，说“结束本次”才进入最终整理；话题拒绝和暂停不会调用编码或总结工具，也不会改动画布。
+- AI 可以把一次回复拆成多条微信式短消息，界面会模拟输入间隔并按时间顺序逐条送达。
+- 对话风格要求具体、口语化和非顺从式；遇到矛盾或另一种解释时可以直接指出，而不是机械认可。
+- 从原始研究材料生成 173 项本地理论本体，每项保留元含义、相近项边界、层级关系、来源和论文参考；可用 `npm run ontology:generate` 从手册重新生成。
+- AI 编码采用三步链路：先从完整对话抽取有原话证据的状态线索，再检索同一理论层的多个候选，最后对照官方定义、边界和层级规则选择或修订。
+- 候选召回只负责缩小检索范围，不把文字相近或排名靠前当作结论；模型只能从已返回的候选中写入编码。
+- 证据不足以区分相近编码时，AI 必须暂缓落码并提出一个有区分力的问题；用户之后的回答可以新增、替换或撤销原判断。
+- 身体信号、具体情绪、情境评价、需要与行动分属不同信息域，不能互相自动推断；画布中的每次变化都必须保留用户原话依据。
+- 阶段整理和最终总结统一使用“心理结构复述协议 v3”：对话原话提供事实，编码只在后台帮助区分体验，并在证据允许时组织共同模式、内在张力和被保护的东西。
+- AI 必须按“具体情景—当下体验—情境意义—想保护或恢复的东西—已经或计划采取的回应—未确认边界”提交连续叙事句；每句话都要附用户原话、相关当前编码、确定度和句间关系。
+- 服务端逐句检查证据是否真的出现于用户消息、编码是否属于相应信息域。虚构事实或身体反应、错误编码域、诊断建议和无依据因果属于硬错误；段落顺序、措辞保留、重复句和编码覆盖属于软问题，由服务端自动修正，不再让模型反复重写。
+- 完整描述最多只允许一次证据重写；第二次仍有硬错误时，服务端使用已经通过校验的句子生成安全降级描述，并明确保留未知部分，避免工具调用循环。
+- 编码共现只允许写成并存，不能自动写成因果。只有用户原话明确说出因果或时间变化时，AI 才能使用“因为/所以/导致”或“起初/后来”等连接词。
+- 用户明确说过的内容可以直接复述；由对话和编码共同支持的理解必须使用“似乎/可能/更像”，待确认内容在结尾自然保留边界。最终只展示一份连贯理解，避免多个近似版本重复占据聊天区。
+- 收敛判断不再采用编码数量或模型主观判断，而是采用可计算的数据门槛：六层都被实际评估、没有未决层、最近三轮更新量非递增且最后降为零。收敛只触发一次柔和提醒，不自动生成总结或结束对话。
+- “没有编码”与“没有评估”被明确区分：用户回答“不知道、没有或不想回答”可将该层标记为已评估，完全没有询问过的层会阻止自动收束。
+- 完整描述使用第二人称把用户带回同一情境，以最多四段呈现连续心理进程；界面同步展示已评估层数、未决层数和最近更新趋势。
+- 服务端工具分别负责线索抽取与候选召回、补充查阅编码表、理论选择/暂缓判断，以及提出待确认的交流偏好。
+- 每轮后台遵循有限状态机：一次完整对话审计、至多两次理论选择、普通回复不再开放工具；阶段/最终整理至多两次总结尝试。响应附带请求编号、处理阶段和工具计数，模型不可用、配置缺失与内部错误在界面中分别提示。
+- 对话核心拆分为观察者、对话调度器和对话者：观察者只提交用户证据、过程信号与可撤回假设；调度器每轮只选择一个交流动作；对话者按计划自然表达，自己的话不能反向成为证据。
+- “不想回答这个”现在被记录为最小范围边界，并进入降低负担的转向；“然后呢、继续、？”表示用户把推进责任交给 AI。活动会话中的封闭式回复会被服务端阻止并修复。
+- 总结协议升级为心理结构复述 v3：除具体情景和体验外，允许在至少两条证据支持下描述共同模式、内在张力、想保护的东西及应对功能，同时保留替代解释。
+- `/architecture` 提供可见的对话技术推演图；`knowledge/ontology/` 独立维护情绪编码手册与理论来源，`knowledge/dialogue/` 独立维护专业对话资料、来源卡片和案例评估，`app/*.json` 只承载生成后的运行时数据。
+- 173 项本地情绪—颜色编码构成写入白名单，模型不能向画布写入不存在或未被候选检索返回的代码。
+- 用户可以设定语气、当前重点和自定义交流规则。
+- 对话、草稿、画布和长期交流偏好只保存在当前浏览器；本地服务端不把对话原文写入数据库，但内容会发送至 DeepSeek API 以生成回复。
+- 微信式大尺寸聊天区，并对标题、段落、项目符号和编号进行结构化排版。
+- 宽屏聊天与手机微信模拟视图可以随时切换。
+- 对话、画布和各模式进度自动保存在当前设备；刷新页面或切换模式后可以从原处继续。
+- AI 对话时编码画布收进悬浮入口；桌面端展开为右侧检查器，手机端展开为底部面板，不挤占聊天主体。
+- 检查器可查看当前编码和动态更新记录；展开“查看理论依据”后可核对编码、元含义、相近项边界、层级规则和论文来源，也可以移除条目、复制结构或进入直接修正模式。
 
-```bash
+## 本地启动
+
+需要 Node.js 22.13 或更新版本，以及一个可用的 DeepSeek API Key。
+
+1. 复制 `.env.example` 为 `.env.local`。
+2. 将 `DEEPSEEK_API_KEY` 的占位内容替换为自己的 Key。
+3. 安装依赖并启动：
+
+```powershell
 npm install
 npm run dev
+```
+
+打开终端中显示的本地地址，通常是 `http://localhost:3000`。
+
+环境变量：
+
+```ini
+DEEPSEEK_API_KEY="your-key"
+DEEPSEEK_BASE_URL="https://api.deepseek.com"
+DEEPSEEK_MODEL="deepseek-v4-flash"
+```
+
+密钥只由本地服务端读取，不会进入浏览器代码。不要提交 `.env.local`。
+
+## 验证
+
+```powershell
 npm run build
+npm test
+npm run lint
 ```
 
-This starter does not use `wrangler.jsonc`.
+## 产品边界
 
-## Included Shape
-
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
-
-## Workspace Auth Headers
-
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
-```
-
-## Optional Dispatch-Owned ChatGPT Sign-In
-
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
-
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
-
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Useful Commands
-
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-
-## Learn More
-
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+MoodLens 是自我整理工具，不是心理诊断、治疗或危机干预服务。AI 给出的编码只是可修改的暂时假设。遇到即时人身危险、自伤或伤人风险时，应优先联系身边可信任的人与当地紧急支持。

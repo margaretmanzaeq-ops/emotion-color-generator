@@ -1,0 +1,102 @@
+{
+  "version": "0.1-dialogue-core",
+  "principles": [
+    "编码服务于理解，不能为了补齐维度支配谈话。",
+    "拒绝一个问题只建立局部边界，不等于暂停或结束会话。",
+    "用户把主动权交给 AI 时，AI 必须先贡献观察或暂时理解，再决定是否提问。",
+    "AI 自己说过的话不是用户证据；只有用户确认后，假设才能升级。",
+    "连续追问会增加回答负担；两轮提问后必须先反映、连接或提出假设。",
+    "深入不是增加形容词，而是识别情境、评价、情绪、内在张力、保护目标与应对代价之间的结构。",
+    "收敛表示核心理解稳定且得到校准，不表示会话自动结束。"
+  ],
+  "moves": {
+    "reflect": {
+      "label": "具体反映",
+      "purpose": "落回用户刚说的人、事、动作或原词，表明 AI 抓住了重点。",
+      "questionPolicy": "optional"
+    },
+    "deepen": {
+      "label": "沿线深化",
+      "purpose": "只沿当前最有情绪重量的一点向内推进，不切换维度。",
+      "questionPolicy": "one_open_question"
+    },
+    "hypothesize": {
+      "label": "提出暂时理解",
+      "purpose": "由 AI 承担组织工作，提出一层有证据的理解并邀请校准。",
+      "questionPolicy": "one_confirmation"
+    },
+    "connect": {
+      "label": "连接多条线索",
+      "purpose": "指出不同事件或表达之间可能共享的心理结构。",
+      "questionPolicy": "one_confirmation"
+    },
+    "pivot": {
+      "label": "降低负担并转向",
+      "purpose": "尊重局部边界，停止原问法，从较低负担的入口继续。",
+      "questionPolicy": "one_choice"
+    },
+    "organize": {
+      "label": "阶段整理",
+      "purpose": "把已确认内容组织成连贯理解，不把空白补成结论。",
+      "questionPolicy": "optional"
+    },
+    "clarify": {
+      "label": "处理矛盾或纠正",
+      "purpose": "只处理会改变整体理解的一处差异。",
+      "questionPolicy": "one_open_question"
+    },
+    "accompany": {
+      "label": "低负担陪伴",
+      "purpose": "用户负担较高时不索取更多信息，但保持对话开放。",
+      "questionPolicy": "no_question"
+    }
+  },
+  "formulation": {
+    "sequence": [
+      "concrete_scene",
+      "felt_experience",
+      "shared_pattern",
+      "inner_tension",
+      "protected_value",
+      "coping_function_and_cost",
+      "uncertainty_boundary"
+    ],
+    "evidenceLevels": {
+      "evidence": "用户直接表达，可以肯定复述。",
+      "synthesis": "至少两条用户证据共同支持，必须使用保留性措辞。",
+      "hypothesis": "对内在张力、保护目标或应对功能的一层解释，必须给出替代解释并等待用户确认。"
+    },
+    "forbidden": [
+      "从单条线索推断人格或长期模式",
+      "把 AI 的旧回复当作用户证据",
+      "补写身体反应、人生经历、诊断或未经确认的因果",
+      "把编码名称排列成用户可见的总结"
+    ]
+  },
+  "professionalSourceSlots": [
+    {
+      "id": "interview_method",
+      "label": "专业访谈方法",
+      "status": "draft",
+      "accepts": "方法原则、提问策略、禁忌与适用条件"
+    },
+    {
+      "id": "case_formulation",
+      "label": "个案概念化资料",
+      "status": "empty",
+      "accepts": "证据到心理结构的推理规则与边界"
+    },
+    {
+      "id": "dialogue_examples",
+      "label": "专家对话样例",
+      "status": "empty",
+      "accepts": "逐轮对话、专家动作标注与效果说明"
+    },
+    {
+      "id": "evaluation_cases",
+      "label": "评估案例",
+      "status": "draft",
+      "accepts": "高质量、低质量与危险回复的对照测试"
+    }
+  ]
+}

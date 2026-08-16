@@ -1,0 +1,10 @@
+{
+  "sourceId": "elliott-2004-learning-eft",
+  "metadata": "metadata.json",
+  "outputDirectory": "../../private-sources/elliott-2004-learning-eft",
+  "copyImages": false,
+  "chunks": [
+    {"directoryName": "Learning emotion-focused therapy The process-experiential approach to change (Elliott, Robert) (z-library.sk, 1lib.sk, z-lib.sk).pdf-d87a818a-95fc-4334-a8a6-8392cbed7e40", "expectedPages": 200},
+    {"directoryName": "Learning emotion-focused therapy The process-experiential approach to change (Elliott, Robert) (z-library.sk, 1lib.sk, z-lib.sk).pdf-d11c3210-88c0-4ded-9bf8-d54ef20fba29", "expectedPages": 176}
+  ]
+}

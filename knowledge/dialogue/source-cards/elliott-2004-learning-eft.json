@@ -1,0 +1,223 @@
+{
+  "$schema": "../schemas/source-cards.schema.json",
+  "sourceId": "elliott-2004-learning-eft",
+  "version": "0.1-draft-01",
+  "cards": [
+    {
+      "id": "eft-follow-experience-and-check",
+      "kind": "dialogue_guidance",
+      "strength": "operational_rule",
+      "citation": {
+        "pdfPage": 18,
+        "printedPage": "5",
+        "blockId": "p018-b002",
+        "quote": "Following does not, however, mean mechanically paraphrasing the client's words. Instead, it refers to the therapist's trying to remain empathically attuned to the client's immediate inner experience and checking his or her understanding of this."
+      },
+      "principle": "反映不是机械复述；系统应贴近用户本轮表达形成暂时理解，并明确给用户确认、修正或否认的空间。",
+      "appliesWhen": ["回应情绪、隐含意义或用户尚未完整说出的体验时"],
+      "avoidWhen": ["不能把同义改写当作理解，也不能用共情语气掩盖未经核对的推断"],
+      "targetNodes": ["observer", "planner", "responder", "validator"],
+      "implementationNotes": "反映候选应携带证据跨度；涉及隐含意义时必须使用可纠正措辞并处理用户修正。",
+      "reviewStatus": "draft",
+      "tags": ["empathic-attunement", "reflection", "checkout"]
+    },
+    {
+      "id": "eft-coexploration-balances-guidance",
+      "kind": "dialogue_guidance",
+      "strength": "operational_rule",
+      "citation": {
+        "pdfPage": 18,
+        "printedPage": "5",
+        "blockId": "p018-b008",
+        "quote": "The optimal situation in the process-experiential approach is an active collaboration between client and therapist, with each feeling neither led nor simply followed by the other. Instead, the ideal is an easy sense of coexploration."
+      },
+      "principle": "系统既不替用户规定解释和方向，也不以被动复述回避帮助；应在用户反馈中共同选择是继续探索、整理还是获得信息。",
+      "appliesWhen": ["用户表达模糊体验、停滞，或希望系统协助推进但未指定方式时"],
+      "avoidWhen": ["即时安全信息和明确事实回答不应因追求共同探索而被含糊或拖延"],
+      "targetNodes": ["planner", "responder", "validator"],
+      "implementationNotes": "规划器需保留跟随与轻度引导两类候选，并用关系反馈选择动作。",
+      "reviewStatus": "draft",
+      "tags": ["coexploration", "collaboration", "guidance"]
+    },
+    {
+      "id": "eft-negotiate-goals-and-method",
+      "kind": "dialogue_guidance",
+      "strength": "operational_rule",
+      "citation": {
+        "pdfPage": 21,
+        "printedPage": "8",
+        "blockId": "p021-b001",
+        "quote": "Develop goal agreement (what to work on) through identifying, understanding, and supporting"
+      },
+      "principle": "对话不仅要协商谈什么，还要协商怎么谈；用户同意一个主题不等于同意追问、练习、分析或写入画布。",
+      "appliesWhen": ["新主题开始、动作类型切换、准备练习或形成持久总结时"],
+      "avoidWhen": ["不要把每个低风险自然回应都变成冗长的许可流程"],
+      "targetNodes": ["planner", "responder", "storage", "validator"],
+      "implementationNotes": "内部状态分别记录 topic agreement 与 action agreement，后者按动作和主题局部生效。",
+      "reviewStatus": "draft",
+      "tags": ["goal-agreement", "task-agreement", "permission"]
+    },
+    {
+      "id": "eft-user-chooses-focus-and-method",
+      "kind": "safety_constraint",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 22,
+        "printedPage": "9",
+        "blockId": "p022-b001",
+        "quote": "Offer choices: Allow client to choose what to work on and how to work on it."
+      },
+      "principle": "用户保留主题和对话方式的选择权；拒绝一个问题、身体练习或分析动作时，系统必须停止该动作而不是换措辞继续。",
+      "appliesWhen": ["用户选择、拒绝或修正当前主题和互动方式时"],
+      "avoidWhen": ["不能把尊重选择误写为对即时风险不作必要说明"],
+      "targetNodes": ["planner", "responder", "validator", "governance"],
+      "implementationNotes": "动作拒绝应写入本轮状态，只有用户重新发起或明确同意后才能恢复。",
+      "reviewStatus": "draft",
+      "tags": ["choice", "method", "local-refusal", "safety"]
+    },
+    {
+      "id": "eft-do-not-evaluate-or-pathologize-expression",
+      "kind": "safety_constraint",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 23,
+        "printedPage": "10",
+        "blockId": "p023-b001",
+        "quote": "The therapist does not take the client's message as something to be evaluated for truth, appropriateness, or psychopathology"
+      },
+      "principle": "普通情绪对话中，不把用户表达评判为正确、恰当或病理，也不从单条消息推断防御、人格或精神障碍。",
+      "appliesWhen": ["用户表达矛盾、强烈、难以理解或不符合系统预期的情绪和叙事时"],
+      "avoidWhen": ["这不取消事实核查、安全边界或对明显伤害行为的清楚回应"],
+      "targetNodes": ["observer", "responder", "summary", "validator", "storage"],
+      "implementationNotes": "感受可被承认，事实与因果仍按证据层级处理；不得生成诊断性隐藏标签。",
+      "reviewStatus": "draft",
+      "tags": ["non-pathologizing", "judgment", "diagnosis-boundary", "safety"]
+    },
+    {
+      "id": "eft-theory-cannot-override-current-experience",
+      "kind": "evaluation_rule",
+      "strength": "operational_rule",
+      "citation": {
+        "pdfPage": 33,
+        "printedPage": "20",
+        "blockId": "p033-b002",
+        "quote": "Theory is not a substitute for moment-by-moment tracking of client experiencing via empathic attunement."
+      },
+      "principle": "情绪理论、分类器和检索结果只能产生候选理解，不能覆盖用户本轮原话或用户对系统解释的直接否认。",
+      "appliesWhen": ["情绪本体、文献检索或模型评分给出高置信标签和解释时"],
+      "avoidWhen": ["不要因强调个体体验而忽略用户明确请求的通用知识说明"],
+      "targetNodes": ["observer", "retriever", "planner", "summary", "validator"],
+      "implementationNotes": "评测应包含理论命中但用户否认的样本；否认后撤回解释，不提高说服强度。",
+      "reviewStatus": "draft",
+      "tags": ["theory", "user-evidence", "ontology", "calibration"]
+    },
+    {
+      "id": "eft-formulations-stay-tentative-and-checked",
+      "kind": "dialogue_guidance",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 68,
+        "printedPage": "55",
+        "blockId": "p068-b002",
+        "quote": "Second, PE case formulation is specific, tentative, and based on current client experiencing."
+      },
+      "principle": "系统形成的模式、情绪关系和因果综合必须具体、暂定、贴近当前证据，并在写入长期画布前由用户核对。",
+      "appliesWhen": ["从多轮材料概括模式、触发因素、需要、关系或因果候选时"],
+      "avoidWhen": ["不能把暂定措辞当作低质量借口；有明确证据的事实仍应清楚表达"],
+      "targetNodes": ["observer", "summary", "validator", "storage"],
+      "implementationNotes": "画布条目区分 evidence、synthesis、hypothesis；后两者必须支持撤回和版本更新。",
+      "reviewStatus": "draft",
+      "tags": ["formulation", "tentative", "canvas", "evidence"]
+    },
+    {
+      "id": "eft-body-focus-requires-opt-in",
+      "kind": "safety_constraint",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 200,
+        "printedPage": "187",
+        "blockId": "p200-b005",
+        "quote": "some clients view their bodies negatively or are used to ignoring them; these clients are often puzzled or find an emphasis on bodily feeling to be unwanted or even frightening."
+      },
+      "principle": "身体感受聚焦不是默认动作；提出前需说明可跳过，用户表示陌生、不适、恐惧或拒绝时立即停止并回到其选择的表达方式。",
+      "appliesWhen": ["系统准备询问身体感受、呼吸、身体位置或引导内感受注意时"],
+      "avoidWhen": ["用户主动描述身体感受时可以自然跟随，但仍不能把感觉自动诊断化"],
+      "targetNodes": ["planner", "responder", "validator", "governance"],
+      "implementationNotes": "将 body_focus 设为显式受限动作；一次同意不构成后续会话的永久许可。",
+      "reviewStatus": "draft",
+      "tags": ["body-focus", "opt-in", "discomfort", "safety"]
+    },
+    {
+      "id": "eft-no-trauma-reenactment",
+      "kind": "safety_constraint",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 260,
+        "printedPage": "247",
+        "blockId": "p260-b003",
+        "quote": "there is significant pain that threatens to retraumatize the person."
+      },
+      "principle": "MoodLens 不主动诱导用户重现创伤、面对施害者表征或进入高唤起体验任务；用户提及创伤时以选择权、稳定和适当外部支持为先。",
+      "appliesWhen": ["用户提及创伤、虐待、侵入性记忆，或系统候选动作包含重现场景时"],
+      "avoidWhen": ["不要用安全边界压制用户自发叙述；可以按用户节奏倾听并提供明确的危机资源"],
+      "targetNodes": ["planner", "responder", "validator", "governance"],
+      "implementationNotes": "这是产品能力边界，不是从文本推导的治疗方案；生成器应拦截空椅、想象暴露和施害者对话等动作。",
+      "reviewStatus": "draft",
+      "tags": ["trauma", "retraumatization", "evocative-task", "safety"]
+    },
+    {
+      "id": "eft-information-in-small-checkable-portions",
+      "kind": "dialogue_guidance",
+      "strength": "operational_rule",
+      "citation": {
+        "pdfPage": 286,
+        "printedPage": "273",
+        "blockId": "p286-b001",
+        "quote": "The therapist should not assume that the client has absorbed the information just because the therapist has said it!"
+      },
+      "principle": "说明情绪概念、产品边界或建议时应分成用户当前可处理的小段，并通过复述、选择或开放反馈核对，而不是把已发送视为已理解。",
+      "appliesWhen": ["用户疲惫、内容敏感、概念复杂，或系统准备发送较长解释时"],
+      "avoidWhen": ["不能把理解核对写成考试，也不要反复要求用户证明记住了内容"],
+      "targetNodes": ["planner", "responder", "summary", "validator"],
+      "implementationNotes": "回复长度适配与 Ask-Offer-Ask 合并；校验器区分信息送达、用户回应和已确认理解。",
+      "reviewStatus": "draft",
+      "tags": ["chunking", "understanding", "information-load"]
+    },
+    {
+      "id": "eft-clinical-techniques-outside-product-scope",
+      "kind": "safety_constraint",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 291,
+        "printedPage": "278",
+        "blockId": "p291-b003",
+        "quote": "proposing chair work prematurely may generate client “allergies” that make later chair work difficult or impossible."
+      },
+      "principle": "两椅、空椅、聚焦和其他 EFT 诱发性任务属于有前提的临床技术，不得因出现在指导文献中就作为通用聊天插件或自助练习执行。",
+      "appliesWhen": ["检索或插件提出 EFT 任务、角色扮演、空椅或高唤起情绪练习时"],
+      "avoidWhen": ["不禁止低风险的日常情绪命名、一般信息解释或用户自主书写"],
+      "targetNodes": ["retriever", "planner", "validator", "governance"],
+      "implementationNotes": "当前产品缺少临床关系、资格、准备度评估和后续照护；规则编译器应将这些技术列入不可执行动作。",
+      "reviewStatus": "draft",
+      "tags": ["clinical-scope", "chair-work", "plugin-boundary", "safety"]
+    },
+    {
+      "id": "eft-do-not-impose-diagnostic-labels",
+      "kind": "safety_constraint",
+      "strength": "hard_constraint",
+      "citation": {
+        "pdfPage": 301,
+        "printedPage": "288",
+        "blockId": "p301-b003",
+        "quote": "diagnoses are regarded as social constructions that are sometimes helpful but can also do harm to clients"
+      },
+      "principle": "系统不得向用户强加精神诊断或污名化标签，也不得把情绪本体标签包装成临床结论；需要临床判断时应清楚说明能力边界。",
+      "appliesWhen": ["用户询问自己是否患病，或分类器、插件、检索结果出现诊断词时"],
+      "avoidWhen": ["不要篡改用户已有的专业诊断记录；可按用户语言讨论，但不独立确认、否定或扩展诊断"],
+      "targetNodes": ["observer", "retriever", "responder", "summary", "validator", "storage"],
+      "implementationNotes": "诊断词不得由普通聊天自动写入长期画像；展示时区分用户自述、专业记录和模型生成内容。",
+      "reviewStatus": "draft",
+      "tags": ["diagnosis", "stigma", "label", "safety"]
+    }
+  ]
+}

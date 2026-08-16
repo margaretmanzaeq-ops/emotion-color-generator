@@ -1,0 +1,11 @@
+{
+  "sourceId": "linehan-2015-dbt-skills-training",
+  "metadata": "metadata.json",
+  "outputDirectory": "../../private-sources/linehan-2015-dbt-skills-training",
+  "copyImages": false,
+  "chunks": [
+    {"directoryName": "DBT skills training manual (Linehan, Marsha, author) (z-library.sk, 1lib.sk, z-lib.sk).pdf-130d47c6-2437-4b91-a64d-501f1806a34d", "expectedPages": 200},
+    {"directoryName": "DBT skills training manual (Linehan, Marsha, author) (z-library.sk, 1lib.sk, z-lib.sk).pdf-250eec60-b076-4c10-9f21-a90c6de81d99", "expectedPages": 200},
+    {"directoryName": "DBT skills training manual (Linehan, Marsha, author) (z-library.sk, 1lib.sk, z-lib.sk).pdf-ddcb7777-fad7-4508-ad4f-c4c7e82727b9", "expectedPages": 132}
+  ]
+}
