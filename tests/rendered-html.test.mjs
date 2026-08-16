@@ -341,6 +341,69 @@ test("turns a short confirmation into progress instead of repeating the same hyp
   }
 });
 
+test("confirms only the quoted claim without expanding it into a broader judgment", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async () => {
+    modelCalls += 1;
+    throw new Error("an explicit quoted confirmation should not call the model");
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "user", content: "作品还没完成，我就总觉得它可能不行。" },
+          { role: "assistant", content: "像是在作品完成前，你已经预设了会失败。" },
+          { role: "user", content: "\"预设了会失败\"！说的好准啊！" },
+        ],
+        mode: "assessment",
+        conversationState: {
+          stage: "experience",
+          focus: "作品完成前的预先判断",
+          missing: "身体反应与具体影响",
+          closureReadiness: "exploring",
+          assessedLayers: ["3", "4"],
+          unresolvedLayers: ["2"],
+          updateHistory: [1],
+          converged: false,
+          engagement: "open",
+          boundaryScope: "none",
+          declinedFocus: "",
+          userAgency: "shared",
+          lastMove: "hypothesize",
+          consecutiveQuestions: 0,
+          formulationStatus: "testable",
+          centralPattern: "作品完成前会预设失败",
+          awaitingResponse: true,
+          lastQuestionFocus: "作品完成前会预设失败",
+          resolvedFocus: "",
+          pendingHypothesis: "作品完成前会预设失败",
+          forbiddenRestatements: [],
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.conversationState.centralPattern, "预设了会失败");
+    assert.equal(result.conversationState.resolvedFocus, "预设了会失败");
+    assert.equal(result.conversationState.pendingHypothesis, "");
+    assert.equal(result.conversationState.awaitingResponse, true);
+    assert.ok(result.conversationState.forbiddenRestatements.includes("预设了会失败"));
+    assert.equal(result.dialoguePlan.responseContract.somaticProbeAllowed, false);
+    assert.doesNotMatch(result.reply, /作品(?:没有|不会有).*价值|作品不会满意|心口|发紧|身体/);
+    assert.equal(modelCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
 test("uses a relevant canvas gap only after the current dialogue reaches a checkpoint", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
@@ -679,7 +742,7 @@ test("keeps accepted and rejected parts separate when the user corrects a formul
     assert.equal(observerResult.dialoguePlan.move, "clarify");
     assert.match(observerResult.dialogueInstructions, /不得把两边都说成用户承认了/);
     return Response.json({
-      choices: [{ message: { role: "assistant", content: "该不该花这一层撤回。[[BUBBLE]]现在只保留投入后看不到回报的担心。" } }],
+      choices: [{ message: { role: "assistant", content: "该不该花这一层撤回。[[BUBBLE]]现在只保留投入后看不到回报的担心。[[BUBBLE]]比如心口发紧，或者别的什么？" } }],
     });
   };
 
@@ -697,6 +760,149 @@ test("keeps accepted and rejected parts separate when the user corrects a formul
       }),
     });
     assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.dialoguePlan.questionPolicy, "no_question");
+    assert.equal(result.dialoguePlan.responseContract.somaticProbeAllowed, false);
+    assert.doesNotMatch(result.reply, /心口|发紧|身体/);
+    assert.equal(result.conversationState.resolvedFocus, "花了之后看不到回报");
+    assert.equal(result.conversationState.awaitingResponse, false);
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("forces an explicit misunderstanding into correction mode and blocks an unrelated body probe", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async (_input, init) => {
+    modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    if (modelCalls === 1) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "missed-correction-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  situationMap: {
+                    episodes: [{
+                      id: "episode_work",
+                      scene: "作品结果尚未确定",
+                      evidence: "理解错了吧，我说我的怀疑过大，会直接预判死刑",
+                      affectSignal: "怀疑过大",
+                      status: "corrected",
+                    }],
+                    relation: "single",
+                    primaryEpisodeId: "episode_work",
+                    evidenceScope: "correction",
+                    newEvidence: true,
+                  },
+                  calibration: {
+                    status: "none",
+                    acceptedClaims: [],
+                    rejectedClaims: [],
+                    evidence: "理解错了吧，我说我的怀疑过大，会直接预判死刑",
+                  },
+                  dialogueState: {
+                    stage: "experience",
+                    focus: "作品结果不确定时的怀疑",
+                    missing: "身体体验",
+                    closureReadiness: "exploring",
+                    assessedLayers: ["3", "4"],
+                    unresolvedLayers: ["2"],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "leading",
+                    responseBurden: "low",
+                    handoffToAssistant: false,
+                    correction: false,
+                    evidence: "理解错了吧，我说我的怀疑过大，会直接预判死刑",
+                  },
+                  formulation: {
+                    centralPattern: "用户已经认定作品没有价值",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "high",
+                    confirmation: "confirmed",
+                    evidence: ["理解错了吧，我说我的怀疑过大，会直接预判死刑"],
+                  },
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.observation.calibration.status, "corrected");
+    assert.equal(observerResult.observation.formulation.confirmation, "rejected");
+    assert.equal(observerResult.dialoguePlan.move, "clarify");
+    assert.equal(observerResult.dialoguePlan.questionPolicy, "no_question");
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "刚才我把结果不确定扩写成了作品没有价值，这个理解撤回。[[BUBBLE]]比如心口发紧，或者别的什么？" } }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "user", content: "我对作品最后怎么样不确定。" },
+          { role: "assistant", content: "你已经认定作品不会有价值。比如心口发紧，或者别的什么？" },
+          { role: "user", content: "理解错了吧，我说我的怀疑过大，会直接预判死刑。" },
+        ],
+        mode: "assessment",
+        conversationState: {
+          stage: "experience",
+          focus: "作品结果不确定时的怀疑",
+          missing: "身体体验",
+          closureReadiness: "exploring",
+          assessedLayers: ["3", "4"],
+          unresolvedLayers: ["2"],
+          updateHistory: [1],
+          converged: false,
+          engagement: "open",
+          boundaryScope: "none",
+          declinedFocus: "",
+          userAgency: "shared",
+          lastMove: "deepen",
+          consecutiveQuestions: 1,
+          formulationStatus: "testable",
+          centralPattern: "用户已经认定作品没有价值",
+          awaitingResponse: true,
+          lastQuestionFocus: "身体体验",
+          resolvedFocus: "",
+          pendingHypothesis: "用户已经认定作品没有价值",
+          forbiddenRestatements: [],
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.doesNotMatch(result.reply, /心口|发紧|身体/);
+    assert.equal(result.dialoguePlan.responseContract.somaticProbeAllowed, false);
+    assert.equal(result.conversationState.awaitingResponse, false);
+    assert.ok(result.conversationState.forbiddenRestatements.includes("用户已经认定作品没有价值"));
     assert.equal(modelCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;

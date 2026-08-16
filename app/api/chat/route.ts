@@ -23,6 +23,7 @@ import {
 import {
   applyDialogueResponseToState,
   applyObservationToState,
+  applyUserCalibrationToState,
   confirmedProgressRecovery,
   baselineTurnObservation,
   continuityRecovery,
@@ -815,6 +816,24 @@ function isBriefInterpretationConfirmation(
     return false;
   }
   return true;
+}
+
+function explicitlyConfirmedClaim(latestUserMessage: string) {
+  const text = latestUserMessage.replace(/\s+/g, " ").trim();
+  if (!text || /(?:不对|不是|并非|都不是|理解错|说错|没那么准)/.test(text)) return "";
+  const quoteMatch = text.match(/[“"‘']([^”"’']{2,120})[”"’']/);
+  const quoted = quoteMatch?.[1]?.trim() ?? "";
+  if (!quoted || !quoteMatch) return "";
+  const outsideQuote = text.replace(quoteMatch[0], " ").replace(/\s+/g, " ").trim();
+  if (/(?:但|不过|另外|还有|其实|只是|同时|然后)/.test(outsideQuote) || outsideQuote.length > 32) return "";
+  const approvesQuotedClaim = /(?:说|讲|形容|概括).{0,6}(?:很|好|真|挺)?(?:准|准确|对)|(?:太|很|好|真|挺)准|就是(?:这个|这样|这句)/.test(outsideQuote);
+  if (!approvesQuotedClaim) return "";
+  return quoted.slice(0, 120);
+}
+
+function explicitlyCorrectsInterpretation(latestUserMessage: string) {
+  const text = latestUserMessage.replace(/\s+/g, " ").trim();
+  return /(?:理解错了?|你说错了?|你搞错了?|都不是|并不是.{1,80}(?:而是|只是)|不是.{1,80}(?:而是|是因为|只是))/.test(text);
 }
 
 function pauseReply(mode: ExperienceMode) {
@@ -1747,6 +1766,7 @@ ${modeInstructions}
 13. 用户一次描述多个情境时，先判断它们是并行、对照、先后还是无关，再完成比较、区分、连接或优先级选择中的一种；禁止逐件复述后只说“我理解”。像真人发消息：正常轮次输出 2 到 4 个短气泡，每个气泡只做一件事，并在气泡之间精确插入 [[BUBBLE]]。阶段/最终整理可用 1 到 3 个气泡。
 14. 语言口语化、简短、有停顿感。少用“梳理、觉察、承接、空间、允许自己”等咨询腔抽象词，除非用户先使用。
 15. AI 自己说过的话永远不是用户证据。用户说“只是 B、不是 A”时，calibration 必须分别记录接受 B、拒绝 A；用户说“我不是说了吗”时标记 already_answered，不能把它当成新情绪，也不能再次追问同一焦点。只有用户明确确认后，观察者才能把对应 formulation 标为 confirmed。
+16. 用户引用某一句并说“说得很准”时，只确认引号里的命题；不得从“预设失败”扩写成“已经否定作品价值”、不得补出动机、身体反应或更深层人格结论。用户纠正理解的轮次只完成撤回和替换，不开启新的提问领域。
 
 ${summaryProtocol}
 
@@ -1754,7 +1774,7 @@ ${summaryProtocol}
 
 本轮服务端意图：${conversationIntent}。topic_skip 只表示拒绝当前问题；handoff 表示用户要求你主动贡献并推进；只有 pause 或 finish 才能停止。
 
-进度：当前第 ${turnNumber} 轮；轮次不是结束条件。当前阶段 ${conversationState.stage}；焦点：${conversationState.focus}；缺口：${conversationState.missing || "无"}；用户投入：${conversationState.engagement}；边界范围：${conversationState.boundaryScope}；主动权：${conversationState.userAgency}；上轮动作：${conversationState.lastMove}；连续提问：${conversationState.consecutiveQuestions}；概念化状态：${conversationState.formulationStatus}；核心结构：${conversationState.centralPattern || "尚未形成"}；收束准备度：${conversationState.closureReadiness}；已评估 ${conversationState.assessedLayers.length}/6 层；未决层：${conversationState.unresolvedLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、") || "无"}；最近更新量：${conversationState.updateHistory.join(" → ") || "暂无"}；服务端收敛：${conversationState.converged ? "是" : "否"}。当前画布有记录 ${canvasCoverage(canvas)}/6 层：${coveredTopics(canvas)}。
+进度：当前第 ${turnNumber} 轮；轮次不是结束条件。当前阶段 ${conversationState.stage}；焦点：${conversationState.focus}；缺口：${conversationState.missing || "无"}；用户投入：${conversationState.engagement}；边界范围：${conversationState.boundaryScope}；主动权：${conversationState.userAgency}；上轮动作：${conversationState.lastMove}；连续提问：${conversationState.consecutiveQuestions}；等待回答：${conversationState.awaitingResponse ? "是" : "否"}；上个问题焦点：${conversationState.lastQuestionFocus || "无"}；已解决焦点：${conversationState.resolvedFocus || "无"}；待校准假设：${conversationState.pendingHypothesis || "无"}；禁止复述：${conversationState.forbiddenRestatements.join("｜") || "无"}；概念化状态：${conversationState.formulationStatus}；核心结构：${conversationState.centralPattern || "尚未形成"}；收束准备度：${conversationState.closureReadiness}；已评估 ${conversationState.assessedLayers.length}/6 层；未决层：${conversationState.unresolvedLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、") || "无"}；最近更新量：${conversationState.updateHistory.join(" → ") || "暂无"}；服务端收敛：${conversationState.converged ? "是" : "否"}。当前画布有记录 ${canvasCoverage(canvas)}/6 层：${coveredTopics(canvas)}。
 
 专业对话规则库：${dialogueKnowledgeView.version}
 ${dialogueKnowledgeView.principles.map((principle, index) => `${index + 1}. ${principle}`).join("\n")}
@@ -1963,12 +1983,17 @@ export async function POST(request: Request) {
       payload.conversationState,
       createConversationState(),
     );
-    const briefConfirmationTurn = isBriefInterpretationConfirmation(
-      clientMessages.at(-1)?.content || "",
-    );
-    const confirmsPreviousFormulation = briefConfirmationTurn &&
-      Boolean(previousConversationState.centralPattern.trim()) &&
+    const latestUserContent = clientMessages.at(-1)?.content || "";
+    const briefConfirmationTurn = isBriefInterpretationConfirmation(latestUserContent);
+    const quotedConfirmationClaim = explicitlyConfirmedClaim(latestUserContent);
+    const interpretationConfirmationTurn = briefConfirmationTurn || Boolean(quotedConfirmationClaim);
+    const confirmationTarget = quotedConfirmationClaim ||
+      previousConversationState.pendingHypothesis ||
+      previousConversationState.centralPattern;
+    const confirmsPreviousFormulation = interpretationConfirmationTurn &&
+      Boolean(confirmationTarget.trim()) &&
       (
+        Boolean(quotedConfirmationClaim) ||
         previousConversationState.formulationStatus === "testable" ||
         previousConversationState.lastMove === "hypothesize" ||
         previousConversationState.consecutiveQuestions === 0
@@ -1981,7 +2006,7 @@ export async function POST(request: Request) {
         ? payload.sessionCommand
         : "continue";
     const conversationIntent = inferConversationIntent(
-      clientMessages.at(-1)?.content || "",
+      latestUserContent,
       sessionCommand,
     );
     const effectiveSessionCommand: SessionCommand = conversationIntent === "finish"
@@ -2043,12 +2068,26 @@ export async function POST(request: Request) {
       conversationState = {
         ...conversationState,
         formulationStatus: "confirmed",
-        centralPattern: previousConversationState.centralPattern,
+        centralPattern: confirmationTarget,
       };
       const turnObservation = baselineTurnObservation(conversationIntent, conversationState);
+      turnObservation.calibration = {
+        status: "confirmed",
+        acceptedClaims: [confirmationTarget],
+        rejectedClaims: [],
+        evidence: latestUserContent,
+      };
+      turnObservation.formulation = {
+        ...turnObservation.formulation,
+        centralPattern: confirmationTarget,
+        confidence: "high",
+        confirmation: "confirmed",
+        evidence: [latestUserContent],
+      };
+      conversationState = applyUserCalibrationToState(conversationState, turnObservation);
       const dialoguePlan = createDialoguePlan({
         intent: conversationIntent,
-        latestUserMessage: clientMessages.at(-1)?.content || "",
+        latestUserMessage: latestUserContent,
         state: conversationState,
         observation: turnObservation,
         summaryRequested: false,
@@ -2059,7 +2098,9 @@ export async function POST(request: Request) {
       const traces: ToolTrace[] = [{
         tool: "dialogue_confirmation_transition",
         label: "确认后确定性推进",
-        detail: "用户已确认上一轮暂时理解；本轮没有重新审计历史或调用模型，直接进入新的信息焦点",
+        detail: quotedConfirmationClaim
+          ? "用户引用并确认了一个具体命题；只保存该原句，不扩写成作品价值、动机或身体结论"
+          : "用户已确认上一轮暂时理解；本轮没有重新审计历史或调用模型，直接进入新的信息焦点",
       }];
       return Response.json({
         reply: replyMessages.join("\n\n"),
@@ -2299,10 +2340,10 @@ export async function POST(request: Request) {
               previousReply.includes(normalizedRawReply)
             );
           });
-        const shouldAdvanceAfterBriefConfirmation = briefConfirmationTurn &&
+        const shouldAdvanceAfterBriefConfirmation = interpretationConfirmationTurn &&
           conversationState.formulationStatus === "confirmed" &&
           Boolean(previousConversationState.centralPattern.trim());
-        const repeatsConfirmedHypothesis = briefConfirmationTurn &&
+        const repeatsConfirmedHypothesis = interpretationConfirmationTurn &&
           conversationState.formulationStatus === "confirmed" &&
           (
             repeatedAssistantBubble ||
@@ -2351,6 +2392,7 @@ export async function POST(request: Request) {
             .slice(-4)
             .map((message) => message.content),
           plan: dialoguePlan,
+          forbiddenRestatements: conversationState.forbiddenRestatements,
         });
         replyMessages = enforceSingleQuestion(styleGuard.replyMessages);
         if (styleGuard.reasons.length) {
@@ -2482,6 +2524,14 @@ export async function POST(request: Request) {
               (claim) => evidenceAppearsInLatestUserMessage(claim, clientMessages),
             );
           }
+          if (
+            explicitlyCorrectsInterpretation(latestUserContent) &&
+            (turnObservation.calibration.status === "none" ||
+              turnObservation.calibration.status === "confirmed")
+          ) {
+            turnObservation.calibration.status = "corrected";
+            turnObservation.calibration.evidence = latestUserContent;
+          }
           if (turnObservation.calibration.status === "rejected") {
             turnObservation.formulation.centralPattern = "";
             turnObservation.formulation.confirmation = "rejected";
@@ -2498,7 +2548,7 @@ export async function POST(request: Request) {
           turnObservation.formulation.evidence = turnObservation.formulation.evidence.filter(
             (evidence) => evidenceAppearsInUserMessages(evidence, clientMessages),
           );
-          const confirmsInterpretation = briefConfirmationTurn;
+          const confirmsInterpretation = interpretationConfirmationTurn;
           const previousPattern = previousConversationState.centralPattern.trim();
           const currentPattern = turnObservation.formulation.centralPattern.trim();
           const sameAsPreviousPattern = Boolean(
@@ -2508,7 +2558,7 @@ export async function POST(request: Request) {
           if (confirmsInterpretation) {
             // Short confirmations are progress signals. Inherit the exact hypothesis
             // that was just offered so a sparse model observation cannot erase it.
-            turnObservation.formulation.centralPattern = previousPattern;
+            turnObservation.formulation.centralPattern = confirmationTarget || previousPattern;
             turnObservation.formulation.confirmation = "confirmed";
             turnObservation.formulation.confidence = "high";
           } else if (
@@ -2538,6 +2588,7 @@ export async function POST(request: Request) {
             turnObservation.handoffToAssistant = true;
           }
           conversationState = applyObservationToState(conversationState, turnObservation);
+          conversationState = applyUserCalibrationToState(conversationState, turnObservation);
           dialoguePlan = createDialoguePlan({
             intent: conversationIntent,
             latestUserMessage: latestUserContent,

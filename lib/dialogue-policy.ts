@@ -78,6 +78,8 @@ export type ResponseContract = {
   multiSituation: boolean;
   openingPolicy: string;
   prohibitedOpenings: string[];
+  somaticProbeAllowed: boolean;
+  somaticProbeReason: string;
 };
 
 export type CanvasLayerStatus = "empty" | "tentative" | "supported" | "declined";
@@ -158,14 +160,32 @@ function detectsMultipleSituations(message: string) {
   return explicitPair || (clauses.length >= 2 && sceneShift);
 }
 
+const somaticSignalPattern = /(?:身体|心口|胸口|呼吸|心跳|肩颈|喉咙|胃里|肚子|头皮|手心|发抖|出汗|僵住|发紧|胸闷|疼痛|酸痛|麻木)/;
+
+function observationHasSomaticEvidence(latestUserMessage: string, observation?: TurnObservation) {
+  const evidence = [
+    latestUserMessage,
+    observation?.processEvidence ?? "",
+    ...(observation?.situationMap.episodes.flatMap((episode) => [episode.evidence, episode.affectSignal]) ?? []),
+  ].join(" ");
+  return somaticSignalPattern.test(evidence);
+}
+
 function responseContract(
   move: DialogueMove,
   latestUserMessage: string,
   observation?: TurnObservation,
+  guidance?: CanvasGuidance,
 ): ResponseContract {
   const multiSituation = (observation?.situationMap.episodes.length ?? 0) >= 2 ||
     detectsMultipleSituations(latestUserMessage);
   const alreadyAnswered = observation?.calibration.status === "already_answered";
+  const correction = observation?.calibration.status === "corrected" ||
+    observation?.calibration.status === "rejected" || observation?.correction;
+  const hasSomaticEvidence = observationHasSomaticEvidence(latestUserMessage, observation);
+  const intentionalSomaticBridge = observation?.calibration.status === "none" &&
+    guidance?.mode === "bridge" && guidance.targetLayer === "2";
+  const somaticProbeAllowed = !correction && (hasSomaticEvidence || intentionalSomaticBridge);
   return {
     requiredContribution: alreadyAnswered
       ? "用户指出该问题已经回答过：不得再次总结或换词追问，必须承认重复并推进到一个真正不同的焦点"
@@ -175,6 +195,14 @@ function responseContract(
     multiSituation,
     openingPolicy: "第一条消息直接给出本轮新贡献，不先做礼貌确认或同义改写",
     prohibitedOpenings: ["我看见", "我看到", "我听见", "我理解", "我能理解", "听起来", "看起来", "谢谢你愿意分享"],
+    somaticProbeAllowed,
+    somaticProbeReason: hasSomaticEvidence
+      ? "用户本轮已经提供身体线索，可以沿原话追问"
+      : intentionalSomaticBridge
+        ? "当前项目已经到达检查点，规划器明确选择身体与行为层作为自然桥接"
+        : correction
+          ? "用户正在纠正理解，本轮只能完成撤回和校准，不能索取身体信息"
+          : "当前用户证据和对话计划都没有打开身体体验入口",
   };
 }
 
@@ -477,10 +505,13 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     focus: string,
     reason: string,
     overrides: Partial<DialoguePlan> = {},
-  ) => decoratePlan(plan(move, focus, reason, {
-    ...overrides,
-    responseContract: responseContract(move, latestUserMessage, observation),
-  }), review);
+  ) => {
+    const decorated = decoratePlan(plan(move, focus, reason, overrides), review);
+    return {
+      ...decorated,
+      responseContract: responseContract(move, latestUserMessage, observation, decorated.canvasGuidance),
+    } satisfies DialoguePlan;
+  };
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
   if (summaryRequested) {
     return makePlan("organize", formulationFocus, "用户明确要求阶段或最终整理", {
@@ -492,6 +523,14 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
   if (intent === "topic_skip") {
     return makePlan("pivot", formulationFocus, "用户拒绝的是当前问法或局部话题，会话仍然开放", {
       prohibited: ["说停在这里", "等待用户重新启动对话", "换一种说法重复追问原问题"],
+    });
+  }
+  if (observation.calibration.status === "already_answered") {
+    const nextFocus = state.missing && state.missing !== state.resolvedFocus
+      ? state.missing
+      : "当前还没有处理的具体影响";
+    return makePlan("pivot", nextFocus, "用户指出上一问题已经回答，必须关闭旧焦点并换到真正不同的入口", {
+      prohibited: ["复述已经回答的内容", "换词重问 lastQuestionFocus", "再次确认 resolvedFocus"],
     });
   }
   if (intent === "handoff" || observation.handoffToAssistant) {
@@ -517,7 +556,12 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     );
   }
   if (observation.correction || observation.formulation.confirmation === "rejected") {
-    return makePlan("clarify", state.focus, "用户正在纠正先前理解，需要先更新而不是继续推进");
+    const correctedFocus = observation.calibration.acceptedClaims.join("；") || observation.formulation.centralPattern || state.focus;
+    return makePlan("clarify", correctedFocus, "用户正在纠正先前理解，本轮只撤回错误命题并保留用户给出的准确说法", {
+      questionPolicy: "no_question",
+      mustContributeFirst: true,
+      prohibited: ["引入身体感受或其他新领域", "继续解释被用户否定的命题", "把纠正扩写成新的心理结论"],
+    });
   }
   if (observation.boundaryScope === "probe" || observation.boundaryScope === "topic") {
     return makePlan("pivot", formulationFocus, "局部边界仍然有效，需要更换入口并降低回答负担");
@@ -553,7 +597,10 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     action: "organize",
     closure: "reflect",
   };
-  return makePlan(stageMoves[state.stage], state.focus, "沿当前谈话进程选择一个动作，不按空白编码跳题");
+  const stageFocus = state.resolvedFocus && state.focus === state.resolvedFocus
+    ? state.missing || "当前还没有处理的部分"
+    : state.focus;
+  return makePlan(stageMoves[state.stage], stageFocus, "沿当前谈话进程选择一个动作，不按空白编码跳题");
 }
 
 export function applyObservationToState(
@@ -576,6 +623,48 @@ export function applyObservationToState(
   };
 }
 
+function appendForbiddenRestatements(current: string[], additions: string[]) {
+  const seen = new Set<string>();
+  return [...current, ...additions]
+    .map((item) => compact(item, 240))
+    .filter((item) => {
+      const key = normalizeForOverlap(item);
+      if (key.length < 4 || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(-8);
+}
+
+export function applyUserCalibrationToState(
+  state: ConversationState,
+  observation: TurnObservation,
+): ConversationState {
+  const status = observation.calibration.status;
+  if (status === "none") return state;
+
+  const accepted = observation.calibration.acceptedClaims;
+  const rejected = observation.calibration.rejectedClaims;
+  const resolvedFocus = compact(
+    accepted.join("；") || state.pendingHypothesis || state.lastQuestionFocus || state.focus,
+    180,
+  );
+  const forbidden = status === "confirmed"
+    ? [state.pendingHypothesis, ...accepted]
+    : status === "already_answered"
+      ? [state.lastQuestionFocus, state.pendingHypothesis]
+      : [state.pendingHypothesis, ...rejected];
+
+  return {
+    ...state,
+    awaitingResponse: false,
+    lastQuestionFocus: "",
+    resolvedFocus,
+    pendingHypothesis: "",
+    forbiddenRestatements: appendForbiddenRestatements(state.forbiddenRestatements, forbidden),
+  };
+}
+
 export function applyDialogueResponseToState(
   state: ConversationState,
   planValue: DialoguePlan,
@@ -585,13 +674,20 @@ export function applyDialogueResponseToState(
     (total, message) => total + (message.match(/[？?]/g)?.length ?? 0),
     0,
   );
+  const asksQuestion = questionCount > 0;
+  const pendingHypothesis = planValue.move === "hypothesize"
+    ? compact(planValue.focus, 240)
+    : state.pendingHypothesis;
   return {
     ...state,
     lastMove: planValue.move,
-    consecutiveQuestions: questionCount > 0 ? state.consecutiveQuestions + 1 : 0,
+    consecutiveQuestions: asksQuestion ? state.consecutiveQuestions + 1 : 0,
     boundaryScope: planValue.move === "pivot" ? "none" : state.boundaryScope,
     declinedFocus: planValue.move === "pivot" ? "" : state.declinedFocus,
     userAgency: "shared",
+    awaitingResponse: asksQuestion,
+    lastQuestionFocus: asksQuestion ? compact(planValue.focus, 180) : "",
+    pendingHypothesis,
   };
 }
 
@@ -659,7 +755,7 @@ function dialogueContributionRecovery(planValue: DialoguePlan) {
   }
   if (planValue.move === "deepen") {
     return mayAsk
-      ? ["先留在这一处。", `${focus}最先改变的是你的感受、身体状态，还是行动？`]
+      ? ["先留在这一处。", "它最直接改变了你正在做的哪一步？"]
       : ["先留在这一处。", `${focus}值得再看一层，但现在不急着下结论。`];
   }
   if (planValue.move === "clarify") {
@@ -687,6 +783,7 @@ export function guardDialogueReply(input: {
   latestUserMessage: string;
   recentAssistantMessages: string[];
   plan: DialoguePlan;
+  forbiddenRestatements?: string[];
 }) {
   const hadMechanicalOpening = input.replyMessages.some((message) => mechanicalOpening.test(message.trim()));
   const recentMechanicalPattern = input.recentAssistantMessages
@@ -695,8 +792,34 @@ export function guardDialogueReply(input: {
   let replyMessages = input.replyMessages
     .map(removeMechanicalOpening)
     .filter(Boolean);
+  const blockedSomaticProbe = !input.plan.responseContract.somaticProbeAllowed && replyMessages.some(
+    (message) => somaticSignalPattern.test(message),
+  );
+  if (blockedSomaticProbe) {
+    replyMessages = replyMessages.filter(
+      (message) => !somaticSignalPattern.test(message),
+    );
+  }
   const normalizedUser = normalizeForOverlap(input.latestUserMessage);
-  const normalizedReply = normalizeForOverlap(replyMessages.join(""));
+  let normalizedReply = normalizeForOverlap(replyMessages.join(""));
+  const repeatedResolvedFocuses = (input.forbiddenRestatements ?? []).filter((focus) => {
+    const normalizedFocus = normalizeForOverlap(focus);
+    return normalizedFocus.length >= 6 && (
+      normalizedReply.includes(normalizedFocus) ||
+      ngramOverlap(normalizedFocus, normalizedReply) >= 0.75
+    );
+  });
+  if (repeatedResolvedFocuses.length) {
+    replyMessages = replyMessages.filter((message) => {
+      const normalizedMessage = normalizeForOverlap(message);
+      return !repeatedResolvedFocuses.some((focus) => {
+        const normalizedFocus = normalizeForOverlap(focus);
+        return normalizedMessage.includes(normalizedFocus) ||
+          ngramOverlap(normalizedFocus, normalizedMessage) >= 0.75;
+      });
+    });
+    normalizedReply = normalizeForOverlap(replyMessages.join(""));
+  }
   const mirrorsUser = normalizedUser.length >= 12 &&
     ngramOverlap(normalizedUser, normalizedReply) >= 0.68 &&
     !structuralContribution.test(replyMessages.join("")) &&
@@ -704,10 +827,20 @@ export function guardDialogueReply(input: {
   const reasons: string[] = [];
   if (hadMechanicalOpening) reasons.push("mechanical_opening");
   if (hadMechanicalOpening && recentMechanicalPattern > 0) reasons.push("repeated_style");
+  if (blockedSomaticProbe) reasons.push("ungrounded_somatic_probe");
+  if (repeatedResolvedFocuses.length) reasons.push("resolved_focus_repetition");
   if (mirrorsUser) reasons.push("user_mirroring");
   if (!replyMessages.length || mirrorsUser) {
     replyMessages = dialogueContributionRecovery(input.plan);
     reasons.push("action_recovery");
+  } else if (
+    blockedSomaticProbe &&
+    input.plan.questionPolicy !== "no_question" &&
+    !replyMessages.some((message) => /[？?]/.test(message))
+  ) {
+    const recovery = dialogueContributionRecovery(input.plan);
+    const neutralQuestion = recovery.find((message) => /[？?]/.test(message));
+    if (neutralQuestion) replyMessages.push(neutralQuestion);
   }
   return {
     replyMessages: replyMessages.slice(0, 4),
@@ -737,6 +870,10 @@ ${observation.calibration.status === "already_answered"
   : observation.calibration.status === "corrected" || observation.calibration.status === "rejected"
     ? "用户正在修正旧理解。先撤回 rejectedClaims，只保留 acceptedClaims 和最新证据；不得把两边都说成用户承认了。"
     : "不要把观察者的关系推断写成用户已经确认的事实。"}
+身体体验提问：${planValue.responseContract.somaticProbeAllowed ? "允许" : "禁止"}。${planValue.responseContract.somaticProbeReason}
+${planValue.responseContract.somaticProbeAllowed
+  ? "若询问身体体验，只能沿用户已有身体线索或规划器明确打开的身体入口继续，不替用户列举答案。"
+  : "本轮不得突然列举‘心口发紧、胸闷、呼吸变化’等身体例子，也不得借身体层空缺改变当前话题。"}
 编码—对话关系：${planValue.canvasGuidance.instruction}
 编码审视理由：${planValue.canvasGuidance.reason}
 ${planValue.canvasGuidance.mode === "bridge"
@@ -766,24 +903,31 @@ export function continuityRecovery(planValue: DialoguePlan, observation: TurnObs
 }
 
 export function confirmedProgressRecovery(planValue: DialoguePlan, state: ConversationState) {
-  const focus = compact(state.missing || planValue.focus || "刚才这件事留下的具体影响", 120)
+  const rawFocus = compact(state.missing || planValue.focus || "刚才这件事留下的具体影响", 120)
     .replace(/[。！？?!]+$/g, "");
+  const somaticFromUserEvidence = planValue.responseContract.somaticProbeAllowed &&
+    planValue.responseContract.somaticProbeReason.startsWith("用户本轮");
+  const focus = !somaticFromUserEvidence && somaticSignalPattern.test(rawFocus)
+    ? "当前事情的直接影响"
+    : rawFocus;
   if (planValue.move === "deepen") {
     return [
-      "嗯，我就沿着这一点往下走。",
-      `下一步只看${focus}：最先出现的是身体感觉、情绪变化，还是某个具体动作？`,
+      "这一点按你的原意保留，不再替它补出新的结论。",
+      somaticFromUserEvidence
+        ? `下一步只看${focus}：你已经提到的身体变化，最先出现在哪里？`
+        : "下一步只看一个具体影响：它改变了你正在做的哪一步？",
     ];
   }
   if (planValue.move === "connect") {
     return [
-      "明白，我继续往前连。",
-      `接下来看看它和你想守住的东西有什么关系：${focus}？`,
+      "这一点按你的原意保留，不再向外扩写。",
+      `只沿当前事情继续：${focus}里还有哪个具体影响没有谈到？`,
     ];
   }
   if (planValue.move === "hypothesize") {
     return [
-      "明白，我先把这一点放在这里。",
-      `现在把注意力放到下一步：${focus}？`,
+      "这一点已经确认，不再重新解释。",
+      `下一步只看${focus}里尚未回答的部分。`,
     ];
   }
   if (planValue.move === "organize" || planValue.move === "reflect") {
@@ -798,7 +942,7 @@ export function confirmedProgressRecovery(planValue: DialoguePlan, state: Conver
 export function affirmationProgressRecovery(state: ConversationState) {
   const nextFocus: Record<ConversationState["stage"], string> = {
     context: "先把场景落下来：当时谁在场，具体发生了什么？",
-    experience: "换一个入口：这份模式出现时，身体或情绪最先有什么变化？",
+    experience: "换一个入口：它最直接影响了你正在做的哪一步？",
     meaning: "换一个入口：这件事对你来说最像在提醒什么？",
     needs: "换一个入口：你最想保护、恢复或改变的是什么？",
     action: "换一个入口：下一步你更想尝试哪一种回应？",

@@ -91,6 +91,11 @@ export type ConversationState = {
   consecutiveQuestions: number;
   formulationStatus: "forming" | "testable" | "confirmed";
   centralPattern: string;
+  awaitingResponse: boolean;
+  lastQuestionFocus: string;
+  resolvedFocus: string;
+  pendingHypothesis: string;
+  forbiddenRestatements: string[];
 };
 
 export const conversationStageLabels: Record<ConversationStage, string> = {
@@ -120,6 +125,11 @@ export function createConversationState(): ConversationState {
     consecutiveQuestions: 0,
     formulationStatus: "forming",
     centralPattern: "",
+    awaitingResponse: false,
+    lastQuestionFocus: "",
+    resolvedFocus: "",
+    pendingHypothesis: "",
+    forbiddenRestatements: [],
   };
 }
 
@@ -187,6 +197,22 @@ export function sanitizeConversationState(
     centralPattern: typeof raw.centralPattern === "string"
       ? raw.centralPattern.trim().slice(0, 240)
       : fallback.centralPattern,
+    awaitingResponse: raw.awaitingResponse === true,
+    lastQuestionFocus: typeof raw.lastQuestionFocus === "string"
+      ? raw.lastQuestionFocus.trim().slice(0, 180)
+      : fallback.lastQuestionFocus,
+    resolvedFocus: typeof raw.resolvedFocus === "string"
+      ? raw.resolvedFocus.trim().slice(0, 180)
+      : fallback.resolvedFocus,
+    pendingHypothesis: typeof raw.pendingHypothesis === "string"
+      ? raw.pendingHypothesis.trim().slice(0, 240)
+      : fallback.pendingHypothesis,
+    forbiddenRestatements: Array.isArray(raw.forbiddenRestatements)
+      ? raw.forbiddenRestatements
+          .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+          .map((item) => item.trim().replace(/\s+/g, " ").slice(0, 240))
+          .slice(-8)
+      : fallback.forbiddenRestatements,
   };
 }
 
