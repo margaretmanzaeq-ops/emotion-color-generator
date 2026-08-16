@@ -47,6 +47,14 @@ export type DialoguePlan = {
   prohibited: string[];
   knowledgeVersion: string;
   canvasGuidance: CanvasGuidance;
+  responseContract: ResponseContract;
+};
+
+export type ResponseContract = {
+  requiredContribution: string;
+  multiSituation: boolean;
+  openingPolicy: string;
+  prohibitedOpenings: string[];
 };
 
 export type CanvasLayerStatus = "empty" | "tentative" | "supported" | "declined";
@@ -103,6 +111,40 @@ function stringList(value: unknown, limit = 4) {
         .map((item) => compact(item, 120))
         .slice(0, limit)
     : [];
+}
+
+const moveContributions: Record<DialogueMove, string> = {
+  reflect: "只抓一个真正发生变化的具体点，并说明它为什么值得停留；不能按顺序重播用户整段话",
+  deepen: "沿当前焦点增加一个新的体验维度，只推进一层，不重新总结已经说过的内容",
+  hypothesize: "提出一个可撤回的暂时结构和一个校准点，不能把假设写成用户已经同意的事实",
+  connect: "在至少两条已有证据之间完成比较、区分或连接，不能逐条复述后停住",
+  pivot: "承认原入口不合适，并给出一个负担更低的新入口，不能换词重复原问题",
+  organize: "组织已经有证据的结构并明确边界，不能把编码名称或空白层排列给用户",
+  clarify: "指出一处会改变理解的差异，只澄清这一处，不泛泛重述全部经历",
+  accompany: "提供一句落在具体处境上的陪伴，不索取新信息，也不用空泛理解替代内容",
+};
+
+function detectsMultipleSituations(message: string) {
+  const compactMessage = compact(message, 1200);
+  const clauses = compactMessage
+    .split(/[。！？；\n]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 6);
+  const explicitPair = /(?:一方面[\s\S]{0,120}另一方面|一边[\s\S]{0,120}一边|第一(?:件|种|个)[\s\S]{0,180}第二(?:件|种|个)|既[\s\S]{0,120}又)/.test(compactMessage);
+  const sceneShift = /(?:另一件|还有一件|与此同时|后来|然后|回家后|到了[^，。]{0,20}(?:时|以后)|在另一边|换到另一个)/.test(compactMessage);
+  return explicitPair || (clauses.length >= 2 && sceneShift);
+}
+
+function responseContract(move: DialogueMove, latestUserMessage: string): ResponseContract {
+  const multiSituation = detectsMultipleSituations(latestUserMessage);
+  return {
+    requiredContribution: multiSituation
+      ? "用户描述了多个情境：本轮必须完成比较、区分、连接或优先级选择中的至少一种，禁止逐件复述"
+      : moveContributions[move],
+    multiSituation,
+    openingPolicy: "第一条消息直接给出本轮新贡献，不先做礼貌确认或同义改写",
+    prohibitedOpenings: ["我看见", "我看到", "我听见", "我理解", "我能理解", "听起来", "看起来", "谢谢你愿意分享"],
+  };
 }
 
 const stageTargetLayer: Record<ConversationState["stage"], LayerId> = {
@@ -326,6 +368,7 @@ function plan(move: DialogueMove, focus: string, reason: string, overrides: Part
       instruction: "优先执行当前对话动作",
       reason: "本轮没有提供编码审视结果",
     },
+    responseContract: responseContract(move, ""),
     ...overrides,
   };
 }
@@ -338,7 +381,10 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     focus: string,
     reason: string,
     overrides: Partial<DialoguePlan> = {},
-  ) => decoratePlan(plan(move, focus, reason, overrides), review);
+  ) => decoratePlan(plan(move, focus, reason, {
+    ...overrides,
+    responseContract: responseContract(move, latestUserMessage),
+  }), review);
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
   if (summaryRequested) {
     return makePlan("organize", formulationFocus, "用户明确要求阶段或最终整理", {
@@ -453,6 +499,126 @@ export function applyDialogueResponseToState(
   };
 }
 
+const mechanicalOpening = /^(?:嗯[，,、\s]*|好的?[，,、\s]*|明白(?:了)?[，,、\s]*)?(?:我(?:看见|看到|听见|听到|理解|能理解|感受到|能感受到)|听起来|看起来|这听起来|谢谢你(?:愿意)?(?:分享|告诉我|说))/;
+const structuralContribution = /(?:但|却|同时|相比|不同|共同|关系|区别|变化|更像|也可能|另一种|值得|关键|先看|优先|一边|另一边|意味着|暂时的可能)/;
+
+function normalizeForOverlap(value: string) {
+  return value
+    .replace(mechanicalOpening, "")
+    .replace(/[\s，。；、！!？?：“”"'（）()\[\]【】]/g, "");
+}
+
+function ngramOverlap(source: string, candidate: string, size = 4) {
+  if (source.length < size || candidate.length < size) return 0;
+  const grams = new Set<string>();
+  for (let index = 0; index <= source.length - size; index += 1) {
+    grams.add(source.slice(index, index + size));
+  }
+  if (!grams.size) return 0;
+  let matches = 0;
+  for (const gram of grams) {
+    if (candidate.includes(gram)) matches += 1;
+  }
+  return matches / grams.size;
+}
+
+function removeMechanicalOpening(message: string) {
+  const trimmed = message.trim();
+  if (!mechanicalOpening.test(trimmed)) return trimmed;
+  const sentences = (trimmed.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [])
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  if (sentences.length > 1) return sentences.slice(1).join("");
+  const separator = trimmed.search(/[，,：:；;]/);
+  if (separator >= 0) {
+    const remainder = trimmed.slice(separator + 1).trim();
+    if (structuralContribution.test(remainder)) return remainder;
+  }
+  return "";
+}
+
+function dialogueContributionRecovery(planValue: DialoguePlan) {
+  const focus = compact(planValue.focus || "当前这件事", 120).replace(/[。！？?!]+$/g, "");
+  const mayAsk = planValue.questionPolicy !== "no_question";
+  if (planValue.responseContract.multiSituation) {
+    return mayAsk
+      ? [
+          "这几个情境先分开看，不急着把它们归成同一种感受。",
+          "它们更像共享一个压力来源，还是各自牵动了不同的东西？",
+        ]
+      : [
+          "这几个情境先分开看，不急着把它们归成同一种感受。",
+          "它们可能共享一条线，也可能各自牵动不同的东西，先保留这个区别。",
+        ];
+  }
+  if (planValue.move === "hypothesize") {
+    return mayAsk
+      ? [`一个暂时的可能是：${focus}。`, "这只是待校准的理解，贴近吗？"]
+      : [`一个暂时的可能是：${focus}。`, "这仍然只是待校准的理解。"]; 
+  }
+  if (planValue.move === "connect") {
+    return mayAsk
+      ? [`把${focus}和前面的线索放在一起，关系还没有完全确定。`, "它们更像同一条线，还是两件不同的事？"]
+      : [`把${focus}和前面的线索放在一起，关系还没有完全确定。`];
+  }
+  if (planValue.move === "deepen") {
+    return mayAsk
+      ? ["先留在这一处。", `${focus}最先改变的是你的感受、身体状态，还是行动？`]
+      : ["先留在这一处。", `${focus}值得再看一层，但现在不急着下结论。`];
+  }
+  if (planValue.move === "clarify") {
+    return mayAsk
+      ? ["现在真正需要分开的，是两种说法之间的差异。", `${focus}里哪一部分需要改掉？`]
+      : ["现在真正需要分开的，是两种说法之间的差异。"];
+  }
+  if (planValue.move === "pivot") {
+    return ["刚才的入口不再追。", `换到${focus}，从已经有的内容继续。`];
+  }
+  if (planValue.move === "accompany") {
+    return ["现在不需要再补更多信息。", `${focus}先保留在这里，不急着解释。`];
+  }
+  if (planValue.move === "organize") {
+    return [`先把已经确定的部分放在一起：${focus}。`, "没有证据的部分暂时留空。"];
+  }
+  return [
+    `${focus}是这一轮真正值得停留的地方。`,
+    ...(mayAsk ? ["这里最明显的变化是什么？"] : []),
+  ];
+}
+
+export function guardDialogueReply(input: {
+  replyMessages: string[];
+  latestUserMessage: string;
+  recentAssistantMessages: string[];
+  plan: DialoguePlan;
+}) {
+  const hadMechanicalOpening = input.replyMessages.some((message) => mechanicalOpening.test(message.trim()));
+  const recentMechanicalPattern = input.recentAssistantMessages
+    .slice(-4)
+    .filter((message) => mechanicalOpening.test(message.trim())).length;
+  let replyMessages = input.replyMessages
+    .map(removeMechanicalOpening)
+    .filter(Boolean);
+  const normalizedUser = normalizeForOverlap(input.latestUserMessage);
+  const normalizedReply = normalizeForOverlap(replyMessages.join(""));
+  const mirrorsUser = normalizedUser.length >= 12 &&
+    ngramOverlap(normalizedUser, normalizedReply) >= 0.68 &&
+    !structuralContribution.test(replyMessages.join("")) &&
+    !/[？?]/.test(replyMessages.join(""));
+  const reasons: string[] = [];
+  if (hadMechanicalOpening) reasons.push("mechanical_opening");
+  if (hadMechanicalOpening && recentMechanicalPattern > 0) reasons.push("repeated_style");
+  if (mirrorsUser) reasons.push("user_mirroring");
+  if (!replyMessages.length || mirrorsUser) {
+    replyMessages = dialogueContributionRecovery(input.plan);
+    reasons.push("action_recovery");
+  }
+  return {
+    replyMessages: replyMessages.slice(0, 4),
+    reasons: [...new Set(reasons)],
+  };
+}
+
 export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObservation) {
   return `现在切换到“对话者”角色。观察者只提供建议，不是用户事实；不得把 AI 先前说过的话当证据。
 本轮唯一交流动作：${planValue.moveLabel}（${planValue.move}）
@@ -462,6 +628,12 @@ export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObs
 问题策略：${planValue.questionPolicy}
 必须先贡献实质内容：${planValue.mustContributeFirst ? "是" : "否"}
 禁止：${planValue.prohibited.join("；")}
+本轮新增贡献：${planValue.responseContract.requiredContribution}
+开头规则：${planValue.responseContract.openingPolicy}
+禁止以这些模板承接：${planValue.responseContract.prohibitedOpenings.join("、")}
+${planValue.responseContract.multiSituation
+  ? "用户包含多个情境。先识别它们的关系，再比较、区分、连接或选择优先焦点；不得把每个情境换词复述一遍。"
+  : "回应用户具体内容不等于复述原话；第一条消息必须带来区分、连接、暂时理解、推进焦点或可执行选择中的一种。"}
 编码—对话关系：${planValue.canvasGuidance.instruction}
 编码审视理由：${planValue.canvasGuidance.reason}
 ${planValue.canvasGuidance.mode === "bridge"

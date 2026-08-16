@@ -465,6 +465,103 @@ test("uses a relevant canvas gap only after the current dialogue reaches a check
   }
 });
 
+test("replaces mechanical empathy templates with a multi-situation contribution", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let modelCalls = 0;
+  globalThis.fetch = async (_input, init) => {
+    modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    if (modelCalls === 1) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "style-observer-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  dialogueState: {
+                    stage: "experience",
+                    focus: "区分两个情境带来的感受",
+                    missing: "两个情境之间的关系",
+                    closureReadiness: "exploring",
+                    assessedLayers: ["3"],
+                    unresolvedLayers: [],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "shared",
+                    responseBurden: "low",
+                    handoffToAssistant: false,
+                    correction: false,
+                    evidence: "用户描述了工作和回家后的两个情境",
+                  },
+                  formulation: {
+                    centralPattern: "",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "low",
+                    confirmation: "untested",
+                    evidence: [],
+                  },
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    assert.equal(modelCalls, 2);
+    const observerResult = JSON.parse(body.messages.at(-1).content);
+    assert.equal(observerResult.dialoguePlan.responseContract.multiSituation, true);
+    assert.match(observerResult.dialogueInstructions, /比较、区分、连接或优先级选择/);
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: "我看见你白天开会时很烦。[[BUBBLE]]我理解你回家处理家里的事又觉得很累。",
+        },
+      }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{
+          role: "user",
+          content: "白天开会时我很烦。后来回家处理家里的事，又觉得很累。",
+        }],
+        mode: "assessment",
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.doesNotMatch(result.reply, /我看见|我理解/);
+    assert.match(result.reply, /几个情境先分开看/);
+    assert.ok(result.traces.some((trace) => trace.tool === "dialogue_style_guard"));
+    assert.equal(modelCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
 test("recovers DSML tool calls instead of showing the protocol in the chat", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;

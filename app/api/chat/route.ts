@@ -29,6 +29,7 @@ import {
   createDialoguePlan,
   dialogueKnowledgeView,
   dialoguePlanPrompt,
+  guardDialogueReply,
   isDeadEndReply,
   sanitizeTurnObservation,
   type ConversationIntent,
@@ -1685,8 +1686,8 @@ ${modeInstructions}
 9. 只有用户明确表达可长期复用的交流偏好时，才调用 propose_user_preference；它只请求确认，不会自行保存。
 10. 若内容涉及即时自伤、伤人或危险，暂停普通编码，优先鼓励用户联系身边可信任的人和当地紧急支持。
 11. 不做礼貌性顺从：不要自动同意用户的判断，不把每句话都解释成合理或正确；发现矛盾、含混、回避或另一种可能时，可以直接但不冒犯地指出。
-12. 禁止套话式开头，例如“听起来……”“我能理解……”“谢谢你愿意分享……”“你的感受很正常……”。回应必须落在用户刚说的具体人、事、动作或原话上。
-13. 像真人发消息：正常轮次输出 2 到 4 个短气泡，每个气泡只做一件事，并在气泡之间精确插入 [[BUBBLE]]。阶段/最终整理可用 1 到 3 个气泡。
+12. 禁止套话式承接，例如“我看见……”“我理解……”“听起来……”“谢谢你愿意分享……”“你的感受很正常……”。第一条消息直接贡献区分、连接、暂时理解、推进焦点或可执行选择之一；只换词复述用户原话不算回应。
+13. 用户一次描述多个情境时，先判断它们是并行、对照、先后还是无关，再完成比较、区分、连接或优先级选择中的一种；禁止逐件复述后只说“我理解”。像真人发消息：正常轮次输出 2 到 4 个短气泡，每个气泡只做一件事，并在气泡之间精确插入 [[BUBBLE]]。阶段/最终整理可用 1 到 3 个气泡。
 14. 语言口语化、简短、有停顿感。少用“梳理、觉察、承接、空间、允许自己”等咨询腔抽象词，除非用户先使用。
 15. AI 自己说过的话永远不是用户证据。只有用户明确确认后，观察者才能把某个 formulation 标为 confirmed。
 
@@ -2283,6 +2284,25 @@ export async function POST(request: Request) {
               .join("")
               .trim();
             return statements ? [statements] : [];
+          });
+        }
+        const styleGuard = guardDialogueReply({
+          replyMessages,
+          latestUserMessage: clientMessages.at(-1)?.content || "",
+          recentAssistantMessages: clientMessages
+            .filter((message) => message.role === "assistant")
+            .slice(-4)
+            .map((message) => message.content),
+          plan: dialoguePlan,
+        });
+        replyMessages = enforceSingleQuestion(styleGuard.replyMessages);
+        if (styleGuard.reasons.length) {
+          traces.push({
+            tool: "dialogue_style_guard",
+            label: styleGuard.reasons.includes("action_recovery")
+              ? "用本轮动作替换机械复述"
+              : "移除机械式承接",
+            detail: styleGuard.reasons.join("、"),
           });
         }
         if (isDeadEndReply(replyMessages.join("\n"))) {
