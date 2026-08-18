@@ -1,12 +1,19 @@
 import dialogueKnowledge from "@/app/dialogue-knowledge.json";
 import {
+  decideAgendaTransition,
+  type AgendaEntryCandidate,
+  type AgendaDecision,
+} from "@/lib/conversation-agenda";
+import {
   layerIds,
   layerLabels,
+  sanitizeSemanticThreadState,
   type ConversationState,
   type DialogueProposition,
   type DialogueMove,
   type EmotionCanvas,
   type LayerId,
+  type SemanticThreadState,
 } from "@/lib/emotion-canvas";
 
 export type ConversationIntent =
@@ -26,6 +33,8 @@ export type TurnObservation = {
   handoffToAssistant: boolean;
   correction: boolean;
   processEvidence: string;
+  semanticThread: SemanticThreadState;
+  topicEntrances: AgendaEntryCandidate[];
   situationMap: SituationMap;
   calibration: TurnCalibration;
   formulation: {
@@ -74,6 +83,8 @@ export type DialoguePlan = {
   knowledgeVersion: string;
   canvasGuidance: CanvasGuidance;
   responseContract: ResponseContract;
+  semanticThread: SemanticThreadState;
+  trajectory: AgendaDecision;
 };
 
 export type ResponseContract = {
@@ -86,7 +97,7 @@ export type ResponseContract = {
   allowedProbeLayers: LayerId[];
 };
 
-export type CanvasLayerStatus = "empty" | "tentative" | "supported" | "declined";
+export type CanvasLayerStatus = "empty" | "tentative" | "supported" | "saturated" | "declined";
 
 export type CanvasGuidance = {
   mode: "stay" | "bridge" | "offer_closure";
@@ -106,7 +117,6 @@ export type CanvasReview = {
   }>;
   currentThreadStatus: "active" | "checkpoint" | "stalled";
   stableWindow: number;
-  adequateCoverage: boolean;
   closureEligible: boolean;
 };
 
@@ -147,6 +157,8 @@ const moveContributions: Record<DialogueMove, string> = {
   deepen: "沿当前焦点增加一个新的体验维度，只推进一层，不重新总结已经说过的内容",
   hypothesize: "提出一个可撤回的暂时结构和一个校准点，不能把假设写成用户已经同意的事实",
   connect: "在至少两条已有证据之间完成比较、区分或连接，不能逐条复述后停住",
+  advance: "从已确认内容推进到一个相关但不同的新焦点，并明确说明连接，不能继续解释原句",
+  suggest: "主动提出一个新视角、可能代价或两个可选择方向，不能把组织责任重新推回用户",
   pivot: "承认原入口不合适，并给出一个负担更低的新入口，不能换词重复原问题",
   organize: "组织已经有证据的结构并明确边界，不能把编码名称或空白层排列给用户",
   clarify: "指出一处会改变理解的差异，只澄清这一处，不泛泛重述全部经历",
@@ -198,7 +210,8 @@ function responseContract(
   const somaticProbeAllowed = !correction && (hasSomaticEvidence || intentionalSomaticBridge);
   const allowedProbeLayers = new Set<LayerId>();
   if (!correction && state) {
-    allowedProbeLayers.add(stageTargetLayer[state.stage]);
+    const stageLayer = stageTargetLayer[state.stage];
+    if (state.layerExploration[stageLayer].status !== "saturated") allowedProbeLayers.add(stageLayer);
     if (state.stage === "experience") allowedProbeLayers.add("3");
     if (somaticProbeAllowed) allowedProbeLayers.add("2");
     if (guidance?.mode === "bridge" && guidance.targetLayer) allowedProbeLayers.add(guidance.targetLayer);
@@ -266,7 +279,9 @@ export function reviewCanvas(
   const layerStatus = Object.fromEntries(
     layerIds.map((layer) => [
       layer,
-      canvas[layer].length === 0 && declined.includes(layerLabels[layer])
+      state.layerExploration[layer].status === "saturated"
+        ? "saturated"
+        : canvas[layer].length === 0 && declined.includes(layerLabels[layer])
         ? "declined"
         : canvasItemStatus(canvas[layer]),
     ]),
@@ -288,6 +303,7 @@ export function reviewCanvas(
   const targetLayer = stageTargetLayer[state.stage];
   const relevantGaps = layerIds
     .filter((layer) => layerStatus[layer] === "empty")
+    .filter((layer) => state.layerExploration[layer].status !== "saturated")
     .filter((layer) => !declined || !declined.includes(layerLabels[layer]))
     .map((layer) => {
       const unresolved = state.unresolvedLayers.includes(layer);
@@ -300,27 +316,18 @@ export function reviewCanvas(
       } as const;
     })
     .sort((left, right) => right.relevance - left.relevance);
-  const covered = layerIds.filter((layer) =>
-    layerStatus[layer] === "supported" || layerStatus[layer] === "tentative" ||
-    state.assessedLayers.includes(layer) || state.declinedFocus.includes(layerLabels[layer]),
-  ).length;
-  const coreCovered = ["3", "4", "5"].filter((layer) =>
-    layerStatus[layer as LayerId] !== "empty" || state.assessedLayers.includes(layer as LayerId),
-  ).length;
-  const adequateCoverage = covered >= 4 && coreCovered >= 2;
   const stableWindow = trailingZeroCount(state.updateHistory);
   const closureEligible = state.converged &&
     state.closureReadiness === "ready" &&
-    adequateCoverage &&
     state.unresolvedLayers.length === 0 &&
-    stableWindow >= 2;
+    state.topicClosure !== "open" &&
+    stableWindow >= 1;
 
   return {
     layerStatus,
     relevantGaps,
     currentThreadStatus,
     stableWindow,
-    adequateCoverage,
     closureEligible,
   };
 }
@@ -353,8 +360,8 @@ function canvasGuidance(
       mode: "offer_closure",
       targetLayer: null,
       targetLabel: "收束",
-      instruction: "当前编码覆盖和近期对话都已稳定，本轮自然提供整理、结束当前情景或继续三种选择，不要替用户自动结束",
-      reason: "六层相关信息已有足够覆盖，核心理解稳定且没有未决层",
+      instruction: "当前话题和核心理解都已稳定，本轮自然提供整理、结束当前情景或继续三种选择，不要替用户自动结束",
+      reason: "当前入口已充分，核心理解稳定且没有会改变结论的未决层；六层覆盖不作为结束门槛",
     };
   }
   if (review.currentThreadStatus === "checkpoint") {
@@ -417,6 +424,8 @@ export function baselineTurnObservation(
     handoffToAssistant: handoff || topicBoundary,
     correction: false,
     processEvidence: "",
+    semanticThread: state.semanticThread,
+    topicEntrances: [],
     situationMap: {
       episodes: [],
       relation: "single",
@@ -458,6 +467,27 @@ export function sanitizeTurnObservation(value: unknown, fallback: TurnObservatio
   const calibration = raw.calibration && typeof raw.calibration === "object"
     ? raw.calibration as Record<string, unknown>
     : {};
+  const semanticThread = sanitizeSemanticThreadState(raw.semanticThread, fallback.semanticThread);
+  const topicEntrances = Array.isArray(raw.topicEntrances)
+    ? raw.topicEntrances.flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const entrance = value as Record<string, unknown>;
+        const label = compact(entrance.label, 180);
+        const evidence = compact(entrance.evidence, 200);
+        if (!label || !evidence) return [];
+        return [{
+          label,
+          evidence,
+          relatedLayers: Array.isArray(entrance.relatedLayers)
+            ? [...new Set(entrance.relatedLayers.filter((layer): layer is LayerId => layerIds.includes(layer as LayerId)))]
+            : [],
+          priority: oneOf(entrance.priority, ["high", "medium", "low"] as const, "medium"),
+          priorityReason: compact(entrance.priorityReason, 180),
+          explorationGoal: compact(entrance.explorationGoal, 180),
+          completionSignals: stringList(entrance.completionSignals, 4),
+        } satisfies AgendaEntryCandidate];
+      }).slice(0, 5)
+    : fallback.topicEntrances;
   const episodes = Array.isArray(situation.episodes)
     ? situation.episodes.flatMap((value, index) => {
         if (!value || typeof value !== "object") return [];
@@ -492,6 +522,8 @@ export function sanitizeTurnObservation(value: unknown, fallback: TurnObservatio
     handoffToAssistant: process.handoffToAssistant === true || fallback.handoffToAssistant,
     correction: process.correction === true || calibrationStatus === "corrected" || calibrationStatus === "rejected",
     processEvidence: compact(process.evidence, 160),
+    semanticThread,
+    topicEntrances,
     situationMap: {
       episodes,
       relation: oneOf(
@@ -531,14 +563,22 @@ export function sanitizeTurnObservation(value: unknown, fallback: TurnObservatio
   };
 }
 
-function plan(move: DialogueMove, focus: string, reason: string, overrides: Partial<DialoguePlan> = {}): DialoguePlan {
+function plan(
+  move: DialogueMove,
+  focus: string,
+  reason: string,
+  semanticThread: SemanticThreadState,
+  trajectory: AgendaDecision,
+  overrides: Partial<DialoguePlan> = {},
+): DialoguePlan {
   const definition = moves[move];
   return {
     move,
     moveLabel: definition.label,
     objective: definition.purpose,
     questionPolicy: definition.questionPolicy,
-    mustContributeFirst: move === "hypothesize" || move === "connect" || move === "pivot",
+    mustContributeFirst: move === "hypothesize" || move === "connect" || move === "advance" ||
+      move === "suggest" || move === "pivot",
     focus,
     reason,
     prohibited: ["重复被拒绝的问题", "把局部边界解释为会话结束", "用空泛安慰代替实质回应"],
@@ -551,6 +591,8 @@ function plan(move: DialogueMove, focus: string, reason: string, overrides: Part
       reason: "本轮没有提供编码审视结果",
     },
     responseContract: responseContract(move, ""),
+    semanticThread,
+    trajectory,
     ...overrides,
   };
 }
@@ -564,10 +606,40 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     reason: string,
     overrides: Partial<DialoguePlan> = {},
   ) => {
-    const decorated = decoratePlan(plan(move, focus, reason, overrides), review, state, observation);
+    const decorated = decoratePlan(
+      plan(
+        move,
+        focus,
+        reason,
+        state.semanticThread,
+        decideAgendaTransition(state.agenda, state.semanticThread),
+        overrides,
+      ),
+      review,
+      state,
+      observation,
+    );
+    const hardConstraints = new Set(state.activeHardConstraints);
+    const forceNoQuestion = state.supervisionQuestionPolicy === "no_question" ||
+      hardConstraints.has("no_question") || hardConstraints.has("respect_pause");
+    const limitQuestion = state.supervisionQuestionPolicy === "optional" ||
+      hardConstraints.has("avoid_repetition");
+    const baseContract = responseContract(move, latestUserMessage, observation, decorated.canvasGuidance, state);
     return {
       ...decorated,
-      responseContract: responseContract(move, latestUserMessage, observation, decorated.canvasGuidance, state),
+      questionPolicy: forceNoQuestion
+        ? "no_question"
+        : limitQuestion && decorated.questionPolicy !== "no_question" ? "optional" : decorated.questionPolicy,
+      prohibited: [
+        ...decorated.prohibited,
+        ...(forceNoQuestion ? ["提出任何新问题"] : []),
+        ...(hardConstraints.has("stop_current_entry") ? ["继续解释或探究已经关闭的入口"] : []),
+        ...(hardConstraints.has("avoid_repetition") ? ["复述用户原话或咨询师上一轮结论"] : []),
+      ],
+      responseContract: {
+        ...baseContract,
+        allowedProbeLayers: hardConstraints.has("no_new_probe") ? [] : baseContract.allowedProbeLayers,
+      },
     } satisfies DialoguePlan;
   };
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
@@ -577,6 +649,26 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
       mustContributeFirst: true,
       prohibited: ["继续扩展测评问题", "把编码标签直接展示给用户", "补写没有证据的心理结论"],
     });
+  }
+  if (state.activeHardConstraints.includes("respect_pause")) {
+    return makePlan("accompany", formulationFocus, "用户已经暂停或结束探索，督查要求不再推进", {
+      questionPolicy: "no_question",
+      mustContributeFirst: true,
+      prohibited: ["继续提问", "开启新入口", "分析用户暂停的原因"],
+    });
+  }
+  if (state.activeHardConstraints.includes("stop_current_entry") && state.boundaryScope === "none") {
+    const activeEntry = state.agenda.entries.find((entry) => entry.id === state.agenda.activeEntryId);
+    return makePlan(
+      state.agenda.lastDecision === "switch" && activeEntry ? "pivot" : "organize",
+      activeEntry?.label || formulationFocus,
+      state.agenda.decisionReason || "当前入口已充分或不适合继续深挖",
+      {
+        questionPolicy: "no_question",
+        mustContributeFirst: true,
+        prohibited: ["继续深挖旧入口", "立刻索取新信息", "把切换决定说成内部流程"],
+      },
+    );
   }
   if (intent === "topic_skip") {
     return makePlan("pivot", formulationFocus, "用户拒绝的是当前问法或局部话题，会话仍然开放", {
@@ -622,7 +714,55 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
     });
   }
   if (observation.boundaryScope === "probe" || observation.boundaryScope === "topic") {
-    return makePlan("pivot", formulationFocus, "局部边界仍然有效，需要更换入口并降低回答负担");
+    return makePlan("pivot", formulationFocus, "局部边界仍然有效，需要关闭当前入口并降低回答负担", {
+      questionPolicy: "no_question",
+      mustContributeFirst: true,
+      prohibited: ["继续追问被拒绝的入口", "分析用户为什么拒绝", "把边界本身变成新的探索材料"],
+    });
+  }
+  if (state.semanticThread.relation === "agreement") {
+    const thread = state.semanticThread;
+    const agendaDecision = decideAgendaTransition(state.agenda, thread);
+    const focus = agendaDecision.targetDirection || thread.openLoop ||
+      "与刚确认内容相连的具体影响、代价或下一步";
+    const move: DialogueMove = state.stage === "closure" || agendaDecision.transition === "organize"
+      ? "organize"
+      : agendaDecision.transition === "offer_direction" ? "suggest" : "advance";
+    const agreementPlan = makePlan(
+      move,
+      focus,
+      agendaDecision.transition === "offer_direction"
+        ? "用户连续确认但没有增加新证据；当前焦点已经停滞，由 AI 主动提供相邻方向"
+        : "用户已经确认当前理解；关闭这个确认点，并由 AI 推进到相关但不同的新焦点",
+      {
+        questionPolicy: move === "organize" || state.engagement === "overloaded"
+          ? "no_question"
+          : "optional",
+        mustContributeFirst: true,
+        prohibited: [
+          "宣布已经确认或汇报流程进度",
+          "只做礼貌确认或同义复述",
+          "根据阶段或编码空缺跳到通用问题",
+          "无连接地跳到不相关话题",
+        ],
+        trajectory: agendaDecision,
+      },
+    );
+    return {
+      ...agreementPlan,
+      canvasGuidance: {
+        mode: "stay",
+        targetLayer: null,
+        targetLabel: "议程中的相邻方向",
+        instruction: "允许从已确认点桥接到相关的新焦点，但不能为了补画布而机械跳层",
+        reason: "当前确认点已经解决，需要产生可辨认的对话进展",
+      },
+      responseContract: {
+        ...agreementPlan.responseContract,
+        requiredContribution: agendaDecision.requiredProgress,
+        openingPolicy: "第一句话就完成推进或提出方向；不得先致意、汇报确认状态或继续改写已确认观点",
+      },
+    };
   }
   if (observation.engagement === "overloaded" || observation.responseBurden === "high") {
     return makePlan("accompany", formulationFocus, "用户当前负担较高，本轮不继续索取信息", {
@@ -678,6 +818,7 @@ export function applyObservationToState(
         ? "testable"
         : "forming",
     centralPattern: confirmation === "rejected" ? "" : observation.formulation.centralPattern,
+    semanticThread: observation.semanticThread,
   };
 }
 
@@ -708,9 +849,12 @@ function assistantProposition(
   planValue: DialoguePlan,
   replyMessages: string[],
 ): DialogueProposition | null {
+  if (planValue.move !== "hypothesize" && planValue.questionPolicy !== "one_confirmation") {
+    return null;
+  }
   if (planValue.move === "pivot" || planValue.move === "accompany") return null;
   if (planValue.move === "clarify" && planValue.questionPolicy === "no_question") return null;
-  const generic = /^(?:这一点|下一步|先留在|现在真正需要|当前还没有|不再追|刚才的入口)/;
+  const generic = /^(?:好[，,。]?(?:我)?(?:先)?按这个(?:理解|方向)继续|这一点|下一步|先留在|现在真正需要|当前还没有|不再追|刚才的入口)/;
   const candidates = replyMessages
     .flatMap((message) => message.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [message])
     .map((message) => message.trim())
@@ -804,23 +948,34 @@ export function applyDialogueResponseToState(
   );
   const asksQuestion = questionCount > 0;
   const proposition = assistantProposition(planValue, replyMessages);
+  const firstContribution = compact(
+    replyMessages.find((message) => !/[？?]/.test(message)) || proposition?.text || "",
+    240,
+  );
   return {
     ...state,
     lastMove: planValue.move,
     consecutiveQuestions: asksQuestion ? state.consecutiveQuestions + 1 : 0,
     boundaryScope: planValue.move === "pivot" ? "none" : state.boundaryScope,
     declinedFocus: planValue.move === "pivot" ? "" : state.declinedFocus,
-    userAgency: "shared",
+    userAgency: state.agenda.initiative === "assistant"
+      ? "delegated"
+      : state.agenda.initiative === "user" ? "leading" : "shared",
     awaitingResponse: asksQuestion,
     alreadyAnswered: asksQuestion ? false : state.alreadyAnswered,
     lastQuestionFocus: asksQuestion ? compact(planValue.focus, 180) : "",
     pendingHypothesis: proposition?.text ?? "",
     awaitingConfirmation: Boolean(proposition),
     lastAssistantProposition: proposition ?? state.lastAssistantProposition,
+    semanticThread: {
+      ...state.semanticThread,
+      lastAssistantContribution: firstContribution || state.semanticThread.lastAssistantContribution,
+      openLoop: asksQuestion ? compact(planValue.focus, 200) : state.semanticThread.openLoop,
+    },
   };
 }
 
-const mechanicalOpening = /^(?:嗯[，,、\s]*|好的?[，,、\s]*|明白(?:了)?[，,、\s]*)?(?:我(?:看见|看到|听见|听到|理解|能理解|感受到|能感受到)|听起来|看起来|这听起来|谢谢你(?:愿意)?(?:分享|告诉我|说))/;
+const mechanicalOpening = /^(?:(?:嗯|好的?|是的|对啊?)[，,、。！!\s]*)?(?:我(?:看见|看到|听见|听到|理解|能理解|感受到|能感受到)|听起来|看起来|这听起来|谢谢你(?:愿意)?(?:分享|告诉我|说)|我(?:先)?按这个(?:理解|方向)继续)/;
 const structuralContribution = /(?:但|却|同时|相比|不同|共同|关系|区别|变化|更像|也可能|另一种|值得|关键|先看|优先|一边|另一边|意味着|暂时的可能)/;
 
 function normalizeForOverlap(value: string) {
@@ -843,185 +998,110 @@ function ngramOverlap(source: string, candidate: string, size = 4) {
   return matches / grams.size;
 }
 
-function removeMechanicalOpening(message: string) {
-  const trimmed = message.trim();
-  if (!mechanicalOpening.test(trimmed)) return trimmed;
-  const sentences = (trimmed.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [])
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-  if (sentences.length > 1) return sentences.slice(1).join("");
-  const separator = trimmed.search(/[，,：:；;]/);
-  if (separator >= 0) {
-    const remainder = trimmed.slice(separator + 1).trim();
-    if (structuralContribution.test(remainder)) return remainder;
-  }
-  return "";
-}
-
-function dialogueContributionRecovery(planValue: DialoguePlan) {
-  const focus = compact(planValue.focus || "当前这件事", 120).replace(/[。！？?!]+$/g, "");
-  const mayAsk = planValue.questionPolicy !== "no_question";
-  if (planValue.responseContract.multiSituation) {
-    return mayAsk
-      ? [
-          "这几个情境先分开看，不急着把它们归成同一种感受。",
-          "它们更像共享一个压力来源，还是各自牵动了不同的东西？",
-        ]
-      : [
-          "这几个情境先分开看，不急着把它们归成同一种感受。",
-          "它们可能共享一条线，也可能各自牵动不同的东西，先保留这个区别。",
-        ];
-  }
-  if (planValue.move === "hypothesize") {
-    return mayAsk
-      ? [`一个暂时的可能是：${focus}。`, "这只是待校准的理解，贴近吗？"]
-      : [`一个暂时的可能是：${focus}。`, "这仍然只是待校准的理解。"]; 
-  }
-  if (planValue.move === "connect") {
-    return mayAsk
-      ? [`把${focus}和前面的线索放在一起，关系还没有完全确定。`, "它们更像同一条线，还是两件不同的事？"]
-      : [`把${focus}和前面的线索放在一起，关系还没有完全确定。`];
-  }
-  if (planValue.move === "deepen") {
-    return mayAsk
-      ? ["先留在这一处。", "它最直接改变了你正在做的哪一步？"]
-      : ["先留在这一处。", `${focus}值得再看一层，但现在不急着下结论。`];
-  }
-  if (planValue.move === "clarify") {
-    return mayAsk
-      ? ["现在真正需要分开的，是两种说法之间的差异。", `${focus}里哪一部分需要改掉？`]
-      : ["现在真正需要分开的，是两种说法之间的差异。"];
-  }
-  if (planValue.move === "pivot") {
-    return ["刚才的入口不再追。", `换到${focus}，从已经有的内容继续。`];
-  }
-  if (planValue.move === "accompany") {
-    return ["现在不需要再补更多信息。", `${focus}先保留在这里，不急着解释。`];
-  }
-  if (planValue.move === "organize") {
-    return [`先把已经确定的部分放在一起：${focus}。`, "没有证据的部分暂时留空。"];
-  }
-  return [
-    `${focus}是这一轮真正值得停留的地方。`,
-    ...(mayAsk ? ["这里最明显的变化是什么？"] : []),
-  ];
-}
-
-export function guardDialogueReply(input: {
+/**
+ * Immediate constraints for the autonomous consultant path. This deliberately
+ * avoids style rewriting, repetition recovery, and question-count limits; the
+ * background supervisor can diagnose those issues for the next turn.
+ */
+export function guardDialogueHard(input: {
   replyMessages: string[];
-  latestUserMessage: string;
-  recentAssistantMessages: string[];
   plan: DialoguePlan;
+  latestUserMessage?: string;
+  recentAssistantMessages?: string[];
   forbiddenRestatements?: string[];
 }) {
-  const hadMechanicalOpening = input.replyMessages.some((message) => mechanicalOpening.test(message.trim()));
-  const recentMechanicalPattern = input.recentAssistantMessages
-    .slice(-4)
-    .filter((message) => mechanicalOpening.test(message.trim())).length;
-  let replyMessages = input.replyMessages
-    .map(removeMechanicalOpening)
-    .filter(Boolean);
-  const blockedSomaticProbe = !input.plan.responseContract.somaticProbeAllowed && replyMessages.some(
+  const blockedSomaticProbe = !input.plan.responseContract.somaticProbeAllowed && input.replyMessages.some(
     (message) => somaticSignalPattern.test(message),
   );
-  if (blockedSomaticProbe) {
-    replyMessages = replyMessages.filter(
-      (message) => !somaticSignalPattern.test(message),
-    );
-  }
   const blockedDomainLayers = (Object.entries(domainSignalPatterns) as Array<[LayerId, RegExp]>)
     .filter(([layer, pattern]) =>
       !input.plan.responseContract.allowedProbeLayers.includes(layer) &&
-      replyMessages.some((message) => pattern.test(message) && !/(?:撤回|纠正|不是.{0,40}而是)/.test(message))
+      input.replyMessages.some((message) => pattern.test(message) && !/(?:撤回|纠正|不是.{0,40}而是)/.test(message)),
     )
     .map(([layer]) => layer);
+  const reasons: string[] = [];
+  let replyMessages = input.replyMessages;
+  if (blockedSomaticProbe) {
+    replyMessages = replyMessages.filter((message) => !somaticSignalPattern.test(message));
+    reasons.push("blocked_ungrounded_somatic_probe");
+  }
   if (blockedDomainLayers.length) {
     replyMessages = replyMessages.filter((message) =>
       !blockedDomainLayers.some((layer) => {
         const pattern = domainSignalPatterns[layer];
         return Boolean(pattern?.test(message)) && !/(?:撤回|纠正|不是.{0,40}而是)/.test(message);
-      })
+      }),
     );
+    reasons.push(`blocked_ungrounded_domain:${blockedDomainLayers.join(",")}`);
   }
-  const recentNormalized = input.recentAssistantMessages
+  if (!replyMessages.length && input.replyMessages.length && (blockedSomaticProbe || blockedDomainLayers.length)) {
+    replyMessages = input.replyMessages;
+    reasons.push("quality_evidence_filter_deferred");
+  }
+  if (input.plan.questionPolicy === "no_question") {
+    const withoutQuestions = replyMessages.flatMap((message) =>
+      (message.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [message])
+        .map((sentence) => sentence.trim())
+        .filter((sentence) => sentence && !/[？?]/.test(sentence)),
+    );
+    if (withoutQuestions.length !== replyMessages.length || replyMessages.some((message) => /[？?]/.test(message))) {
+      replyMessages = withoutQuestions;
+      reasons.push("blocked_question_by_control");
+    }
+  }
+  const recent = (input.recentAssistantMessages ?? [])
     .map(normalizeForOverlap)
     .filter((message) => message.length >= 10);
-  const repeatsRecentAssistant = replyMessages.some((message) => {
+  const forbidden = (input.forbiddenRestatements ?? [])
+    .map(normalizeForOverlap)
+    .filter((message) => message.length >= 6);
+  const repetitionDetected = replyMessages.some((message) => {
     if (/(?:撤回|纠正|刚才.{0,12}(?:错|不准确)|不是.{0,40}而是)/.test(message)) return false;
-    const normalizedMessage = normalizeForOverlap(message);
-    return normalizedMessage.length >= 10 && recentNormalized.some((recent) =>
-      normalizedMessage.includes(recent) ||
-      recent.includes(normalizedMessage) ||
-      (ngramOverlap(recent, normalizedMessage) >= 0.72 &&
-        ngramOverlap(normalizedMessage, recent) >= 0.72)
+    const normalized = normalizeForOverlap(message);
+    if (normalized.length < 8) return false;
+    const repeatsAssistant = recent.some((previous) =>
+      normalized.includes(previous) || previous.includes(normalized) ||
+      (ngramOverlap(previous, normalized) >= 0.72 && ngramOverlap(normalized, previous) >= 0.72),
     );
-  });
-  if (repeatsRecentAssistant) {
-    replyMessages = replyMessages.filter((message) => {
-      if (/(?:撤回|纠正|刚才.{0,12}(?:错|不准确)|不是.{0,40}而是)/.test(message)) return true;
-      const normalizedMessage = normalizeForOverlap(message);
-      if (normalizedMessage.length < 10) return true;
-      return !recentNormalized.some((recent) =>
-        normalizedMessage.includes(recent) ||
-        recent.includes(normalizedMessage) ||
-        (ngramOverlap(recent, normalizedMessage) >= 0.72 &&
-          ngramOverlap(normalizedMessage, recent) >= 0.72)
-      );
-    });
-  }
-  const normalizedUser = normalizeForOverlap(input.latestUserMessage);
-  let normalizedReply = normalizeForOverlap(replyMessages.join(""));
-  const repeatedResolvedFocuses = (input.forbiddenRestatements ?? []).filter((focus) => {
-    const normalizedFocus = normalizeForOverlap(focus);
-    return normalizedFocus.length >= 6 && (
-      normalizedReply.includes(normalizedFocus) ||
-      ngramOverlap(normalizedFocus, normalizedReply) >= 0.75
+    const repeatsResolved = forbidden.some((focus) =>
+      normalized.includes(focus) || focus.includes(normalized) || ngramOverlap(focus, normalized) >= 0.75,
     );
+    const normalizedUser = normalizeForOverlap(input.latestUserMessage ?? "");
+    const mirrorsUser = normalizedUser.length >= 12 &&
+      ngramOverlap(normalizedUser, normalized) >= 0.68 &&
+      !structuralContribution.test(message);
+    return repeatsAssistant || repeatsResolved || mirrorsUser;
   });
-  if (repeatedResolvedFocuses.length) {
-    replyMessages = replyMessages.filter((message) => {
-      const normalizedMessage = normalizeForOverlap(message);
-      return !repeatedResolvedFocuses.some((focus) => {
-        const normalizedFocus = normalizeForOverlap(focus);
-        return normalizedMessage.includes(normalizedFocus) ||
-          ngramOverlap(normalizedFocus, normalizedMessage) >= 0.75;
-      });
-    });
-    normalizedReply = normalizeForOverlap(replyMessages.join(""));
+  if (repetitionDetected) reasons.push("quality_semantic_repetition");
+  return { replyMessages: replyMessages.slice(0, 4), reasons };
+}
+
+export function trajectoryNeedsRewrite(
+  replyMessages: string[],
+  planValue: DialoguePlan,
+) {
+  if (planValue.trajectory.transition === "stay" && planValue.semanticThread.relation !== "agreement") {
+    return false;
   }
-  const mirrorsUser = normalizedUser.length >= 12 &&
-    ngramOverlap(normalizedUser, normalizedReply) >= 0.68 &&
-    !structuralContribution.test(replyMessages.join("")) &&
-    !/[？?]/.test(replyMessages.join(""));
-  const reasons: string[] = [];
-  if (hadMechanicalOpening) reasons.push("mechanical_opening");
-  if (hadMechanicalOpening && recentMechanicalPattern > 0) reasons.push("repeated_style");
-  if (blockedSomaticProbe) reasons.push("ungrounded_somatic_probe");
-  if (blockedDomainLayers.length) reasons.push(`ungrounded_domain_transition:${blockedDomainLayers.join(",")}`);
-  if (repeatsRecentAssistant) reasons.push("recent_reply_repetition");
-  if (repeatedResolvedFocuses.length) reasons.push("resolved_focus_repetition");
-  if (mirrorsUser) reasons.push("user_mirroring");
-  if (!replyMessages.length && (repeatsRecentAssistant || repeatedResolvedFocuses.length)) {
-    replyMessages = input.plan.questionPolicy === "no_question"
-      ? ["这个结论已经记录，不再换一种说法重复。"]
-      : ["这个结论已经记录，不再重复。", "接下来只处理一个尚未回答的具体影响：它改变了什么？"];
-    reasons.push("action_recovery");
-  } else if (!replyMessages.length || mirrorsUser) {
-    replyMessages = dialogueContributionRecovery(input.plan);
-    reasons.push("action_recovery");
-  } else if (
-    blockedSomaticProbe &&
-    input.plan.questionPolicy !== "no_question" &&
-    !replyMessages.some((message) => /[？?]/.test(message))
-  ) {
-    const recovery = dialogueContributionRecovery(input.plan);
-    const neutralQuestion = recovery.find((message) => /[？?]/.test(message));
-    if (neutralQuestion) replyMessages.push(neutralQuestion);
-  }
-  return {
-    replyMessages: replyMessages.slice(0, 4),
-    reasons: [...new Set(reasons)],
-  };
+  const workflowLanguage = /(?:已经确认|确认完(?:成)?|按这个(?:理解|方向)继续|下一步只看|尚未回答|仍需确认|进入下一(?:步|阶段)|推进到下一)/;
+  const statements = replyMessages
+    .flatMap((message) => message.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [message])
+    .map((message) => message.trim())
+    .filter((message) => message.length >= 8 && !/[？?]/.test(message));
+  if (!statements.length || workflowLanguage.test(replyMessages.join(""))) return true;
+  const respondedTo = normalizeForOverlap(
+    planValue.trajectory.sourceFocus || planValue.semanticThread.respondsTo ||
+      planValue.semanticThread.lastAssistantContribution,
+  );
+  if (respondedTo.length < 8) return false;
+  return statements.every((statement) => {
+    const normalized = normalizeForOverlap(statement);
+    return normalized.length < 8 ||
+      normalized.includes(respondedTo) ||
+      respondedTo.includes(normalized) ||
+      (ngramOverlap(respondedTo, normalized) >= 0.72 &&
+        ngramOverlap(normalized, respondedTo) >= 0.72);
+  });
 }
 
 export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObservation) {
@@ -1034,6 +1114,9 @@ export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObs
 必须先贡献实质内容：${planValue.mustContributeFirst ? "是" : "否"}
 禁止：${planValue.prohibited.join("；")}
 本轮新增贡献：${planValue.responseContract.requiredContribution}
+当前语义线程：主题=${planValue.semanticThread.topic || "未命名"}；锚点=${planValue.semanticThread.anchor || "无"}；承接对象=${planValue.semanticThread.respondsTo || "无"}；关系=${planValue.semanticThread.relation}；开放线索=${planValue.semanticThread.openLoop || "无"}；推进目标=${planValue.semanticThread.continuationGoal || "无"}；上一条已贡献=${planValue.semanticThread.lastAssistantContribution || "无"}
+本轮议程决策：${JSON.stringify(planValue.trajectory)}
+话题入口队列：${JSON.stringify(observation.topicEntrances)}
 开头规则：${planValue.responseContract.openingPolicy}
 禁止以这些模板承接：${planValue.responseContract.prohibitedOpenings.join("、")}
 ${planValue.responseContract.multiSituation
@@ -1073,64 +1156,12 @@ export function continuityRecovery(planValue: DialoguePlan, observation: TurnObs
   return pattern
     ? [
         "我刚才把话停死了，但你没有说要结束，只是不想沿原来的问法继续。",
-        `我换成由我来组织：从已经说过的内容看，${pattern}。这只是一个暂时理解，你只需要告诉我像不像。`,
+        `我先不再追那个入口。已经能暂时放在这里的是：${pattern}。其余部分保持开放，不替你继续解释。`,
       ]
     : [
         "我刚才把话停死了，但你没有说要结束。",
-        "不再追刚才那个问题。我先把已经听到的内容连起来，再提出一个可能的理解，你只需要判断像不像。",
+        "不再追刚才那个问题。已经说清的部分先保留，其余部分不急着补满。",
       ];
-}
-
-export function confirmedProgressRecovery(planValue: DialoguePlan, state: ConversationState) {
-  const rawFocus = compact(state.missing || planValue.focus || "刚才这件事留下的具体影响", 120)
-    .replace(/[。！？?!]+$/g, "");
-  const somaticFromUserEvidence = planValue.responseContract.somaticProbeAllowed &&
-    planValue.responseContract.somaticProbeReason.startsWith("用户本轮");
-  const focus = !somaticFromUserEvidence && somaticSignalPattern.test(rawFocus)
-    ? "当前事情的直接影响"
-    : rawFocus;
-  if (planValue.move === "deepen") {
-    return [
-      "这一点按你的原意保留，不再替它补出新的结论。",
-      somaticFromUserEvidence
-        ? `下一步只看${focus}：你已经提到的身体变化，最先出现在哪里？`
-        : "下一步只看一个具体影响：它改变了你正在做的哪一步？",
-    ];
-  }
-  if (planValue.move === "connect") {
-    return [
-      "这一点已经确认，我不再重复。",
-      `接下来只看${focus}：还有哪一部分没有谈到？`,
-    ];
-  }
-  if (planValue.move === "hypothesize") {
-    return [
-      "这一点已经确认，不再重新解释。",
-      `下一步只看${focus}里尚未回答的部分。`,
-    ];
-  }
-  if (planValue.move === "organize" || planValue.move === "reflect") {
-    return ["嗯，这一点对上了。", `我继续整理${focus}。`];
-  }
-  return [
-    "嗯，这一点对上了，我继续往下走。",
-    `${focus}？`,
-  ];
-}
-
-export function affirmationProgressRecovery(state: ConversationState) {
-  const nextFocus: Record<ConversationState["stage"], string> = {
-    context: "先把场景落下来：当时谁在场，具体发生了什么？",
-    experience: "换一个入口：它最直接影响了你正在做的哪一步？",
-    meaning: "换一个入口：这件事对你来说最像在提醒什么？",
-    needs: "换一个入口：你最想保护、恢复或改变的是什么？",
-    action: "换一个入口：下一步你更想尝试哪一种回应？",
-    closure: "换一个入口：这份理解里还有哪一句需要修正？",
-  };
-  return [
-    "我把你的确认记下了，不再重复刚才的理解。",
-    nextFocus[state.stage],
-  ];
 }
 
 export const dialogueKnowledgeView = dialogueKnowledge;

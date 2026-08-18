@@ -26,38 +26,52 @@ export async function generateMetadata(): Promise<Metadata> {
 const pipeline = [
   {
     index: "01",
-    role: "输入层",
-    title: "用户表达",
-    items: ["内容：发生了什么", "过程：愿意投入多少", "关系：谁来承担推进", "边界：拒绝问题还是结束会话"],
-    output: "本轮原话 + 历史上下文",
+    role: "运行时",
+    title: "统一接收与记账",
+    items: ["按 conversationId 隔离", "构建单对话上下文", "写入 pending 调试记录", "生成稳定 turnId"],
+    output: "Runtime Turn",
   },
   {
     index: "02",
-    role: "分析层",
-    title: "观察者",
-    items: ["只登记用户证据", "分析会话过程信号", "检索理论候选编码", "形成可撤回的心理假设"],
-    output: "TurnObservation",
+    role: "前置门",
+    title: "安全与材料分流",
+    items: ["同步预检即时危险", "区分情绪、关系与事务", "角色内容独立处理", "决定是否允许编码"],
+    output: "Route + Safety State",
   },
   {
     index: "03",
-    role: "决策层",
-    title: "对话调度器",
-    items: ["结合边界与回答负担", "每轮只选一个交流动作", "控制连续提问预算", "阻止封闭式错误回复"],
-    output: "DialoguePlan",
+    role: "咨询师",
+    title: "自主对话与证据编码",
+    items: ["确认体验但不站队", "组合观察、观点和推进", "仅使用用户当前证据", "按轮次预算调用工具"],
+    output: "Consultant Response",
   },
   {
     index: "04",
-    role: "表达层",
-    title: "对话者",
-    items: ["先回应具体内容", "执行唯一交流动作", "用自然短消息表达", "提出理解但不替用户确认"],
-    output: "2-4 条自然消息",
+    role: "响应层",
+    title: "先显示并保存",
+    items: ["默认一至三个短段落", "保存消息与状态", "完成咨询师日志", "不等待后台督查"],
+    output: "Visible Reply",
   },
   {
     index: "05",
-    role: "反馈层",
-    title: "用户校准",
-    items: ["确认：假设升级", "部分同意：继续修正", "否认：撤回旧理解", "拒绝：建立最小范围边界"],
-    output: "下一轮可靠证据",
+    role: "调度层",
+    title: "督查频率判断",
+    items: ["默认每轮一次", "支持 1–20 轮间隔", "阶段与最终总结强制审阅", "失败轮次不计数"],
+    output: "Schedule Decision",
+  },
+  {
+    index: "06",
+    role: "督查",
+    title: "后台审阅实际交流",
+    items: ["维护语义线程与多话题议程", "检查目标偏离与关系共谋", "检查安全遗漏和编码越界", "给出下一轮可选建议"],
+    output: "Supervision Checkpoint",
+  },
+  {
+    index: "07",
+    role: "检查点",
+    title: "只在下一轮生效",
+    items: ["按对话和轮次单调合并", "迟到旧结果标记 stale", "同步同一条调试记录", "不撤回已发送回复"],
+    output: "Next-turn Brief",
   },
 ];
 
@@ -72,7 +86,11 @@ export default function ArchitecturePage() {
           <h1>后端架构工具台</h1>
           <p>规则版本 {dialogueKnowledge.version}。从完整系统到单个节点，检查职责、数据、技术、风险与下一步精修。</p>
         </div>
-        <Link href="/">返回对话</Link>
+        <nav aria-label="架构工具台入口">
+          <Link href="/prd">Agent PRD</Link>
+          <Link href="/debug">调试日志</Link>
+          <Link href="/">返回对话</Link>
+        </nav>
       </header>
 
       <ArchitectureWorkbench />
@@ -81,7 +99,7 @@ export default function ArchitecturePage() {
         <div className="architectureSectionTitle">
           <span>System Flow</span>
           <h2>从用户原话到下一轮回应</h2>
-          <p>观察者提供建议，调度器决定动作，对话者负责关系与表达。AI 的回复不会反向污染用户证据。</p>
+          <p>运行时先做同步安全与材料分流；咨询师再依据当前单对话上下文自主回应，用户先看到结果，督查随后在后台审阅已发生的交流，检查点只影响下一轮。</p>
         </div>
         <div className="pipeline" aria-label="对话系统主流程">
           {pipeline.map((node, index) => (
@@ -102,51 +120,52 @@ export default function ArchitecturePage() {
           ))}
         </div>
         <div className="feedbackRail">
-          <span>用户校准</span>
+          <span>隔离边界</span>
           <i aria-hidden="true" />
-          <strong>只把用户确认、否认和新原话送回观察者</strong>
+          <strong>调试日志不进入上下文；新对话不读取其他 conversationId</strong>
         </div>
       </section>
 
       <section className="architectureBand inferenceDemo">
         <div className="architectureSectionTitle">
           <span>Turn Simulation</span>
-          <h2>“太麻烦了”之后如何继续</h2>
-          <p>这不是暂停，而是一个关于回答负担和对话责任的过程信号。</p>
+          <h2>“是的”之后如何继续</h2>
+          <p>“是的”仍由咨询师结合上文自然理解；它可以承接、补充观点并继续推进，不触发专用模板或机械收尾。</p>
         </div>
         <div className="simulationGrid">
           <article className="simulationUser">
-            <span>用户</span>
-            <blockquote>“这些我不想说，太麻烦了。”</blockquote>
+            <span>相邻两轮</span>
+            <blockquote>AI：“反复检查会暂时带来掌控感。”<br />用户：“是的。”</blockquote>
           </article>
           <article>
-            <span>观察者</span>
+            <span>单对话上下文</span>
             <dl>
-              <div><dt>会话</dt><dd>继续</dd></div>
-              <div><dt>边界</dt><dd>当前问题</dd></div>
-              <div><dt>负担</dt><dd>高</dd></div>
-              <div><dt>主动权</dt><dd>交给 AI</dd></div>
-              <div><dt>编码</dt><dd>不因拒绝而新增</dd></div>
+              <div><dt>当前话题</dt><dd>反复检查与掌控感</dd></div>
+              <div><dt>用户关系</dt><dd>赞同上一条具体观察</dd></div>
+              <div><dt>新增事实</dt><dd>无</dd></div>
+              <div><dt>开放线索</dt><dd>检查带来的实际代价</dd></div>
+              <div><dt>结束请求</dt><dd>无</dd></div>
             </dl>
           </article>
           <article>
-            <span>调度器</span>
-            <strong>降低负担并转向</strong>
-            <p>停止原问法，由 AI 先贡献一段基于已有证据的暂时理解。</p>
+            <span>自主咨询师</span>
+            <strong>承接赞同，同时带来新的观察</strong>
+            <p>可在一轮中组合具体共情、观点和自然问题，不必被压缩成一个固定动作。</p>
+          </article>
+          <article>
+            <span>即时硬护栏</span>
+            <strong>只检查真正不能越过的边界</strong>
+            <p>校验证据、用户暂停或拒绝、领域边界、工具协议与安全约束，不按关键词改写风格。</p>
           </article>
           <article className="simulationReply">
-            <span>对话者</span>
-            <p>那部分不再让你细拆。刚才的问法把组织信息的工作都推给了你。</p>
-            <p>我先从已经说过的内容里找共同点，你只需要判断像不像。</p>
-          </article>
-          <article className="simulationUser">
-            <span>下一轮</span>
-            <blockquote>“然后呢？”</blockquote>
+            <span>用户先看到的回复</span>
+            <p>这种办法短期恢复了掌控，但也可能把原本要做的事不断往后推。</p>
+            <p>它最先挤掉的通常是哪件事？</p>
           </article>
           <article className="simulationOutcome">
-            <span>系统动作</span>
-            <strong>连接线索或提出一层假设</strong>
-            <p>禁止反问“你想聊什么”，禁止“那就停在这里”。</p>
+            <span>后台督查</span>
+            <strong>审阅主动性，但不改写本轮</strong>
+            <p>若连续赞同后咨询师仍只复述，督查把停滞和可选方向写入下一轮检查点。</p>
           </article>
         </div>
       </section>
@@ -154,8 +173,8 @@ export default function ArchitecturePage() {
       <section className="architectureBand">
         <div className="architectureSectionTitle">
           <span>Move Library</span>
-          <h2>调度器每轮只能选择一个动作</h2>
-          <p>问题不是默认动作。提问、反映、连接与假设会根据负担和对话动力交替出现。</p>
+          <h2>咨询师可组合的言语行为工具箱</h2>
+          <p>每轮可以有一个主要意图，但共情、观察、观点、挑战与自然问题可以组合；动作库提供能力，不充当逐句脚本。</p>
         </div>
         <div className="moveMatrix">
           {moves.map(([id, move]) => (

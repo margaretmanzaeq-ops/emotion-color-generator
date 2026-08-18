@@ -49,6 +49,91 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .architectureLink { border-left: 1px solid #b7c2c0; padding-left: 14px; color: var(--teal); font-size: 11px; font-weight: 700; text-decoration: none; }
 .architectureLink:hover { text-decoration: underline; text-underline-offset: 4px; }
 
+.debugPage { min-height: 100vh; color: #263f3e; background: #f3f5f1; }
+.debugHeader { display: flex; justify-content: space-between; gap: 28px; align-items: flex-end; max-width: 1680px; margin: 0 auto; border-bottom: 1px solid #aebdba; padding: 30px 34px 24px; }
+.debugHeader h1 { margin: 4px 0 8px; font-size: clamp(28px, 4vw, 44px); }
+.debugHeader p:not(.eyebrow) { max-width: 720px; margin: 0; color: #667673; font-size: 12px; line-height: 1.7; }
+.debugHeader nav { display: flex; gap: 10px; flex-wrap: wrap; }
+.debugHeader nav a { border: 1px solid #799590; padding: 9px 14px; color: #315957; background: #fff; font-size: 11px; font-weight: 700; text-decoration: none; }
+.debugStats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 1680px; margin: 0 auto; border-bottom: 1px solid #becbc8; }
+.debugStats > div { min-height: 110px; border-right: 1px solid #becbc8; padding: 18px 24px; }
+.debugStats > div:last-child { border-right: 0; }
+.debugStats span, .debugStats small { display: block; color: #71817e; font-size: 10px; }
+.debugStats strong { display: inline-block; margin: 10px 8px 5px 0; color: #2f5e5a; font-size: 25px; }
+.debugFilters { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(150px, 1fr) repeat(4, minmax(120px, .8fr)); gap: 10px; max-width: 1680px; margin: 0 auto; border-bottom: 1px solid #becbc8; padding: 20px 34px; background: #e8eeeb; }
+.debugFilters label { display: grid; gap: 5px; }
+.debugFilters label > span { color: #71817e; font-size: 10px; font-weight: 700; }
+.debugFilters input, .debugFilters select { width: 100%; border: 1px solid #bdc8c5; border-radius: 2px; padding: 9px 10px; color: #294846; background: #fff; font: inherit; font-size: 11px; }
+.debugActions { display: flex; justify-content: space-between; gap: 16px; align-items: center; max-width: 1680px; margin: 0 auto; padding: 18px 34px 12px; }
+.debugActions > div:last-child { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+.debugActions button { border: 1px solid #9aaca8; border-radius: 2px; padding: 8px 10px; color: #315957; background: #fff; font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
+.debugActions button:hover:not(:disabled) { border-color: #477873; background: #edf4f0; }
+.debugActions button:disabled { cursor: not-allowed; opacity: .45; }
+.debugActions button.danger { color: #9d4f46; border-color: #c89b96; }
+.debugViewSwitch { display: flex; border-bottom: 1px solid #9aaca8; }
+.debugViewSwitch button { border: 0; border-bottom: 2px solid transparent; background: transparent; }
+.debugViewSwitch button.active { border-bottom-color: #2f6865; color: #1f5854; background: transparent; }
+.debugWorkspace { display: grid; grid-template-columns: minmax(280px, 390px) minmax(0, 1fr); min-height: 660px; max-width: 1680px; margin: 0 auto; border-top: 1px solid #aebdba; border-bottom: 1px solid #aebdba; background: #f8f9f7; }
+.debugLogList { border-right: 1px solid #becbc8; overflow: auto; }
+.debugLogList > button { display: grid; grid-template-columns: 8px 1fr auto; gap: 7px 10px; width: 100%; border: 0; border-bottom: 1px solid #d5dfdc; padding: 14px 16px; color: #304b49; background: transparent; text-align: left; cursor: pointer; }
+.debugLogList > button:hover, .debugLogList > button.selected { background: #e9f0ec; }
+.debugLogList > button > span:nth-child(2) { min-width: 0; }
+.debugLogList strong, .debugLogList small, .debugLogList p { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.debugLogList strong { font-size: 11px; }
+.debugLogList small, .debugLogList time { color: #71817e; font-size: 9px; }
+.debugLogList p { grid-column: 2 / -1; margin: 0; color: #566966; font-size: 11px; }
+.debugStatus { width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: #8a9895; }
+.debugStatus.status-complete { background: #3b756f; }
+.debugStatus.status-pending { background: #b48b42; }
+.debugStatus.status-failed { background: #b55c51; }
+.debugDetail { min-width: 0; padding: 24px 30px 40px; }
+.debugDetail > header { display: flex; justify-content: space-between; gap: 15px; align-items: flex-start; border-bottom: 1px solid #becbc8; padding-bottom: 16px; }
+.debugDetail > header span { color: #71817e; font-size: 10px; }
+.debugDetail h2 { margin: 5px 0 0; font-size: 19px; }
+.debugDetail header code { color: #71817e; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.debugTranscript { display: grid; gap: 10px; max-width: 760px; padding: 24px 0; }
+.debugTranscript article { max-width: 78%; border-left: 3px solid #799590; padding: 10px 14px; background: #fff; }
+.debugTranscript article.from-user { border-left-color: #b48b42; margin-left: auto; }
+.debugTranscript article.from-error { border-left-color: #b55c51; }
+.debugTranscript article span { color: #71817e; font-size: 10px; font-weight: 700; }
+.debugTranscript article p { margin: 6px 0 0; color: #2f4745; font-size: 13px; line-height: 1.7; white-space: pre-wrap; }
+.debugSupervision { border-top: 1px solid #becbc8; padding-top: 18px; }
+.debugSupervision h3, .debugTechnicalGrid h3 { margin: 0 0 12px; color: #315957; font-size: 12px; }
+.debugSupervision dl, .debugTechnicalGrid dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 0; }
+.debugSupervision dl div, .debugTechnicalGrid dl div { border-left: 2px solid #bdc8c5; padding-left: 10px; }
+.debugSupervision dt, .debugTechnicalGrid dt { color: #71817e; font-size: 9px; }
+.debugSupervision dd, .debugTechnicalGrid dd { margin: 4px 0 0; color: #304b49; font-size: 11px; line-height: 1.5; }
+.debugSupervision > p { margin: 10px 0 0; color: #566966; font-size: 11px; }
+.debugTechnicalGrid { display: grid; gap: 20px; padding-top: 22px; }
+.debugTechnicalGrid section { border-top: 1px solid #becbc8; padding-top: 15px; }
+.debugTechnicalGrid section > p { color: #566966; font-size: 11px; line-height: 1.6; }
+.debugTechnicalGrid ol { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
+.debugTechnicalGrid li { padding-left: 4px; color: #304b49; font-size: 11px; }
+.debugTechnicalGrid li span { margin-left: 8px; color: #71817e; font: 9px ui-monospace, monospace; }
+.debugTechnicalGrid li p { margin: 4px 0 0; color: #566966; }
+.debugTechnicalGrid details { border-top: 1px solid #becbc8; padding-top: 15px; }
+.debugTechnicalGrid summary { color: #315957; font-size: 11px; font-weight: 700; cursor: pointer; }
+.debugTechnicalGrid pre { max-height: 420px; overflow: auto; margin-top: 12px; padding: 14px; color: #304b49; background: #edf2ef; font: 10px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.debugEmpty { margin: 0; padding: 40px 20px; color: #71817e; font-size: 11px; text-align: center; }
+.roleWorkbench { display: grid; gap: 24px; padding: 28px max(34px, calc((100vw - 1612px) / 2)) 36px; background: #f8f9f7; }
+.roleFlow { display: grid; grid-template-columns: minmax(140px, 1fr) 28px minmax(150px, 1.1fr) 28px minmax(160px, 1.15fr) 28px minmax(160px, 1.15fr); gap: 8px; align-items: center; }
+.roleFlow > div { min-height: 145px; border: 1px solid #bdc8c5; border-top: 3px solid #477873; padding: 16px; background: #fff; }
+.roleFlow .roleUser { border-top-color: #b48b42; }
+.roleFlow .roleSupervisor { border-top-color: #799590; }
+.roleFlow > i { color: #71817e; font-size: 20px; font-style: normal; text-align: center; }
+.roleFlow span, .roleOwnership span { color: #71817e; font: 700 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; }
+.roleFlow h3 { margin: 10px 0 7px; color: #2f4745; font-size: 14px; }
+.roleFlow p, .roleOwnership p { margin: 0; color: #657573; font-size: 11px; line-height: 1.65; }
+.roleOwnership { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid #becbc8; border-bottom: 1px solid #becbc8; }
+.roleOwnership > div { min-height: 95px; border-right: 1px solid #becbc8; padding: 16px; }
+.roleOwnership > div:last-child { border-right: 0; }
+.roleRuntimeMetrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #becbc8; background: #fff; }
+.roleRuntimeMetrics > div { min-height: 96px; border-right: 1px solid #becbc8; padding: 16px; }
+.roleRuntimeMetrics > div:last-child { border-right: 0; }
+.roleRuntimeMetrics span { color: #71817e; font: 700 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; }
+.roleRuntimeMetrics strong { display: block; margin-top: 9px; color: #2f4745; font-size: 17px; }
+.roleRuntimeMetrics p { margin: 7px 0 0; color: #657573; font-size: 11px; line-height: 1.55; }
+
 .modeChooser { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; padding: 13px 0 10px; }
 .modeCard { display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto auto; gap: 3px 9px; min-height: 72px; border: 1px solid #c9d2cf; padding: 10px 12px; color: #526665; background: rgba(251, 252, 248, .65); text-align: left; transition: border-color .2s ease, transform .2s ease, background .2s ease; }
 .modeCard:hover { border-color: #87a6a1; transform: translateY(-2px); }
@@ -120,6 +205,19 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .conversationGuide strong { color: #1e655c; font-size: 14px; }
 .conversationGuide p { margin: 0; color: #536662; font-size: 11px; line-height: 1.45; }
 .chatHeaderActions { display: flex; align-items: center; gap: 14px; }
+.directHeaderActions { display: flex; align-items: center; gap: 12px; }
+.conversationThreadControls { display: flex; align-items: center; gap: 6px; min-width: 250px; color: #6c7c79; }
+.conversationThreadControls label { display: grid; gap: 3px; min-width: 164px; }
+.conversationThreadControls label > span { color: #87938f; font: 700 7px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.conversationThreadControls select { min-width: 0; border: 1px solid #b7c7c3; border-radius: 3px; padding: 6px 22px 6px 8px; color: #355c58; background: #f6f9f7; font-size: 9px; }
+.conversationThreadControls button { width: 26px; height: 26px; border: 1px solid #b4c3c0; border-radius: 3px; color: #3d6964; background: #f5f8f6; font-size: 16px; line-height: 1; cursor: pointer; }
+.conversationThreadControls button:hover { border-color: #4f7d77; background: #e8f0ed; }
+.conversationThreadControls button:disabled { cursor: not-allowed; opacity: .45; }
+.conversationThreadControls .threadDeleteButton { color: #9a6258; }
+.conversationThreadControls > small { color: #83908d; font-size: 8px; white-space: nowrap; }
+.threadControlsCompact { min-width: 0; }
+.threadControlsCompact label { min-width: 130px; }
+.threadControlsCompact label > span { display: none; }
 .viewSwitch { display: inline-flex; border: 1px solid #afbfbc; padding: 2px; background: #f3f6f3; }
 .viewSwitch button { border: 0; padding: 6px 9px; color: #6a7977; background: transparent; font-size: 9px; }
 .viewSwitch .viewActive { color: #fff; background: var(--teal); }
@@ -331,14 +429,15 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .architectureHeader { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; max-width: 1680px; margin: 0 auto; border-bottom: 1px solid #aebdba; padding: 30px 34px 24px; }
 .architectureHeader h1 { margin-bottom: 8px; }
 .architectureHeader p:not(.eyebrow) { max-width: 780px; margin: 0; color: #657573; font-size: 12px; line-height: 1.7; }
-.architectureHeader > a { border: 1px solid #799590; padding: 9px 14px; color: #315957; background: #fff; font-size: 11px; font-weight: 700; text-decoration: none; }
+.architectureHeader > nav { display: flex; gap: 10px; flex-wrap: wrap; }
+.architectureHeader > nav a { border: 1px solid #799590; padding: 9px 14px; color: #315957; background: #fff; font-size: 11px; font-weight: 700; text-decoration: none; }
 .architectureBand { border-bottom: 1px solid #becbc8; padding: 42px max(34px, calc((100vw - 1612px) / 2)); }
 .architectureBand:nth-of-type(even) { background: #e8eeeb; }
 .architectureSectionTitle { display: grid; grid-template-columns: 150px minmax(260px, 540px) minmax(260px, 1fr); gap: 24px; align-items: end; margin-bottom: 28px; }
 .architectureSectionTitle > span { color: #748581; font: 700 9px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; }
 .architectureSectionTitle h2 { font-size: 25px; }
 .architectureSectionTitle p { max-width: 650px; margin: 0; color: #667673; font-size: 11px; line-height: 1.7; }
-.pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; align-items: stretch; }
+.pipeline { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
 .pipelineStep { position: relative; min-width: 0; }
 .pipelineStep article { height: 100%; border-top: 4px solid #2f6865; border-bottom: 1px solid #aebdba; padding: 15px 4px 16px; }
 .pipelineStep header { display: flex; align-items: center; justify-content: space-between; }
@@ -497,6 +596,27 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 }
 
 @media (max-width: 760px) {
+  .debugHeader { align-items: flex-start; flex-direction: column; padding: 22px 16px; }
+  .debugStats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .debugStats > div { min-height: 90px; padding: 14px 16px; }
+  .debugFilters { grid-template-columns: 1fr 1fr; padding: 16px; }
+  .debugFilters label:first-child, .debugFilters label:nth-child(2) { grid-column: span 2; }
+  .debugActions { align-items: flex-start; flex-direction: column; padding: 16px; }
+  .debugActions > div:last-child { justify-content: flex-start; }
+  .debugWorkspace { grid-template-columns: 1fr; }
+  .debugLogList { max-height: 360px; border-right: 0; border-bottom: 1px solid #becbc8; }
+  .debugDetail { padding: 20px 16px 30px; }
+  .debugTranscript article { max-width: 92%; }
+  .roleWorkbench { padding: 22px 16px 28px; }
+  .roleFlow { grid-template-columns: 1fr; }
+  .roleFlow > i { transform: rotate(90deg); }
+  .roleFlow .roleSupervisor { grid-column: auto; }
+  .roleOwnership { grid-template-columns: 1fr; }
+  .roleOwnership > div { border-right: 0; border-bottom: 1px solid #becbc8; }
+  .roleOwnership > div:last-child { border-bottom: 0; }
+  .roleRuntimeMetrics { grid-template-columns: 1fr; }
+  .roleRuntimeMetrics > div { border-right: 0; border-bottom: 1px solid #becbc8; }
+  .roleRuntimeMetrics > div:last-child { border-bottom: 0; }
   .appShell { padding: 18px 14px 42px; }
   .topBar, .productNote, .conversationHeader, .canvasHeader, .directSectionIntro, .directFooter { align-items: flex-start; flex-direction: column; }
   .topStatus { flex-wrap: wrap; }
@@ -512,6 +632,10 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .roleplaySetup { margin: 20px 0; padding: 19px; }
   .messageList { height: 500px; padding: 20px 12px; }
   .chatHeaderActions { width: 100%; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+  .conversationThreadControls { width: 100%; min-width: 0; flex-wrap: wrap; }
+  .conversationThreadControls label { flex: 1; min-width: 0; }
+  .conversationThreadControls > small { width: 100%; }
+  .directHeaderActions { width: 100%; align-items: flex-start; flex-direction: column; }
   .floatingCanvasTrigger { top: auto; right: 16px; bottom: 16px; width: 70px; }
   .floatingCanvasTrigger .miniEmblem, .floatingCanvasTrigger .emblem { width: 48px; height: 48px; }
   .canvasInspector { top: auto; right: 0; bottom: 0; width: 100%; max-height: min(78vh, 700px); border-right: 0; border-bottom: 0; border-radius: 18px 18px 0 0; }

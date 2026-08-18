@@ -30,8 +30,27 @@ import {
   type LayerId,
   type UserPreferences,
 } from "@/lib/emotion-canvas";
+import {
+  buildConversationContextPacket,
+  contextCheckpoint,
+  type ConversationContextCheckpoint,
+} from "@/lib/conversation-context";
+import {
+  getConsultantStatus,
+  runConversationTurn,
+  type SupervisionResponse,
+} from "@/lib/conversation-runtime";
+import { deleteConversationDebugLogs } from "@/lib/debug-log-client";
+import {
+  applySupervisionCheckpoint,
+  isNewerSupervisionCheckpoint,
+  retargetLateSupervisionWarning,
+  sanitizeSupervisionCheckpoint,
+  type SupervisionCheckpoint,
+} from "@/lib/supervision";
 
 type ExperienceMode = "direct" | "assessment" | "roleplay";
+type ConversationMode = Exclude<ExperienceMode, "direct">;
 type ChatView = "wide" | "phone";
 
 type ChatMessage = {
@@ -79,29 +98,26 @@ type ConversationSession = {
   conversationState: ConversationState;
 };
 
-type ConversationSessions = Record<"assessment" | "roleplay", ConversationSession>;
+type ConversationThread = ConversationSession & {
+  id: string;
+  mode: ConversationMode;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  canvas: EmotionCanvas;
+  canvasHistory: CanvasHistoryItem[];
+  preferences: UserPreferences;
+  roleplay: RoleplayConfig;
+  contextVersion: number;
+  checkpoint: ConversationContextCheckpoint;
+  supervisionCheckpoint: SupervisionCheckpoint | null;
+  supervisionStatus: "idle" | "pending" | "ready" | "failed";
+};
 
-type ChatResponse = {
-  reply?: string;
-  replyMessages?: string[];
-  canvas?: EmotionCanvas;
-  traces?: ToolTrace[];
-  conversationState?: ConversationState;
-  preferenceSuggestion?: string | null;
-  model?: string;
-  latencyMs?: number;
-  usage?: { totalTokens?: number };
-  sessionComplete?: boolean;
-  coverage?: number;
-  error?: string;
-  code?: string;
-  errorCode?: string;
-  conversationIntent?: "continue" | "topic_skip" | "pause" | "checkpoint" | "finish";
-  convergenceReminder?: boolean;
-  diagnostics?: {
-    requestId?: string;
-    phase?: string;
-  };
+type ConversationWorkspace = {
+  threads: Record<string, ConversationThread>;
+  order: string[];
+  activeByMode: Record<ConversationMode, string>;
 };
 
 type ChatRequestError = Error & {
@@ -117,13 +133,13 @@ const modeMeta: Record<ExperienceMode, { index: string; title: string; descripti
   },
   assessment: {
     index: "02",
-    title: "引导式评估",
-    description: "像一次结构化访谈：AI 主动追问、持续校准，由你决定何时结束。",
+    title: "自我理解对话",
+    description: "AI 帮你辨认体验、关系和内在冲突，不替你下结论或解决现实问题。",
   },
   roleplay: {
     index: "03",
     title: "角色扮演",
-    description: "你定义情景和角色；AI 推进剧情，同时持续收集、修正线索。",
+    description: "独立探索互动情景；虚构内容不会自动写入你的情绪画布。",
   },
 };
 
@@ -169,26 +185,62 @@ const defaultRoleplay: RoleplayConfig = {
   goal: "看清我在互动中的感受、需要和应对方式",
 };
 
-const preferenceStorageKey = "emotion-canvas-preferences-v1";
-const workspaceStorageKey = "moodlens-local-workspace-v2";
+const legacyPreferenceStorageKey = "emotion-canvas-preferences-v1";
+const legacyWorkspaceStorageKey = "moodlens-local-workspace-v2";
+const previousWorkspaceStorageKey = "moodlens-local-workspace-v4";
+const workspaceStorageKey = "moodlens-local-workspace-v5";
 
-function createConversationSessions(): ConversationSessions {
+function emptyCheckpoint(): ConversationContextCheckpoint {
   return {
-    assessment: {
-      messages: assessmentWelcome,
-      input: "",
-      userTurnCount: 0,
-      sessionComplete: false,
-      roleplayStarted: false,
-      conversationState: createConversationState(),
+    contextVersion: 1,
+    compactedMessageCount: 0,
+    recentMessageCount: 0,
+    estimatedCharacters: 0,
+    updatedAt: new Date(0).toISOString(),
+  };
+}
+
+function createConversationThread(
+  mode: ConversationMode,
+  id: string,
+  title = mode === "assessment" ? "新的自我理解对话" : "新的角色扮演",
+): ConversationThread {
+  const now = new Date().toISOString();
+  return {
+    id,
+    mode,
+    title,
+    createdAt: now,
+    updatedAt: now,
+    messages: mode === "assessment" ? assessmentWelcome.map((message) => ({ ...message })) : [],
+    input: "",
+    userTurnCount: 0,
+    sessionComplete: false,
+    roleplayStarted: false,
+    conversationState: createConversationState(),
+    canvas: createEmptyCanvas(),
+    canvasHistory: [],
+    preferences: { ...defaultPreferences },
+    roleplay: { ...defaultRoleplay },
+    contextVersion: 1,
+    checkpoint: emptyCheckpoint(),
+    supervisionCheckpoint: null,
+    supervisionStatus: "idle",
+  };
+}
+
+function createConversationWorkspace(): ConversationWorkspace {
+  const assessment = createConversationThread("assessment", "assessment-default");
+  const roleplay = createConversationThread("roleplay", "roleplay-default");
+  return {
+    threads: {
+      [assessment.id]: assessment,
+      [roleplay.id]: roleplay,
     },
-    roleplay: {
-      messages: [],
-      input: "",
-      userTurnCount: 0,
-      sessionComplete: false,
-      roleplayStarted: false,
-      conversationState: createConversationState(),
+    order: [assessment.id, roleplay.id],
+    activeByMode: {
+      assessment: assessment.id,
+      roleplay: roleplay.id,
     },
   };
 }
@@ -246,6 +298,165 @@ function sanitizeCanvasHistory(value: unknown): CanvasHistoryItem[] {
       createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date().toISOString(),
     }];
   }).slice(0, 60);
+}
+
+function sanitizeRoleplayConfig(value: unknown): RoleplayConfig {
+  const raw = value && typeof value === "object" ? value as Partial<RoleplayConfig> : {};
+  return {
+    scene: typeof raw.scene === "string" ? raw.scene.slice(0, 800) : "",
+    userRole: typeof raw.userRole === "string" ? raw.userRole.slice(0, 120) : defaultRoleplay.userRole,
+    aiRole: typeof raw.aiRole === "string" ? raw.aiRole.slice(0, 120) : defaultRoleplay.aiRole,
+    goal: typeof raw.goal === "string" ? raw.goal.slice(0, 300) : defaultRoleplay.goal,
+  };
+}
+
+function sanitizePreferences(value: unknown): UserPreferences {
+  const raw = value && typeof value === "object" ? value as Partial<UserPreferences> : {};
+  return {
+    tone: raw.tone === "温和" || raw.tone === "直接" ? raw.tone : "平衡",
+    focus: raw.focus === "倾听" || raw.focus === "行动" ? raw.focus : "梳理",
+    customInstruction: typeof raw.customInstruction === "string"
+      ? raw.customInstruction.slice(0, 800)
+      : "",
+    remember: raw.remember !== false,
+  };
+}
+
+function sanitizeCheckpoint(value: unknown): ConversationContextCheckpoint {
+  const raw = value && typeof value === "object"
+    ? value as Partial<ConversationContextCheckpoint>
+    : {};
+  return {
+    contextVersion: typeof raw.contextVersion === "number"
+      ? Math.max(1, Math.min(1_000_000, Math.floor(raw.contextVersion)))
+      : 1,
+    compactedMessageCount: typeof raw.compactedMessageCount === "number"
+      ? Math.max(0, Math.min(240, Math.floor(raw.compactedMessageCount)))
+      : 0,
+    recentMessageCount: typeof raw.recentMessageCount === "number"
+      ? Math.max(0, Math.min(240, Math.floor(raw.recentMessageCount)))
+      : 0,
+    estimatedCharacters: typeof raw.estimatedCharacters === "number"
+      ? Math.max(0, Math.min(120_000, Math.floor(raw.estimatedCharacters)))
+      : 0,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : new Date(0).toISOString(),
+  };
+}
+
+function sanitizeConversationThread(
+  value: unknown,
+  fallback: ConversationThread,
+): ConversationThread {
+  const raw = value && typeof value === "object" ? value as Partial<ConversationThread> : {};
+  const mode: ConversationMode = raw.mode === "roleplay" ? "roleplay" : "assessment";
+  const session = sanitizeConversationSession(raw, fallback);
+  return {
+    ...session,
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id.slice(0, 120) : fallback.id,
+    mode,
+    title: typeof raw.title === "string" && raw.title.trim()
+      ? raw.title.trim().slice(0, 42)
+      : fallback.title,
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt.slice(0, 40) : fallback.createdAt,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : fallback.updatedAt,
+    canvas: sanitizeCanvas(raw.canvas),
+    canvasHistory: sanitizeCanvasHistory(raw.canvasHistory),
+    preferences: sanitizePreferences(raw.preferences),
+    roleplay: sanitizeRoleplayConfig(raw.roleplay),
+    contextVersion: typeof raw.contextVersion === "number"
+      ? Math.max(1, Math.min(1_000_000, Math.floor(raw.contextVersion)))
+      : fallback.contextVersion,
+    checkpoint: sanitizeCheckpoint(raw.checkpoint),
+    supervisionCheckpoint: sanitizeSupervisionCheckpoint(raw.supervisionCheckpoint),
+    supervisionStatus: raw.supervisionStatus === "pending" || raw.supervisionStatus === "ready" || raw.supervisionStatus === "failed"
+      ? raw.supervisionStatus
+      : "idle",
+  };
+}
+
+function sanitizeConversationWorkspace(value: unknown): ConversationWorkspace {
+  const fallback = createConversationWorkspace();
+  if (!value || typeof value !== "object") return fallback;
+  const raw = value as Partial<ConversationWorkspace>;
+  const rawThreads = raw.threads && typeof raw.threads === "object"
+    ? raw.threads as Record<string, unknown>
+    : {};
+  const threads = Object.fromEntries(
+    Object.entries(rawThreads).flatMap(([id, threadValue]) => {
+      if (!threadValue || typeof threadValue !== "object") return [];
+      const rawThread = threadValue as Partial<ConversationThread>;
+      const mode: ConversationMode = rawThread.mode === "roleplay" ? "roleplay" : "assessment";
+      const threadFallback = createConversationThread(mode, id);
+      const thread = sanitizeConversationThread(threadValue, threadFallback);
+      return thread.id ? [[thread.id, thread]] : [];
+    }),
+  );
+  const validOrder = Array.isArray(raw.order)
+    ? raw.order.filter((id): id is string => typeof id === "string" && Boolean(threads[id]))
+    : [];
+  const order = [...new Set([...validOrder, ...Object.keys(threads)])].slice(-30);
+
+  for (const mode of ["assessment", "roleplay"] as ConversationMode[]) {
+    if (!order.some((id) => threads[id]?.mode === mode)) {
+      const thread = fallback.threads[fallback.activeByMode[mode]];
+      threads[thread.id] = thread;
+      order.push(thread.id);
+    }
+  }
+
+  const activeByMode = Object.fromEntries(
+    (["assessment", "roleplay"] as ConversationMode[]).map((mode) => {
+      const requested = raw.activeByMode?.[mode];
+      const active = typeof requested === "string" && threads[requested]?.mode === mode
+        ? requested
+        : order.findLast((id) => threads[id]?.mode === mode)!;
+      return [mode, active];
+    }),
+  ) as Record<ConversationMode, string>;
+
+  return { threads, order, activeByMode };
+}
+
+function migrateLegacyWorkspace(
+  value: Record<string, unknown>,
+  legacyPreferences: UserPreferences,
+) {
+  const workspace = createConversationWorkspace();
+  const legacyCanvas = sanitizeCanvas(value.canvas);
+  const legacyHistory = sanitizeCanvasHistory(value.canvasHistory);
+  const legacyRoleplay = sanitizeRoleplayConfig(value.roleplay);
+  const rawSessions = value.sessions && typeof value.sessions === "object"
+    ? value.sessions as Partial<Record<ConversationMode, unknown>>
+    : {};
+
+  for (const mode of ["assessment", "roleplay"] as ConversationMode[]) {
+    const id = workspace.activeByMode[mode];
+    const fallback = workspace.threads[id];
+    const session = sanitizeConversationSession(rawSessions[mode], fallback);
+    workspace.threads[id] = {
+      ...fallback,
+      ...session,
+      canvas: legacyCanvas,
+      canvasHistory: legacyHistory,
+      preferences: legacyPreferences,
+      roleplay: legacyRoleplay,
+      title: session.userTurnCount
+        ? mode === "assessment" ? "已迁移的自我理解对话" : "已迁移的角色扮演"
+        : fallback.title,
+    };
+  }
+
+  const savedMode: ExperienceMode = value.mode === "assessment" || value.mode === "roleplay"
+    ? value.mode
+    : "direct";
+  const activeMode: ConversationMode = savedMode === "roleplay" ? "roleplay" : "assessment";
+  return {
+    workspace,
+    mode: savedMode,
+    chatView: value.chatView === "phone" ? "phone" as const : "wide" as const,
+    activeLayer: layerIds.includes(value.activeLayer as LayerId) ? value.activeLayer as LayerId : "1" as const,
+    activeConversationId: workspace.activeByMode[activeMode],
+  };
 }
 
 function makeId(prefix: string) {
@@ -409,6 +620,8 @@ export default function Home() {
   const [roleplay, setRoleplay] = useState<RoleplayConfig>(defaultRoleplay);
   const [roleplayStarted, setRoleplayStarted] = useState(false);
   const [conversationState, setConversationState] = useState<ConversationState>(() => createConversationState());
+  const [supervisionCheckpoint, setSupervisionCheckpoint] = useState<SupervisionCheckpoint | null>(null);
+  const [supervisionStatus, setSupervisionStatus] = useState<ConversationThread["supervisionStatus"]>("idle");
   const [activeLayer, setActiveLayer] = useState<LayerId>("1");
   const [directSearch, setDirectSearch] = useState("");
   const [userTurnCount, setUserTurnCount] = useState(0);
@@ -428,11 +641,91 @@ export default function Home() {
     model: "deepseek-v4-flash",
   });
   const [runMeta, setRunMeta] = useState<{ latencyMs?: number; totalTokens?: number }>({});
-  const [notice, setNotice] = useState("请选择一种方式开始；三种模式共用右侧六层画布");
+  const [notice, setNotice] = useState("请选择一种方式开始；每个对话都有独立画布与上下文");
   const [workspaceHydrated, setWorkspaceHydrated] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState("assessment-default");
+  const [conversationWorkspace, setConversationWorkspace] = useState<ConversationWorkspace>(
+    createConversationWorkspace,
+  );
   const messageEndRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const sessionCacheRef = useRef<ConversationSessions>(createConversationSessions());
+  const conversationWorkspaceRef = useRef<ConversationWorkspace>(conversationWorkspace);
+  const activeConversationIdRef = useRef(activeConversationId);
+  const sendingRef = useRef(false);
+  const startedTurnNumbersRef = useRef<Record<string, number>>({});
+
+  const conversationThreads = useMemo(() => {
+    const visibleMode = mode === "direct"
+      ? conversationWorkspace.threads[activeConversationId]?.mode
+      : mode;
+    return conversationWorkspace.order
+      .map((id) => conversationWorkspace.threads[id])
+      .filter((thread): thread is ConversationThread => Boolean(thread) && thread.mode === visibleMode)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  }, [activeConversationId, conversationWorkspace, mode]);
+
+  const activeThread = conversationWorkspace.threads[activeConversationId];
+
+  function installConversationWorkspace(workspace: ConversationWorkspace) {
+    conversationWorkspaceRef.current = workspace;
+    setConversationWorkspace(workspace);
+  }
+
+  function captureActiveThread(): ConversationThread | null {
+    const existing = conversationWorkspaceRef.current.threads[activeConversationId];
+    if (!existing) return null;
+    return {
+      ...existing,
+      messages,
+      input,
+      userTurnCount,
+      sessionComplete,
+      roleplayStarted,
+      conversationState,
+      supervisionCheckpoint,
+      supervisionStatus,
+      canvas,
+      canvasHistory,
+      preferences: preferences.remember ? preferences : { ...defaultPreferences },
+      roleplay,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function commitActiveThread() {
+    const thread = captureActiveThread();
+    if (!thread) return conversationWorkspaceRef.current;
+    const workspace = conversationWorkspaceRef.current;
+    const nextWorkspace = {
+      ...workspace,
+      threads: { ...workspace.threads, [thread.id]: thread },
+      activeByMode: { ...workspace.activeByMode, [thread.mode]: thread.id },
+    };
+    installConversationWorkspace(nextWorkspace);
+    return nextWorkspace;
+  }
+
+  function loadConversationThread(thread: ConversationThread) {
+    activeConversationIdRef.current = thread.id;
+    setActiveConversationId(thread.id);
+    setMessages(thread.messages);
+    setInput(thread.input);
+    setUserTurnCount(thread.userTurnCount);
+    setSessionComplete(thread.sessionComplete);
+    setRoleplayStarted(thread.roleplayStarted);
+    setConversationState(thread.conversationState);
+    setSupervisionCheckpoint(thread.supervisionCheckpoint);
+    setSupervisionStatus(thread.supervisionStatus);
+    setCanvas(thread.canvas);
+    setCanvasHistory(thread.canvasHistory);
+    setPreferences(thread.preferences);
+    setRoleplay(thread.roleplay);
+    setTraces([]);
+    setCanvasInspectorOpen(false);
+    setPreferenceSuggestion(null);
+    setShowConvergenceActions(false);
+    setRunMeta({});
+  }
 
   const selectedCount = useMemo(
     () => layerIds.reduce((total, layer) => total + canvas[layer].length, 0),
@@ -454,109 +747,115 @@ export default function Home() {
   }, [activeLayer, directSearch]);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(preferenceStorageKey);
-    if (stored) {
-      try {
-        const savedPreferences = {
-          ...defaultPreferences,
-          ...(JSON.parse(stored) as UserPreferences),
-        };
-        queueMicrotask(() => setPreferences(savedPreferences));
-      } catch {
-        window.localStorage.removeItem(preferenceStorageKey);
-      }
-    }
-
-    const storedWorkspace = window.localStorage.getItem(workspaceStorageKey);
+    const currentStoredWorkspace = window.localStorage.getItem(workspaceStorageKey);
+    const previousStoredWorkspace = currentStoredWorkspace
+      ? null
+      : window.localStorage.getItem(previousWorkspaceStorageKey);
+    const storedWorkspace = currentStoredWorkspace ?? previousStoredWorkspace;
     if (storedWorkspace) {
       try {
         const saved = JSON.parse(storedWorkspace) as Record<string, unknown>;
-        const savedMode: ExperienceMode =
-          saved.mode === "assessment" || saved.mode === "roleplay" ? saved.mode : "direct";
+        const workspace = sanitizeConversationWorkspace(saved.workspace);
+        const savedMode: ExperienceMode = saved.mode === "assessment" || saved.mode === "roleplay"
+          ? saved.mode
+          : "direct";
         const savedView: ChatView = saved.chatView === "phone" ? "phone" : "wide";
-        const defaults = createConversationSessions();
-        const rawSessions =
-          saved.sessions && typeof saved.sessions === "object"
-            ? saved.sessions as Partial<Record<"assessment" | "roleplay", unknown>>
-            : {};
-        const sessions: ConversationSessions = {
-          assessment: sanitizeConversationSession(rawSessions.assessment, defaults.assessment),
-          roleplay: sanitizeConversationSession(rawSessions.roleplay, defaults.roleplay),
-        };
-        const rawRoleplay =
-          saved.roleplay && typeof saved.roleplay === "object"
-            ? saved.roleplay as Partial<RoleplayConfig>
-            : {};
-        const savedRoleplay: RoleplayConfig = {
-          scene: typeof rawRoleplay.scene === "string" ? rawRoleplay.scene.slice(0, 800) : "",
-          userRole: typeof rawRoleplay.userRole === "string" ? rawRoleplay.userRole.slice(0, 120) : defaultRoleplay.userRole,
-          aiRole: typeof rawRoleplay.aiRole === "string" ? rawRoleplay.aiRole.slice(0, 120) : defaultRoleplay.aiRole,
-          goal: typeof rawRoleplay.goal === "string" ? rawRoleplay.goal.slice(0, 300) : defaultRoleplay.goal,
-        };
         const savedLayer = layerIds.includes(saved.activeLayer as LayerId)
           ? saved.activeLayer as LayerId
           : "1";
-        const savedHistory = sanitizeCanvasHistory(saved.canvasHistory);
-        sessionCacheRef.current = sessions;
+        const activeMode: ConversationMode = savedMode === "roleplay" ? "roleplay" : "assessment";
+        const requestedId = typeof saved.activeConversationId === "string"
+          ? saved.activeConversationId
+          : workspace.activeByMode[activeMode];
+        const activeId = workspace.threads[requestedId]
+          ? requestedId
+          : workspace.activeByMode[activeMode];
+        const thread = workspace.threads[activeId];
+        conversationWorkspaceRef.current = workspace;
         queueMicrotask(() => {
+          setConversationWorkspace(workspace);
           setMode(savedMode);
           setChatView(savedView);
-          setCanvas(sanitizeCanvas(saved.canvas));
-          setRoleplay(savedRoleplay);
           setActiveLayer(savedLayer);
-          setCanvasHistory(savedHistory);
-          if (savedMode !== "direct") {
-            const session = sessions[savedMode];
-            setMessages(session.messages);
-            setInput(session.input);
-            setUserTurnCount(session.userTurnCount);
-            setSessionComplete(session.sessionComplete);
-            setRoleplayStarted(session.roleplayStarted);
-            setConversationState(session.conversationState);
-          }
+          loadConversationThread(thread);
           setWorkspaceHydrated(true);
-          setNotice("已恢复这台设备上次的对话与画布");
+          setNotice(previousStoredWorkspace
+             ? "旧工作区已迁移到 v5；对话、画布和上下文保持不变"
+            : "已恢复当前对话；其他对话保持独立");
         });
       } catch {
         window.localStorage.removeItem(workspaceStorageKey);
         queueMicrotask(() => setWorkspaceHydrated(true));
       }
     } else {
-      queueMicrotask(() => setWorkspaceHydrated(true));
+      const legacyStored = window.localStorage.getItem(legacyWorkspaceStorageKey);
+      if (legacyStored) {
+        try {
+          const legacy = JSON.parse(legacyStored) as Record<string, unknown>;
+          const legacyPreferences = sanitizePreferences(
+            JSON.parse(window.localStorage.getItem(legacyPreferenceStorageKey) || "{}"),
+          );
+          const migrated = migrateLegacyWorkspace(legacy, legacyPreferences);
+          conversationWorkspaceRef.current = migrated.workspace;
+          const thread = migrated.workspace.threads[migrated.activeConversationId];
+          queueMicrotask(() => {
+            setConversationWorkspace(migrated.workspace);
+            setMode(migrated.mode);
+            setChatView(migrated.chatView);
+            setActiveLayer(migrated.activeLayer);
+            loadConversationThread(thread);
+            setWorkspaceHydrated(true);
+            setNotice("旧工作区已迁移为相互隔离的对话线程");
+          });
+        } catch {
+          queueMicrotask(() => setWorkspaceHydrated(true));
+        }
+      } else {
+        queueMicrotask(() => setWorkspaceHydrated(true));
+      }
     }
 
-    fetch("/api/chat")
-      .then((response) => response.json() as Promise<ApiState>)
+    getConsultantStatus()
       .then((state) => setApiState({ ...state, checked: true }))
       .catch(() => setApiState((current) => ({ ...current, checked: true })));
   }, []);
 
   useEffect(() => {
     if (!workspaceHydrated) return;
-    const sessions = { ...sessionCacheRef.current };
-    if (mode !== "direct") {
-      sessions[mode] = {
-        messages,
-        input,
-        userTurnCount,
-        sessionComplete,
-        roleplayStarted,
-        conversationState,
-      };
-      sessionCacheRef.current = sessions;
-    }
+    const existing = conversationWorkspace.threads[activeConversationId];
+    if (!existing) return;
+    const thread: ConversationThread = {
+      ...existing,
+      messages,
+      input,
+      userTurnCount,
+      sessionComplete,
+      roleplayStarted,
+      conversationState,
+      supervisionCheckpoint,
+      supervisionStatus,
+      canvas,
+      canvasHistory,
+      preferences: preferences.remember ? preferences : { ...defaultPreferences },
+      roleplay,
+      updatedAt: new Date().toISOString(),
+    };
+    const workspace: ConversationWorkspace = {
+      ...conversationWorkspace,
+      threads: { ...conversationWorkspace.threads, [thread.id]: thread },
+      activeByMode: { ...conversationWorkspace.activeByMode, [thread.mode]: thread.id },
+    };
+    conversationWorkspaceRef.current = workspace;
     const saveTimer = window.setTimeout(() => {
       window.localStorage.setItem(
         workspaceStorageKey,
         JSON.stringify({
-          version: 2,
+          version: 4,
           mode,
           chatView,
-          canvas,
-          roleplay,
           activeLayer,
-          canvasHistory,
-          sessions,
+          activeConversationId,
+          workspace,
         }),
       );
     }, 120);
@@ -575,6 +874,11 @@ export default function Home() {
     sessionComplete,
     roleplayStarted,
     conversationState,
+    supervisionCheckpoint,
+    supervisionStatus,
+    preferences,
+    activeConversationId,
+    conversationWorkspace,
   ]);
 
   useEffect(() => {
@@ -591,15 +895,7 @@ export default function Home() {
   }, [canvasInspectorOpen]);
 
   function updatePreferences(patch: Partial<UserPreferences>) {
-    setPreferences((current) => {
-      const next = { ...current, ...patch };
-      if (next.remember) {
-        window.localStorage.setItem(preferenceStorageKey, JSON.stringify(next));
-      } else {
-        window.localStorage.removeItem(preferenceStorageKey);
-      }
-      return next;
-    });
+    setPreferences((current) => ({ ...current, ...patch }));
   }
 
   function recordCanvasEvents(events: Array<{ label: string; detail: string }>) {
@@ -625,30 +921,11 @@ export default function Home() {
 
   function changeMode(nextMode: ExperienceMode) {
     if (nextMode === mode) return;
-    let sessions = sessionCacheRef.current;
-    if (mode !== "direct") {
-      sessions = {
-        ...sessions,
-        [mode]: {
-          messages,
-          input,
-          userTurnCount,
-          sessionComplete,
-          roleplayStarted,
-          conversationState,
-        },
-      };
-      sessionCacheRef.current = sessions;
-    }
+    const workspace = commitActiveThread();
     setMode(nextMode);
     if (nextMode !== "direct") {
-      const session = sessions[nextMode];
-      setMessages(session.messages);
-      setInput(session.input);
-      setUserTurnCount(session.userTurnCount);
-      setSessionComplete(session.sessionComplete);
-      setRoleplayStarted(session.roleplayStarted);
-      setConversationState(session.conversationState);
+      const thread = workspace.threads[workspace.activeByMode[nextMode]];
+      loadConversationThread(thread);
     }
     setTraces([]);
     setCanvasInspectorOpen(false);
@@ -657,13 +934,77 @@ export default function Home() {
     setRunMeta({});
     setNotice(
       nextMode === "direct"
-        ? "直接记录不调用 AI；对话已在本机保留，切回即可继续"
+        ? "直接记录只修改当前对话的画布，不会影响其他对话"
         : nextMode === "assessment"
-          ? "已恢复引导式评估；结束时间完全由你决定"
-          : sessionCacheRef.current.roleplay.roleplayStarted
-            ? "已恢复上次角色扮演，可以从原处继续"
+          ? "已打开该引导式对话；其他对话上下文不会注入"
+          : workspace.threads[workspace.activeByMode.roleplay].roleplayStarted
+            ? "已恢复该角色扮演，可以从原处继续"
             : "先定义场景与角色；开始后 AI 会推进对话并收集线索",
     );
+  }
+
+  function switchConversation(threadId: string) {
+    if (threadId === activeConversationId || isSending) return;
+    const workspace = commitActiveThread();
+    const thread = workspace.threads[threadId];
+    if (!thread) return;
+    const nextWorkspace = {
+      ...workspace,
+      activeByMode: { ...workspace.activeByMode, [thread.mode]: thread.id },
+    };
+    installConversationWorkspace(nextWorkspace);
+    if (mode !== "direct") setMode(thread.mode);
+    loadConversationThread(thread);
+    setNotice("已切换对话；上下文、画布和交流设定均来自这一对话");
+  }
+
+  function createNewConversation(requestedMode?: ConversationMode) {
+    if (isSending) return;
+    const workspace = commitActiveThread();
+    const threadMode = requestedMode ?? (mode === "roleplay" ? "roleplay" : "assessment");
+    const id = makeId("conversation");
+    const thread = createConversationThread(threadMode, id);
+    const nextWorkspace: ConversationWorkspace = {
+      threads: { ...workspace.threads, [id]: thread },
+      order: [...workspace.order, id].slice(-30),
+      activeByMode: { ...workspace.activeByMode, [threadMode]: id },
+    };
+    installConversationWorkspace(nextWorkspace);
+    if (mode !== "direct") setMode(threadMode);
+    loadConversationThread(thread);
+    setNotice("已新建空白对话；不会读取其他对话的消息、画布或总结");
+  }
+
+  function deleteActiveConversation() {
+    if (isSending || !activeThread) return;
+    if (!window.confirm(`删除“${activeThread.title}”及其本地上下文？此操作无法撤销。`)) return;
+    const deletedConversationId = activeThread.id;
+    delete startedTurnNumbersRef.current[deletedConversationId];
+    const deleteDebugLogs = window.confirm("同时删除这个对话的调试日志？\n\n选择“确定”删除日志；选择“取消”仅删除正式对话。");
+    const workspace = commitActiveThread();
+    const remainingIds = workspace.order.filter((id) => id !== activeThread.id);
+    const remainingSameMode = remainingIds.filter((id) => workspace.threads[id]?.mode === activeThread.mode);
+    let replacement = remainingSameMode.at(-1)
+      ? workspace.threads[remainingSameMode.at(-1)!]
+      : null;
+    const threads = { ...workspace.threads };
+    delete threads[activeThread.id];
+    if (!replacement) {
+      replacement = createConversationThread(activeThread.mode, makeId("conversation"));
+      threads[replacement.id] = replacement;
+      remainingIds.push(replacement.id);
+    }
+    const nextWorkspace: ConversationWorkspace = {
+      threads,
+      order: remainingIds,
+      activeByMode: { ...workspace.activeByMode, [activeThread.mode]: replacement.id },
+    };
+    installConversationWorkspace(nextWorkspace);
+    loadConversationThread(replacement);
+    if (deleteDebugLogs) void deleteConversationDebugLogs(deletedConversationId);
+    setNotice(deleteDebugLogs
+      ? "该对话、上下文及关联调试日志已从本机删除"
+      : "该对话及上下文已删除；调试日志仍保留");
   }
 
   async function runTurn(
@@ -671,7 +1012,8 @@ export default function Home() {
     options: { command?: "start" | "checkpoint" | "finish"; displayText?: string } = {},
   ) {
     const content = text.trim();
-    if (!content || isSending || sessionComplete) return;
+    if (!content || sendingRef.current || sessionComplete) return;
+    sendingRef.current = true;
 
     const shownContent = options.displayText?.trim() || content;
     const userMessage: ChatMessage = {
@@ -682,10 +1024,49 @@ export default function Home() {
     };
     const nextMessages = [...messages, userMessage];
     const nextTurn = options.command ? userTurnCount : userTurnCount + 1;
+    const runtimeTurnNumber = nextMessages.filter((message) => message.role === "user").length;
+    startedTurnNumbersRef.current[activeConversationId] = runtimeTurnNumber;
+    const currentThread = conversationWorkspaceRef.current.threads[activeConversationId];
+    const storedCandidate = sanitizeSupervisionCheckpoint(currentThread?.supervisionCheckpoint);
+    const stateCandidate = sanitizeSupervisionCheckpoint(supervisionCheckpoint);
+    const storedCheckpoint = storedCandidate?.conversationId === activeConversationId ? storedCandidate : null;
+    const stateCheckpoint = stateCandidate?.conversationId === activeConversationId ? stateCandidate : null;
+    const runtimeCheckpoint = isNewerSupervisionCheckpoint(storedCheckpoint, stateCheckpoint)
+      ? storedCheckpoint
+      : stateCheckpoint;
+    const runtimeConversationState = applySupervisionCheckpoint(
+      conversationState,
+      runtimeCheckpoint,
+      runtimeTurnNumber,
+    );
+    const contextPacket = buildConversationContextPacket({
+      conversationId: activeConversationId,
+      turnId: userMessage.id,
+      contextVersion: (currentThread?.contextVersion ?? 1) + 1,
+      messages: nextMessages,
+      fullHistory: options.command === "checkpoint" || options.command === "finish",
+      semanticThread: runtimeConversationState.semanticThread,
+    });
+    if (currentThread && currentThread.title.startsWith("新的 ") && !options.command) {
+      installConversationWorkspace({
+        ...conversationWorkspaceRef.current,
+        threads: {
+          ...conversationWorkspaceRef.current.threads,
+          [activeConversationId]: {
+            ...currentThread,
+            title: shownContent.replace(/\s+/g, " ").slice(0, 42) || currentThread.title,
+            contextVersion: contextPacket.contextVersion,
+            checkpoint: contextCheckpoint(contextPacket),
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      });
+    }
     setMessages(nextMessages);
     setInput("");
     setIsSending(true);
     setDeliveryStatus("thinking");
+    setSupervisionStatus("pending");
     setTraces([]);
     setPreferenceSuggestion(null);
     setShowConvergenceActions(false);
@@ -698,32 +1079,101 @@ export default function Home() {
     );
 
     try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          messages: nextMessages.map(({ role, content: messageContent }) => ({
+      const turnConversationId = activeConversationId;
+      const result = await runConversationTurn({
+        conversationId: turnConversationId,
+        conversationTitle: currentThread?.title || shownContent.slice(0, 42) || "未命名对话",
+        mode,
+        turnId: userMessage.id,
+        turnNumber: runtimeTurnNumber,
+        userMessage: content,
+        conversationMessages: nextMessages,
+        context: contextPacket,
+        conversationStateBefore: runtimeConversationState,
+        canvasBefore: canvas,
+        previousCheckpoint: runtimeCheckpoint,
+        sessionCommand: options.command ?? "continue",
+        requestBody: {
+          messages: contextPacket.recentMessages.map(({ role, content: messageContent }) => ({
             role,
             content: messageContent,
           })),
+          context: contextPacket,
           canvas,
           preferences,
           mode,
-          turnNumber: nextTurn,
+          turnNumber: runtimeTurnNumber,
           roleplayConfig: roleplay,
-          conversationState,
+          conversationState: runtimeConversationState,
           sessionCommand: options.command,
-        }),
+        },
+        onSupervision: async (supervision: SupervisionResponse) => {
+          const workspace = conversationWorkspaceRef.current;
+          const target = workspace.threads[turnConversationId];
+          if (!target) return false;
+          if (supervision.error) {
+            const nextThread = { ...target, supervisionStatus: "failed" as const };
+            installConversationWorkspace({
+              ...workspace,
+              threads: { ...workspace.threads, [turnConversationId]: nextThread },
+            });
+            if (activeConversationIdRef.current === turnConversationId) setSupervisionStatus("failed");
+            return true;
+          }
+          if (!supervision.scheduled || !supervision.checkpoint) {
+            const nextThread = { ...target, supervisionStatus: "idle" as const };
+            installConversationWorkspace({
+              ...workspace,
+              threads: { ...workspace.threads, [turnConversationId]: nextThread },
+            });
+            if (activeConversationIdRef.current === turnConversationId) setSupervisionStatus("idle");
+            return true;
+          }
+          const rawCheckpoint = sanitizeSupervisionCheckpoint(supervision.checkpoint);
+          if (!rawCheckpoint || rawCheckpoint.conversationId !== turnConversationId) return false;
+          const checkpoint = retargetLateSupervisionWarning(
+            rawCheckpoint,
+            startedTurnNumbersRef.current[turnConversationId] ?? rawCheckpoint.reviewedThroughTurnNumber,
+          );
+          const currentCheckpoint = sanitizeSupervisionCheckpoint(target.supervisionCheckpoint);
+          if (!isNewerSupervisionCheckpoint(checkpoint, currentCheckpoint)) return false;
+          const nextThread = {
+            ...target,
+            conversationState: applySupervisionCheckpoint(target.conversationState, checkpoint),
+            supervisionCheckpoint: checkpoint,
+            supervisionStatus: "ready" as const,
+            updatedAt: new Date().toISOString(),
+          };
+          installConversationWorkspace({
+            ...workspace,
+            threads: { ...workspace.threads, [turnConversationId]: nextThread },
+          });
+          if (activeConversationIdRef.current === turnConversationId) {
+            setSupervisionCheckpoint(checkpoint);
+            setSupervisionStatus("ready");
+          }
+          return checkpoint;
+        },
       });
-      const result = (await response.json()) as ChatResponse;
-      if (!response.ok || !result.reply) {
-        const requestError = new Error(result.error || "这次没有收到有效回复") as ChatRequestError;
-        requestError.code = result.code || result.errorCode || (response.status >= 500 ? "server_error" : "invalid_response");
-        requestError.requestId = result.diagnostics?.requestId;
-        throw requestError;
-      }
+      if (!result.reply) throw new Error("这次没有收到有效回复");
 
       setUserTurnCount(nextTurn);
+      const latestThread = conversationWorkspaceRef.current.threads[activeConversationId];
+      if (latestThread) {
+        installConversationWorkspace({
+          ...conversationWorkspaceRef.current,
+          threads: {
+            ...conversationWorkspaceRef.current.threads,
+            [activeConversationId]: {
+              ...latestThread,
+              contextVersion: contextPacket.contextVersion,
+              checkpoint: contextCheckpoint(contextPacket),
+              supervisionStatus: "pending",
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
       if (result.canvas) setCanvas(result.canvas);
       const nextTraces = result.traces ?? [];
       setTraces(nextTraces);
@@ -766,14 +1216,15 @@ export default function Home() {
         result.sessionComplete
           ? "本次信息收集已结束；你仍可修正右侧画布"
           : nextConversationState.closureReadiness === "ready"
-            ? "六个信息域均已评估，最近的数据更新已经收敛"
+            ? "当前话题已经稳定，可以整理、继续或结束"
             : nextConversationState.closureReadiness === "nearly_ready"
-              ? `已评估 ${nextConversationState.assessedLayers.length}/6 层，数据仍在收敛`
+              ? "当前话题接近阶段稳定；仍可继续补充或直接整理"
           : result.traces?.length
             ? `已写入本轮线索 · 当前覆盖 ${result.coverage ?? coverage}/6 层`
             : "本轮没有足够依据写入新线索",
       );
     } catch (error) {
+      setSupervisionStatus("failed");
       const requestError = error as ChatRequestError;
       const message = error instanceof Error ? error.message : "这轮处理没有完成";
       const code = requestError?.code || "unknown";
@@ -794,6 +1245,7 @@ export default function Home() {
       ]);
       setNotice(code === "not_configured" ? "需要先配置模型 API" : "本轮未完成，已有记录保持不变");
     } finally {
+      sendingRef.current = false;
       setIsSending(false);
       setDeliveryStatus("thinking");
     }
@@ -880,37 +1332,72 @@ export default function Home() {
       .join("；");
     updatePreferences({ customInstruction: combined, remember: true });
     setPreferenceSuggestion(null);
-    setNotice("这条交流偏好已保存在本机");
+    setNotice("这条交流偏好已保存到当前对话，不会带入新对话");
   }
 
   function resetAll() {
-    const defaults = createConversationSessions();
-    sessionCacheRef.current = defaults;
-    const currentSession = mode === "roleplay" ? defaults.roleplay : defaults.assessment;
-    setMessages(currentSession.messages);
-    setInput("");
-    setUserTurnCount(0);
-    setSessionComplete(false);
-    setRoleplayStarted(false);
-    setConversationState(createConversationState());
-    setRoleplay(defaultRoleplay);
-    setCanvas(createEmptyCanvas());
+    createNewConversation(
+      mode === "direct"
+        ? activeThread?.mode ?? "assessment"
+        : mode === "roleplay" ? "roleplay" : "assessment",
+    );
     setActiveLayer("1");
     setDirectSearch("");
-    setTraces([]);
-    setCanvasHistory([]);
     setUnseenCanvasUpdates(0);
-    setCanvasInspectorOpen(false);
-    setPreferenceSuggestion(null);
-    setShowConvergenceActions(false);
-    setRunMeta({});
-    window.localStorage.removeItem(workspaceStorageKey);
-    setNotice("已清空本次记录，可以重新开始");
+    setNotice("已新建独立对话；之前的对话仍保留在对话列表中");
   }
 
   async function copyCanvas() {
     await navigator.clipboard.writeText(JSON.stringify({ mode, canvas, preferences }, null, 2));
     setNotice("本次结构化记录已复制");
+  }
+
+  function conversationControls(compact = false) {
+    const threadMode = activeThread?.mode ?? (mode === "roleplay" ? "roleplay" : "assessment");
+    return (
+      <div className={compact ? "conversationThreadControls threadControlsCompact" : "conversationThreadControls"}>
+        <label>
+          <span>当前对话</span>
+          <select
+            aria-label="切换当前对话"
+            value={activeConversationId}
+            onChange={(event) => switchConversation(event.target.value)}
+            disabled={isSending}
+          >
+            {conversationThreads.map((thread) => (
+              <option value={thread.id} key={thread.id}>
+                {thread.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="threadNewButton"
+          type="button"
+          onClick={() => createNewConversation(threadMode)}
+          disabled={isSending}
+          title="新建独立对话"
+          aria-label="新建独立对话"
+        >
+          +
+        </button>
+        <button
+          className="threadDeleteButton"
+          type="button"
+          onClick={deleteActiveConversation}
+          disabled={isSending || !activeThread}
+          title="删除当前对话"
+          aria-label="删除当前对话"
+        >
+          ×
+        </button>
+        {!compact && activeThread && (
+          <small>
+            检查点 v{activeThread.checkpoint.contextVersion} · 已压缩 {activeThread.checkpoint.compactedMessageCount} 条
+          </small>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -936,7 +1423,9 @@ export default function Home() {
               : "正在检查连接"}
           </span>
           <Link className="architectureLink" href="/architecture">对话逻辑图</Link>
-          <button className="textButton" type="button" onClick={resetAll}>重新开始</button>
+          <Link className="architectureLink" href="/debug">调试日志</Link>
+          <Link className="architectureLink" href="/prd">Agent PRD</Link>
+          <button className="textButton" type="button" onClick={resetAll}>新建对话</button>
         </div>
       </header>
 
@@ -961,8 +1450,8 @@ export default function Home() {
           {mode === "direct"
             ? "不想聊天也没关系。你可以按层查看说明、自己选择，系统不会猜测你的心理状态。"
             : mode === "assessment"
-              ? "AI 会先判断当前话题、回答负担和谁来承担推进，再选择反映、深化、连接或提问；编码只在后台观察。"
-              : "AI 每轮推进情景并收集不同线索；后续信息与早期判断冲突时，会主动修正画布。"}
+               ? "AI 会先分辨这是情绪、关系还是事务内容，再决定是否推进；编码只在有用户证据时写入。"
+               : "AI 每轮推进独立情景；虚构角色材料不会自动成为你的情绪编码。"}
         </p>
         <span>{notice}</span>
       </section>
@@ -976,7 +1465,10 @@ export default function Home() {
                   <p className="eyebrow">Direct record</p>
                   <h2>直接选择你的感受</h2>
                 </div>
-                <span className="privacyBadge">保存在本机 · 不调用 AI</span>
+                <div className="directHeaderActions">
+                  <span className="privacyBadge">保存在本机 · 不调用 AI</span>
+                  {conversationControls(true)}
+                </div>
               </div>
 
               <div className="directProgress" aria-label="六层直接记录导航">
@@ -1057,6 +1549,7 @@ export default function Home() {
                   <h2>{modeMeta[mode].title}</h2>
                 </div>
                 <div className="chatHeaderActions">
+                  {conversationControls()}
                   <div className="viewSwitch" aria-label="切换聊天显示方式">
                     <button className={chatView === "wide" ? "viewActive" : ""} type="button" onClick={() => setChatView("wide")}>宽屏聊天</button>
                     <button className={chatView === "phone" ? "viewActive" : ""} type="button" onClick={() => setChatView("phone")}>手机微信</button>
@@ -1071,6 +1564,7 @@ export default function Home() {
                       <small>
                         更新趋势 {conversationState.updateHistory.length ? conversationState.updateHistory.join(" → ") : "等待数据"}
                         {conversationState.unresolvedLayers.length ? ` · 未决 ${conversationState.unresolvedLayers.length}` : " · 无未决项"}
+                        {activeThread ? ` · 上下文 v${activeThread.checkpoint.contextVersion}` : ""}
                       </small>
                     )}
                     <div className="stageRail" aria-label={`当前对话阶段：${conversationStageLabels[conversationState.stage]}`}>
@@ -1208,7 +1702,7 @@ export default function Home() {
                   {preferenceSuggestion && (
                     <aside className="memorySuggestion">
                       <div>
-                        <span>AI 注意到一条可能的长期偏好</span>
+                        <span>AI 注意到一条当前对话偏好</span>
                         <strong>{preferenceSuggestion}</strong>
                       </div>
                       <div>
@@ -1287,7 +1781,7 @@ export default function Home() {
                       </label>
                       <label className="rememberToggle">
                         <input type="checkbox" checked={preferences.remember} onChange={(event) => updatePreferences({ remember: event.target.checked })} />
-                        <span>把这些设定保存在这台设备</span>
+                         <span>仅保存在当前对话，不会带到新对话</span>
                       </label>
                     </div>
                   </details>

@@ -43,6 +43,10 @@ next-env.d.ts
 /outputs/
 /work/
 /dev-server.log
+/.user-dev-manual/
+/.workbuddy/
+/site.tar.gz
+/资料/
 
 # Private, full-text literature generated from local MinerU exports.
 /knowledge/dialogue/private-sources/
