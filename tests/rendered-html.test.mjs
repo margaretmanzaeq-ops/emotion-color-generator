@@ -21,17 +21,15 @@ async function render(pathname = "/", init = {}) {
   );
 }
 
-test("server-renders three MoodLens recording modes", async () => {
+test("server-renders the single self-understanding conversation entry", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
   assert.match(html, /<title>MoodLens AI · 情绪画布实验室<\/title>/i);
-  assert.match(html, /直接记录/);
   assert.match(html, /自我理解对话/);
-  assert.match(html, /角色扮演/);
-  assert.match(html, /直接选择你的感受/);
+  assert.doesNotMatch(html, /角色扮演入口|直接记录入口/);
   assert.match(html, /编码记录/);
   assert.match(html, /MoodLens AI · Local Lab/);
   assert.doesNotMatch(html, /Your site is taking shape|Building your site|vinext-starter/i);
@@ -50,18 +48,19 @@ test("renders the interactive backend architecture workbench and professional kn
   assert.match(html, /精修清单/);
   assert.match(html, /咨询师所有权/);
   assert.match(html, /自主咨询师 API/);
-  assert.match(html, /后台督查 API/);
+  assert.match(html, /反思、边界与安全兜底/);
   assert.match(html, /统一对话运行时/);
   assert.match(workbench, /单对话上下文管理器/);
   assert.match(workbench, /线程隔离、窗口压缩、证据索引与预算/);
   assert.match(workbench, /话题入口队列与主动权/);
-  assert.match(workbench, /schedule: everyNTurns = 1/);
-  assert.match(workbench, /response-first \/ supervision-background/);
-  assert.match(workbench, /下一轮运行控制强耦合/);
-  assert.match(supervisionSource, /retargetLateSupervisionWarning/);
+  assert.match(workbench, /共享六层理论/);
+  assert.match(workbench, /调查工作表电脑/);
+  assert.match(workbench, /一次性 directive/);
+  assert.match(workbench, /画布交接/);
+  assert.doesNotMatch(supervisionSource, /retargetLateSupervisionWarning/);
   assert.match(supervisionSource, /expiresAfterTurn/);
-  assert.match(pageSource, /isNewerSupervisionCheckpoint/);
-  assert.match(pageSource, /startedTurnNumbersRef/);
+  assert.match(pageSource, /supervisionCheckpointStore\.saveIfNewer/);
+  assert.doesNotMatch(pageSource, /applySupervisionCheckpoint\(/);
   assert.match(workbench, /由 npm test 实时核验/);
   assert.match(workbench, /<strong>npm<\/strong><span>回归测试<\/span>/);
   assert.doesNotMatch(workbench, /最近 80 条消息|confirmation_transition|modelCalls: 0|37 项通过/);
@@ -323,6 +322,10 @@ test("overrides an all-ok supervision review when a boundary is followed by a qu
                 evidence: "grounded",
                 entryManagement: "ok",
                 convergence: "ok",
+                goalAlignment: "ok",
+                relationshipProcess: "ok",
+                style: "ok",
+                safety: "ok",
                 observations: ["用户表达了边界"],
               },
               dialogueControl: { decision: "stay", targetEntryLabel: "", reason: "", questionPolicy: "autonomous" },
@@ -361,6 +364,7 @@ test("overrides an all-ok supervision review when a boundary is followed by a qu
           semanticThread: {},
         },
         conversationState: { boundaryScope: "topic", declinedFocus: "最近一次的细节", engagement: "low_bandwidth" },
+        eventReasons: ["user_refusal"],
       }),
     });
     assert.equal(response.status, 200);
@@ -528,24 +532,23 @@ test("queues multiple entrances and activates the highest-priority one", async (
   }
 });
 
-test("enforces supervisor no-question control after a topic boundary", async () => {
+test("keeps supervisor checkpoints out of the autonomous consultant path", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
   globalThis.fetch = async (_input, init) => {
     const body = JSON.parse(String(init?.body));
-    assert.equal(body.tool_choice, "none");
-    assert.equal(body.tools, undefined);
-    const supervisionPrompt = body.messages.find((message) =>
-      message.role === "system" && message.content.includes("下一轮一次性警告")
-    );
-    assert.match(supervisionPrompt?.content ?? "", /boundary-warning-1/);
-    assert.match(supervisionPrompt?.content ?? "", /不得生成固定模板/);
+    assert.equal(body.tool_choice, "auto");
+    assert.deepEqual(body.tools.map((tool) => tool.function.name), [
+      "request_supervision_consult",
+      "request_emotion_canvas",
+    ]);
+    assert.equal(body.messages.some((message) => message.content.includes("下一轮一次性警告")), false);
     return Response.json({
       choices: [{
         message: {
           role: "assistant",
-          content: "我先不继续追那次冲突，已经说清的部分保留在这里。[[BUBBLE]]那你想换到哪件事？",
+          content: "我先不继续追那次冲突。你现在说到的重点，是这段互动让你很难受，但具体卡住你的部分还可以由你决定要不要展开。",
         },
       }],
       usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
@@ -641,10 +644,762 @@ test("enforces supervisor no-question control after a topic boundary", async () 
     });
     assert.equal(response.status, 200);
     const result = await response.json();
-    assert.equal(result.dialoguePlan.questionPolicy, "no_question");
-    assert.doesNotMatch(result.reply, /[？?]/);
-    assert.doesNotMatch(result.reply, /换到哪件事/);
-    assert.match(JSON.stringify(result.traces), /blocked_question_by_control/);
+    assert.equal(result.traces[0].tool, "consultant_autonomy");
+    assert.match(result.reply, /不继续追/);
+    assert.equal(result.diagnostics.phase, "autonomous_consultant");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("lets the autonomous consultant offer canvas actions without deciding for the user", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let call = 0;
+  globalThis.fetch = async (_input, init) => {
+    call += 1;
+    const body = JSON.parse(String(init?.body));
+    if (call === 1) {
+      assert.equal(body.tool_choice, "auto");
+      assert.deepEqual(body.tools.map((tool) => tool.function.name), [
+        "request_supervision_consult",
+        "request_emotion_canvas",
+      ]);
+      assert.match(body.messages[0].content, /六层共同解析同一次经验/);
+      assert.doesNotMatch(body.messages[0].content, /内部原话记录表/);
+      assert.doesNotMatch(body.messages[0].content, /record_emotion_clues/);
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "canvas-handoff-1",
+              type: "function",
+              function: {
+                name: "request_emotion_canvas",
+                arguments: JSON.stringify({
+                  reason: "事件、当下感受和回应困难已经形成稳定的核心体验",
+                  readinessCode: "core_clear",
+                  confirmedUnderstanding: ["被当众否定后感到委屈，也卡在如何回应"],
+                  remainingUnknowns: ["身体信号尚未展开"],
+                }),
+              },
+            }],
+          },
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    }
+    if (call === 2) {
+      assert.deepEqual(body.tool_choice, {
+        type: "function",
+        function: { name: "record_emotion_clues" },
+      });
+      assert.match(body.messages[0].content, /用户原话是唯一事实来源/);
+      assert.equal(body.messages.some((message) => message.content?.includes("之前几次被否定时我也会卡住")), true);
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "canvas-audit-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  dialogueState: {
+                    stage: "experience",
+                    focus: "被否定后的委屈和回应困难",
+                    missing: "身体信号尚未展开",
+                    closureReadiness: "ready",
+                    assessedLayers: ["1", "3", "4", "6"],
+                    unresolvedLayers: ["2", "5"],
+                    movement: "hold",
+                    userWantsToStop: false,
+                  },
+                  processSignals: {
+                    engagement: "open",
+                    boundaryScope: "none",
+                    declinedFocus: "",
+                    userAgency: "shared",
+                    responseBurden: "low",
+                    handoffToAssistant: false,
+                    correction: false,
+                    evidence: "同事当众否定了我的方案，我很委屈，也不知道该怎么回应。",
+                  },
+                  formulation: {
+                    centralPattern: "被当众否定后感到委屈，同时卡在如何回应",
+                    innerTension: "",
+                    protectedValue: "",
+                    alternative: "",
+                    confidence: "high",
+                    confirmation: "untested",
+                    evidence: ["同事当众否定了我的方案", "我很委屈", "不知道该怎么回应"],
+                  },
+                  note: "完整历史审计完成",
+                }),
+              },
+            }],
+          },
+        }],
+        usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      });
+    }
+    assert.equal(call, 3);
+    assert.deepEqual(body.tool_choice, {
+      type: "function",
+      function: { name: "compose_emotion_summary" },
+    });
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: "canvas-summary-1",
+            type: "function",
+            function: {
+              name: "compose_emotion_summary",
+              arguments: JSON.stringify({
+                context: {
+                  text: "同事当众否定方案",
+                  evidence: "同事当众否定了我的方案",
+                },
+                narrativeUnits: [
+                  {
+                    domain: "scene",
+                    text: "当同事当众否定你的方案时，这件事直接发生在别人面前。",
+                    evidence: ["同事当众否定了我的方案"],
+                    relatedCodes: [],
+                    certainty: "confirmed",
+                    relationToPrevious: "opens",
+                    linkEvidence: "",
+                    paragraph: 1,
+                  },
+                  {
+                    domain: "experience",
+                    text: "你感到委屈，也卡在不知道该怎么回应。",
+                    evidence: ["我很委屈，也不知道该怎么回应"],
+                    relatedCodes: [],
+                    certainty: "confirmed",
+                    relationToPrevious: "parallel",
+                    linkEvidence: "",
+                    paragraph: 1,
+                  },
+                ],
+                changes: [],
+                unknowns: [{
+                  domain: "2",
+                  description: "身体信号尚未展开",
+                  reason: "用户尚未描述身体体验",
+                  competingCodes: [],
+                }],
+                note: "当前事件已经足够整理",
+              }),
+            },
+          }],
+        },
+      }],
+      usage: { prompt_tokens: 15, completion_tokens: 8, total_tokens: 23 },
+    });
+  };
+  try {
+    const messages = [{
+      role: "user",
+      content: "同事当众否定了我的方案，我很委屈，也不知道该怎么回应。",
+    }];
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        mode: "assessment",
+        context: {
+          conversationId: "canvas-handoff-conversation",
+          turnId: "canvas-handoff-turn-1",
+          contextVersion: 1,
+          recentMessages: messages,
+          compactedSummary: "较早片段：之前几次被否定时我也会卡住。",
+          archivedUserEvidence: [{
+            turnId: "canvas-handoff-archived-1",
+            content: "之前几次被否定时我也会卡住",
+          }],
+          compactedMessageCount: 2,
+          totalMessageCount: 3,
+          estimatedCharacters: 52,
+          semanticThread: {},
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.diagnostics.phase, "autonomous_closure_offer");
+    assert.equal(result.diagnostics.summaryAttempts, 0);
+    assert.equal(result.interaction.type, "closure_offer");
+    assert.deepEqual(result.interaction.unresolvedItems, ["身体信号尚未展开"]);
+    assert.deepEqual(result.interaction.actions, [
+      "clarify_unknowns",
+      "generate_canvas",
+      "continue_chat",
+      "generate_and_finish",
+    ]);
+    assert.match(result.reply, /身体信号尚未展开/);
+    assert.doesNotMatch(result.reply, /稳定的核心体验/);
+    assert.equal(result.traces[0].tool, "consultant_autonomy");
+    assert.equal(call, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("turns worksheet candidates into canvas codes only after formal theory selection", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.CONSULTANT_API_KEY;
+  process.env.CONSULTANT_API_KEY = "worksheet-handoff-key";
+  let call = 0;
+  globalThis.fetch = async (_input, init) => {
+    call += 1;
+    const body = JSON.parse(String(init?.body));
+    if (call === 1) {
+      assert.deepEqual(body.tool_choice, {
+        type: "function",
+        function: { name: "select_theory_codes" },
+      });
+      assert.equal(body.messages.some((message) =>
+        message.content?.includes("worksheet_completion_handoff_v1")), true);
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "worksheet-select-1",
+              type: "function",
+              function: {
+                name: "select_theory_codes",
+                arguments: JSON.stringify({
+                  decisions: [{
+                    clueId: "worksheet-evidence-1-3",
+                    decision: "select",
+                    code: "3.04.01",
+                    confidence: "high",
+                    rationale: "用户直接使用了烦躁这个情绪词",
+                  }],
+                }),
+              },
+            }],
+          },
+        }],
+        usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      });
+    }
+    assert.equal(call, 2);
+    assert.deepEqual(body.tool_choice, {
+      type: "function",
+      function: { name: "compose_emotion_summary" },
+    });
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: "worksheet-summary-1",
+            type: "function",
+            function: {
+              name: "compose_emotion_summary",
+              arguments: JSON.stringify({
+                context: { text: "正在谈论当下的烦躁", evidence: "我很烦躁" },
+                narrativeUnits: [
+                  {
+                    domain: "scene",
+                    text: "你正在谈论此刻的状态。",
+                    evidence: ["我很烦躁"],
+                    relatedCodes: [],
+                    certainty: "confirmed",
+                    relationToPrevious: "opens",
+                    linkEvidence: "",
+                    paragraph: 1,
+                  },
+                  {
+                    domain: "experience",
+                    text: "你直接提到自己很烦躁。",
+                    evidence: ["我很烦躁"],
+                    relatedCodes: ["3.04.01"],
+                    certainty: "confirmed",
+                    relationToPrevious: "parallel",
+                    linkEvidence: "",
+                    paragraph: 1,
+                  },
+                ],
+                changes: [],
+                unknowns: [],
+                note: "按现有证据整理",
+              }),
+            },
+          }],
+        },
+      }],
+      usage: { prompt_tokens: 14, completion_tokens: 7, total_tokens: 21 },
+    });
+  };
+  try {
+    const messages = [{ role: "user", content: "我很烦躁" }];
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        mode: "assessment",
+        turnNumber: 2,
+        sessionCommand: "checkpoint",
+        context: {
+          conversationId: "worksheet-handoff",
+          turnId: "worksheet-turn-2",
+          contextVersion: 2,
+          recentMessages: messages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: 1,
+          estimatedCharacters: 5,
+          semanticThread: {},
+        },
+        investigationWorksheet: {
+          schemaVersion: 1,
+          conversationId: "worksheet-handoff",
+          revision: 1,
+          sourceThroughTurnNumber: 1,
+          evidence: [{
+            id: "evidence-1",
+            turnId: "worksheet-turn-1",
+            turnNumber: 1,
+            quote: "我很烦躁",
+            kind: "new",
+            status: "active",
+            layers: ["3"],
+          }],
+          anchors: [],
+          candidates: [{ evidenceId: "evidence-1", layer: "3", code: "3.04.01", status: "candidate" }],
+          formalCodes: [],
+          lastUpdate: { turnId: "worksheet-turn-1", status: "model" },
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(call, 2);
+    assert.equal(result.canvas["3"][0].code, "3.04.01");
+    assert.equal(result.canvasPresentation.status, "ready");
+    assert.equal(result.canvasPresentation.coverage, 1);
+    assert.equal(result.diagnostics.worksheetAfter.formalCodeCount, 1);
+    assert.equal(result.traces[0].tool, "worksheet_completion_handoff");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.CONSULTANT_API_KEY;
+    else process.env.CONSULTANT_API_KEY = originalKey;
+  }
+});
+
+test("keeps the consultant free of a private working-note ledger", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  globalThis.fetch = async () => Response.json({
+    choices: [{ message: { role: "assistant", content: "烦躁和节奏被打乱已经很清楚，先停在这里看它怎样影响你。" } }],
+    usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+  });
+  try {
+    const userText = "对自己失望倒没有那么重，更多的是烦躁，被打乱节奏的烦躁";
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: userText }],
+        mode: "assessment",
+        context: {
+          conversationId: "working-notes-conversation",
+          turnId: "working-notes-turn-1",
+          contextVersion: 1,
+          recentMessages: [{ role: "user", content: userText }],
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: 1,
+          estimatedCharacters: userText.length,
+          semanticThread: {},
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal("internalUnderstanding" in result.conversationState, false);
+    assert.equal(result.conversationState.assessedLayers.length, 0);
+    assert.doesNotMatch(result.reply, /3\.04\.01|内部原话记录表/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("updates the independent worksheet with the shared radial theory", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.SUPERVISOR_API_KEY;
+  process.env.SUPERVISOR_API_KEY = "worksheet-test-key";
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.match(body.messages[0].content, /radial_evidence_graph/);
+    assert.match(body.messages[0].content, /另外五层/);
+    assert.equal(body.tools[0].function.name, "submit_worksheet_update");
+    assert.deepEqual(body.tool_choice, {
+      type: "function",
+      function: { name: "submit_worksheet_update" },
+    });
+    return Response.json({
+      model: "worksheet-model",
+      choices: [{
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: "worksheet-1",
+            type: "function",
+            function: {
+              name: "submit_worksheet_update",
+              arguments: JSON.stringify({
+                evidenceKind: "new",
+                anchorLayers: ["3"],
+                evidencedLayers: ["3"],
+                declinedLayers: [],
+                contradictedLayers: [],
+                candidateCodes: ["3.04.01"],
+                supersedeEvidenceIds: [],
+                rejectEvidenceIds: [],
+              }),
+            },
+          }],
+        },
+      }],
+      usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 },
+    });
+  };
+  try {
+    const response = await render("/api/worksheet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        conversationId: "worksheet-conversation",
+        turnId: "worksheet-turn-1",
+        turnNumber: 1,
+        userMessage: "我现在很烦躁",
+        worksheet: null,
+        canvas: { "1": [], "2": [], "3": [], "4": [], "5": [], "6": [] },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.degraded, false);
+    assert.equal(result.worksheet.evidence[0].quote, "我现在很烦躁");
+    assert.deepEqual(result.worksheet.evidence[0].layers, ["3"]);
+    assert.equal(result.worksheet.anchors[0].connections.length, 5);
+    assert.equal(result.worksheet.candidates[0].code, "3.04.01");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.SUPERVISOR_API_KEY;
+    else process.env.SUPERVISOR_API_KEY = originalKey;
+  }
+});
+
+test("treats a direct canvas request as a real checkpoint and codes from user evidence", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let call = 0;
+  globalThis.fetch = async (_input, init) => {
+    call += 1;
+    const body = JSON.parse(String(init?.body));
+    if (call === 1) {
+      assert.deepEqual(body.tool_choice, { type: "function", function: { name: "record_emotion_clues" } });
+      assert.equal(body.messages.some((message) => message.content?.includes("完整历史用户原话档案")), true);
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+          id: "direct-canvas-audit",
+          type: "function",
+          function: { name: "record_emotion_clues", arguments: JSON.stringify({
+            clues: [{
+              layer: "3",
+              observation: "持续烦躁",
+              searchTerms: ["烦躁"],
+              evidence: "我最近很烦躁",
+              certainty: "explicit",
+            }],
+            revisions: [],
+            note: "从原话记录表核对",
+          }) },
+        }] } }],
+        usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      });
+    }
+    if (call === 2) {
+      assert.deepEqual(body.tool_choice, { type: "function", function: { name: "select_theory_codes" } });
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+          id: "direct-canvas-select",
+          type: "function",
+          function: { name: "select_theory_codes", arguments: JSON.stringify({
+            selections: [{
+              clueId: "add-1-1",
+              code: "3.04.01",
+              confidence: "high",
+              rationale: "用户直接使用烦躁，符合手册定义",
+            }],
+            removals: [],
+            abstentions: [],
+          }) },
+        }] } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    }
+    assert.equal(call === 3 || call === 4, true);
+    assert.deepEqual(body.tool_choice, { type: "function", function: { name: "compose_emotion_summary" } });
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        id: "direct-canvas-summary",
+        type: "function",
+        function: { name: "compose_emotion_summary", arguments: JSON.stringify({
+          context: { text: "最近的状态", evidence: "我最近很烦躁" },
+          narrativeUnits: [{
+            domain: "experience",
+            text: "你最近明确感到烦躁。",
+            evidence: ["我最近很烦躁"],
+            relatedCodes: ["3.04.01"],
+            certainty: "confirmed",
+            inferenceLevel: "evidence",
+            relationToPrevious: "opens",
+            linkEvidence: "",
+            paragraph: 1,
+          }],
+          changes: [],
+          unknowns: [],
+          note: "按当前证据整理",
+        }) },
+      }] } }],
+      usage: { prompt_tokens: 14, completion_tokens: 7, total_tokens: 21 },
+    });
+  };
+  try {
+    const messages = [
+      { role: "user", content: "我最近很烦躁" },
+      { role: "assistant", content: "这份烦躁已经持续了一阵。" },
+      { role: "user", content: "调用画布" },
+    ];
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        mode: "assessment",
+        context: {
+          conversationId: "direct-canvas-conversation",
+          turnId: "direct-canvas-turn-2",
+          contextVersion: 2,
+          recentMessages: messages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: messages.length,
+          estimatedCharacters: 40,
+          semanticThread: {},
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.conversationIntent, "checkpoint");
+    assert.equal(result.canvas["3"][0].code, "3.04.01");
+    assert.equal(result.canvasPresentation.status, "ready");
+    assert.equal(result.sessionComplete, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("retries one provider codec 400 before surfacing a canvas failure", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let call = 0;
+  globalThis.fetch = async () => {
+    call += 1;
+    if (call === 1) {
+      return Response.json({ error: { message: "invoke model error: codec Extra data" } }, { status: 400 });
+    }
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "这份烦躁先从你能确认的地方继续。" } }],
+      usage: { prompt_tokens: 9, completion_tokens: 5, total_tokens: 14 },
+    });
+  };
+  try {
+    const messages = [{ role: "user", content: "我现在很烦躁" }];
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        mode: "assessment",
+        context: {
+          conversationId: "codec-retry-conversation",
+          turnId: "codec-retry-turn-1",
+          contextVersion: 1,
+          recentMessages: messages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: 1,
+          estimatedCharacters: 8,
+          semanticThread: {},
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(call, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("retries truncated forced-tool arguments without exposing provider details", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  const originalBaseUrl = process.env.DEEPSEEK_BASE_URL;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  process.env.DEEPSEEK_BASE_URL = "https://mock.deepseek.local";
+  const requests = [];
+
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    requests.push(body);
+    assert.deepEqual(body.tool_choice, {
+      type: "function",
+      function: { name: "record_emotion_clues" },
+    });
+    return Response.json({
+      choices: [{
+        finish_reason: "length",
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: `truncated-${requests.length}`,
+            type: "function",
+            function: {
+              name: "record_emotion_clues",
+              arguments: '{"clues":[{"layer":"3","observation":"烦躁"',
+            },
+          }],
+        },
+      }],
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "最近玩游戏时一直输，我很烦躁。" }],
+        canvas: { "1": [], "2": [], "3": [], "4": [], "5": [], "6": [] },
+        mode: "assessment",
+        sessionCommand: "checkpoint",
+        turnNumber: 1,
+      }),
+    });
+    assert.equal(response.status, 502);
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests.map((body) => body.max_tokens), [3200, 3200, 3600]);
+    assert.deepEqual(requests.map((body) => body.temperature), [0.65, 0.3, 0.1]);
+    assert.ok(requests[0].tools[0].function.description);
+    assert.equal(requests[1].tools[0].function.description, undefined);
+    assert.equal(requests[2].tools[0].function.description, undefined);
+    const result = await response.json();
+    assert.equal(result.code, "model_output_invalid");
+    assert.match(result.error, /没有完整生成/);
+    assert.doesNotMatch(result.error, /Unterminated|string|JSON|structured output/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+    if (originalBaseUrl === undefined) delete process.env.DEEPSEEK_BASE_URL;
+    else process.env.DEEPSEEK_BASE_URL = originalBaseUrl;
+  }
+});
+
+test("adds page actions when the consultant expresses closure without a tool call", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  let call = 0;
+  globalThis.fetch = async (_input, init) => {
+    call += 1;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.tool_choice, "auto");
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: "我觉得现在的理解已经足够稳了，不需要再追问。",
+        },
+      }],
+      usage: { prompt_tokens: 8, completion_tokens: 7, total_tokens: 15 },
+    });
+  };
+  try {
+    const messages = [{ role: "user", content: "这件事让我委屈，也不知道该怎么回应。" }];
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        mode: "assessment",
+        context: {
+          conversationId: "text-closure-conversation",
+          turnId: "text-closure-turn-1",
+          contextVersion: 1,
+          recentMessages: messages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: 1,
+          estimatedCharacters: 20,
+          semanticThread: {},
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.diagnostics.phase, "autonomous_closure_offer");
+    assert.equal(result.interaction.type, "closure_offer");
+    assert.deepEqual(result.interaction.actions, [
+      "generate_canvas",
+      "continue_chat",
+      "generate_and_finish",
+    ]);
+    assert.equal(result.convergenceReminder, true);
+    assert.equal(call, 1);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
@@ -1145,7 +1900,7 @@ test("treats topic refusal as a pivot while keeping explicit pause local", async
   }
 });
 
-test("routes a short confirmation through the autonomous consultant path", async () => {
+test("passes a short affirmative to the consultant without deterministic agreement routing", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -1198,8 +1953,7 @@ test("routes a short confirmation through the autonomous consultant path", async
     const result = await response.json();
     assert.equal(result.conversationState.formulationStatus, "testable");
     assert.equal(result.conversationState.centralPattern, "不确定时反复检查，希望重新找回确定感");
-    assert.equal(result.dialoguePlan.semanticThread.relation, "agreement");
-    assert.equal(result.conversationState.agenda.initiative, "assistant");
+    assert.notEqual(result.dialoguePlan.semanticThread.relation, "agreement");
     assert.doesNotMatch(result.reply, /那个理解就立住了|完全正确.*理解/);
     assert.match(result.reply, /最先被打断|暂时找回一点确定感/);
     assert.doesNotMatch(result.reply, /这一点已经确认|不再重新解释|下一步只看|尚未回答|用户此刻|进程往前|仍需确认/);
@@ -1214,7 +1968,7 @@ test("routes a short confirmation through the autonomous consultant path", async
   }
 });
 
-test("leaves the consultant's natural multi-act agreement response intact", async () => {
+test("cleans a mechanical agreement opening while preserving the consultant's next move", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -1276,7 +2030,9 @@ test("leaves the consultant's natural multi-act agreement response intact", asyn
     assert.equal(response.status, 200);
     const result = await response.json();
     assert.equal(modelCalls, 1);
-    assert.equal(result.reply, "好，我先按这个理解继续。\n\n当时具体发生了什么？");
+    assert.equal(result.reply, "我先按这个理解继续。\n\n当时具体发生了什么？");
+    assert.equal(result.styleDiagnostics.deterministicRepairUsed, true);
+    assert.equal(result.styleDiagnostics.rewriteCallCount, 0);
     assert.doesNotMatch(JSON.stringify(result.traces), /trajectory_guard|repetition_guard/);
   } finally {
     globalThis.fetch = originalFetch;
@@ -1285,7 +2041,7 @@ test("leaves the consultant's natural multi-act agreement response intact", asyn
   }
 });
 
-test("offers a new direction after consecutive agreement-only turns", async () => {
+test("does not let a short affirmative force a new direction", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -1343,7 +2099,7 @@ test("offers a new direction after consecutive agreement-only turns", async () =
             topic: "不确定时的反复检查",
             anchor: "反复检查让你暂时恢复了一点掌控感",
             respondsTo: "",
-            relation: "elaboration",
+            relation: "agreement",
             openLoop: "这种做法带来的代价",
             continuationGoal: "比较短期掌控感与它带来的现实代价",
             lastAssistantContribution: "反复检查让你暂时恢复了一点掌控感",
@@ -1372,10 +2128,11 @@ test("offers a new direction after consecutive agreement-only turns", async () =
     assert.equal(response.status, 200);
     const result = await response.json();
     assert.equal(modelCalls, 1);
-    assert.equal(result.dialoguePlan.move, "suggest");
-    assert.equal(result.dialoguePlan.questionPolicy, "optional");
-    assert.equal(result.dialoguePlan.trajectory.transition, "offer_direction");
-    assert.equal(result.conversationState.agenda.stagnationCount, 2);
+    assert.notEqual(result.dialoguePlan.move, "suggest");
+    assert.equal(result.dialoguePlan.trajectory.transition, "stay");
+    assert.equal(result.conversationState.semanticThread.relation, "elaboration");
+    assert.equal(result.conversationState.semanticThread.continuationGoal, "");
+    assert.equal(result.conversationState.agenda.stagnationCount, 1);
     assert.equal(result.conversationState.agenda.initiative, "assistant");
     assert.match(result.reply, /代价|减少检查/);
   } finally {
@@ -1385,89 +2142,21 @@ test("offers a new direction after consecutive agreement-only turns", async () =
   }
 });
 
-test("does not treat every brief affirmation as a formulation confirmation", async () => {
+test("uses one ordinary consultant call for a brief affirmative", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
   let modelCalls = 0;
   globalThis.fetch = async () => {
     modelCalls += 1;
-    if (modelCalls === 1) {
-      return Response.json({
-        choices: [{
-          message: {
-            role: "assistant",
-            content: null,
-            tool_calls: [{
-              id: "plain-affirmation-observer-1",
-              type: "function",
-              function: {
-                name: "record_emotion_clues",
-                arguments: JSON.stringify({
-                  clues: [],
-                  revisions: [],
-                  situationMap: {
-                    episodes: [],
-                    relation: "single",
-                    primaryEpisodeId: "",
-                    evidenceScope: "none",
-                    newEvidence: false,
-                  },
-                  calibration: {
-                    status: "none",
-                    acceptedClaims: [],
-                    rejectedClaims: [],
-                    evidence: "",
-                    targetPropositionId: "",
-                    referential: false,
-                  },
-                  dialogueState: {
-                    stage: "action",
-                    focus: "按自己的节奏完成计划",
-                    missing: "下一步愿意采取的回应",
-                    closureReadiness: "exploring",
-                    assessedLayers: ["4", "5"],
-                    unresolvedLayers: [],
-                    movement: "hold",
-                    userWantsToStop: false,
-                  },
-                  processSignals: {
-                    engagement: "open",
-                    boundaryScope: "none",
-                    declinedFocus: "",
-                    userAgency: "shared",
-                    responseBurden: "low",
-                    handoffToAssistant: false,
-                    correction: false,
-                    evidence: "",
-                  },
-                  formulation: {
-                    centralPattern: "按自己的节奏完成计划",
-                    innerTension: "",
-                    protectedValue: "自主节奏",
-                    alternative: "",
-                    confidence: "medium",
-                    confirmation: "untested",
-                    evidence: [],
-                  },
-                }),
-              },
-            }],
-          },
-        }],
-      });
-    }
-    if (modelCalls === 2) {
-      return Response.json({
-        choices: [{
-          message: {
-            role: "assistant",
-            content: "那就从已经做成的部分往下看。[[BUBBLE]]接下来最想先推进哪一步？",
-          },
-        }],
-      });
-    }
-    throw new Error("plain affirmation should use the normal dialogue path");
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: "你可以接着刚才的内容说，也可以先停留一下。",
+        },
+      }],
+    });
   };
 
   try {
@@ -1506,7 +2195,8 @@ test("does not treat every brief affirmation as a formulation confirmation", asy
     });
     assert.equal(response.status, 200);
     const result = await response.json();
-    assert.equal(modelCalls, 2);
+    assert.equal(modelCalls, 1);
+    assert.notEqual(result.conversationState.semanticThread.relation, "agreement");
     assert.notEqual(result.diagnostics.phase, "confirmation_transition");
     assert.doesNotMatch(result.reply, /这一点已经确认|下一步只看|尚未回答|用户此刻|进程往前|仍需确认/);
   } finally {
@@ -1516,13 +2206,151 @@ test("does not treat every brief affirmation as a formulation confirmation", asy
   }
 });
 
-test("keeps a quoted confirmation in the normal consultant context", async () => {
+test("context path leaves affirmative meaning to the consultant and neutralizes legacy agreement state", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  const modelRequests = [];
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    modelRequests.push(body);
+    if (body.messages?.some((message) =>
+      message.content?.includes("consultant_expression_rewrite_v1"),
+    )) {
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: "会议被打断后的烦躁还在，原来的节奏也没有顺回来。",
+          },
+        }],
+        usage: { prompt_tokens: 16, completion_tokens: 8, total_tokens: 24 },
+      });
+    }
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: "这句话放在刚才的对话里理解就可以。[[BUBBLE]]你愿意继续说哪部分都可以。",
+        },
+      }],
+      usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32 },
+    });
+  };
+
+  try {
+    for (const [index, affirmative] of ["是的", "好的", "对", "确定"].entries()) {
+      const messages = [
+        { role: "user", content: "会议反复被打断，我很烦躁。" },
+        { role: "assistant", content: "这种打断让你很难保持原来的节奏。" },
+        { role: "user", content: affirmative },
+      ];
+      const legacyThread = {
+        topic: "会议被打断",
+        anchor: "会议反复被打断",
+        respondsTo: "这种打断让你很难保持原来的节奏",
+        relation: "agreement",
+        openLoop: "",
+        continuationGoal: "发展旧观点并推进到新的六层信息",
+        lastAssistantContribution: "这种打断让你很难保持原来的节奏",
+      };
+      const response = await render("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          messages,
+          context: {
+            conversationId: `affirmative-${index}`,
+            turnId: `turn-${index}`,
+            contextVersion: 3,
+            recentMessages: messages,
+            compactedSummary: "",
+            archivedUserEvidence: [],
+            compactedMessageCount: 0,
+            totalMessageCount: messages.length,
+            estimatedCharacters: messages.reduce((total, item) => total + item.content.length, 0),
+            semanticThread: legacyThread,
+            budgetProfile: "normal",
+          },
+          mode: "assessment",
+          conversationState: {
+            stage: "experience",
+            focus: "会议被打断后的体验",
+            missing: "",
+            closureReadiness: "exploring",
+            assessedLayers: ["3"],
+            unresolvedLayers: [],
+            updateHistory: [1],
+            converged: false,
+            engagement: "open",
+            boundaryScope: "none",
+            declinedFocus: "",
+            userAgency: "shared",
+            lastMove: "hypothesize",
+            consecutiveQuestions: 1,
+            formulationStatus: "testable",
+            centralPattern: "打断影响了原来的节奏",
+            pendingHypothesis: "打断影响了原来的节奏",
+            awaitingConfirmation: true,
+            lastAssistantProposition: {
+              id: "prop_interruption",
+              text: "打断影响了原来的节奏",
+              move: "hypothesize",
+              status: "pending",
+            },
+            semanticThread: legacyThread,
+          },
+        }),
+      });
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(result.diagnostics.phase, "autonomous_consultant");
+      assert.equal(result.conversationState.semanticThread.relation, "elaboration");
+      assert.equal(result.conversationState.semanticThread.respondsTo, "");
+      assert.equal(result.conversationState.semanticThread.continuationGoal, "");
+      assert.equal(result.conversationState.lastAssistantProposition.status, "pending");
+      assert.equal(result.conversationState.pendingHypothesis, "打断影响了原来的节奏");
+      assert.equal(result.conversationState.consecutiveQuestions, 0);
+      assert.equal(result.conversationState.awaitingResponse, false);
+    }
+    assert.equal(modelRequests.length, 4);
+    for (const request of modelRequests) {
+      const modelContext = JSON.stringify(request.messages);
+      assert.doesNotMatch(modelContext, /"relation":"agreement"|发展旧观点|关闭这个确认点|简短确认/);
+      assert.doesNotMatch(modelContext, /consultant_expression_rewrite_v1/);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalKey;
+  }
+});
+
+test("does not convert quoted praise into a deterministic confirmation transition", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
   let modelCalls = 0;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (_input, init) => {
     modelCalls += 1;
+    const body = JSON.parse(String(init?.body));
+    const regeneration = body.messages?.some((message) =>
+      message.content?.includes("consultant_expression_rewrite_v1"),
+    );
+    if (regeneration) {
+      const prompt = body.messages.map((message) => message.content || "").join("\n");
+      assert.match(prompt, /作品还没完成/);
+      assert.match(prompt, /说的好准/);
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: "这种预先判定，会让作品还没成形就先背上结果。它已经在影响你继续做下去时的状态。",
+          },
+        }],
+        usage: { prompt_tokens: 24, completion_tokens: 12, total_tokens: 36 },
+      });
+    }
     return Response.json({
       choices: [{
         message: {
@@ -1574,12 +2402,13 @@ test("keeps a quoted confirmation in the normal consultant context", async () =>
     const result = await response.json();
     assert.equal(result.conversationState.centralPattern, "作品完成前会预设失败");
     assert.equal(result.conversationState.resolvedFocus, "");
-    assert.equal(result.conversationState.pendingHypothesis, "");
-    assert.equal(result.conversationState.awaitingResponse, true);
+    assert.notEqual(result.conversationState.semanticThread.relation, "agreement");
     assert.equal(result.dialoguePlan.responseContract.somaticProbeAllowed, false);
     assert.doesNotMatch(result.reply, /作品(?:没有|不会有).*价值|作品不会满意|心口|发紧|身体/);
     assert.equal(result.diagnostics.phase, "complete");
     assert.equal(modelCalls, 1);
+    assert.equal(result.styleDiagnostics.regenerationUsed, false);
+    assert.equal(result.styleDiagnostics.technicalFallbackUsed, false);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
@@ -1587,7 +2416,7 @@ test("keeps a quoted confirmation in the normal consultant context", async () =>
   }
 });
 
-test("keeps dui-a on the semantic thread after connect without opening a confirmation loop", async () => {
+test("does not turn a later affirmative into agreement-driven agenda control", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -1726,16 +2555,10 @@ test("keeps dui-a on the semantic thread after connect without opening a confirm
     });
     assert.equal(secondResponse.status, 200);
     const second = await secondResponse.json();
-    assert.equal(second.conversationState.semanticThread.relation, "agreement");
-    assert.match(second.conversationState.semanticThread.respondsTo, /作品有没有意义/);
-    assert.equal(second.dialoguePlan.move, "organize");
-    assert.equal(second.dialoguePlan.trajectory.transition, "organize");
-    assert.equal(second.dialoguePlan.questionPolicy, "no_question");
-    assert.equal(second.conversationState.agenda.initiative, "assistant");
-    assert.equal(second.conversationState.awaitingConfirmation, false);
-    assert.equal(second.conversationState.lastAssistantProposition, null);
+    assert.notEqual(second.conversationState.semanticThread.relation, "agreement");
+    assert.equal(second.dialoguePlan.trajectory.transition, "stay");
+    assert.notEqual(second.conversationState.lastAssistantProposition?.status, "confirmed");
     assert.doesNotMatch(second.reply, /作品有没有意义.*创造价值|早就清楚|终于被说出来/);
-    assert.doesNotMatch(second.reply, /[？?]/);
     assert.equal(modelCalls, 3);
   } finally {
     globalThis.fetch = originalFetch;
@@ -2113,12 +2936,13 @@ test("allows the consultant to combine multiple natural speech acts", async () =
     assert.equal(observerResult.observation.situationMap.episodes.length, 2);
     assert.equal(observerResult.observation.situationMap.relation, "sequence");
     assert.equal(observerResult.dialoguePlan.responseContract.multiSituation, true);
-    assert.match(observerResult.dialogueInstructions, /比较、区分、连接或优先级选择/);
+    assert.match(observerResult.dialogueInstructions, /"multiSituation":true/);
+    assert.match(observerResult.dialogueInstructions, /"worksheetCreatesAgenda":false/);
     return Response.json({
       choices: [{
         message: {
           role: "assistant",
-          content: "我看见你白天开会时很烦。[[BUBBLE]]我理解你回家处理家里的事又觉得很累。",
+          content: "白天开会时的烦和回家后的累，是两段不同的体验。[[BUBBLE]]先从你现在更在意的那一段说起。",
         },
       }],
     });
@@ -2138,7 +2962,8 @@ test("allows the consultant to combine multiple natural speech acts", async () =
     });
     assert.equal(response.status, 200);
     const result = await response.json();
-    assert.match(result.reply, /我看见|我理解/);
+    assert.match(result.reply, /白天开会时的烦/);
+    assert.match(result.reply, /回家后的累/);
     assert.doesNotMatch(result.reply, /几个情境先分开看/);
     assert.doesNotMatch(JSON.stringify(result.traces), /dialogue_style_guard/);
     assert.equal(modelCalls, 2);
@@ -2234,7 +3059,9 @@ test("keeps accepted and rejected parts separate when the user corrects a formul
     assert.equal(observerResult.observation.formulation.centralPattern, "花了之后看不到回报");
     assert.equal(observerResult.observation.formulation.confirmation, "partial");
     assert.equal(observerResult.dialoguePlan.move, "clarify");
-    assert.match(observerResult.dialogueInstructions, /不得把两边都说成用户承认了/);
+    assert.ok(observerResult.dialoguePlan.constraintCodes.includes("discard_rejected_claim"));
+    assert.match(observerResult.dialogueInstructions, /"calibration"/);
+    assert.match(observerResult.dialogueInstructions, /"corrected"/);
     return Response.json({
       choices: [{ message: { role: "assistant", content: "该不该花这一层撤回。[[BUBBLE]]现在只保留投入后看不到回报的担心。[[BUBBLE]]比如心口发紧，或者别的什么？" } }],
     });
@@ -2489,7 +3316,9 @@ test("does not re-register historical evidence when the user says a focus was al
     assert.equal(observerResult.evidencePolicy.ignoredOutOfScopeEvidence, 1);
     assert.equal(observerResult.clues.length, 0);
     assert.equal(observerResult.observation.calibration.status, "already_answered");
-    assert.match(observerResult.dialogueInstructions, /禁止复述答案、重新确认或换词追问/);
+    assert.ok(observerResult.dialoguePlan.constraintCodes.includes("no_resolved_focus_repetition"));
+    assert.ok(observerResult.dialoguePlan.constraintCodes.includes("no_last_question_rephrase"));
+    assert.match(observerResult.dialogueInstructions, /"already_answered"/);
     return Response.json({
       choices: [{ message: { role: "assistant", content: "这个焦点已经回答过，接下来换到尚未处理的部分。" } }],
     });
@@ -2598,9 +3427,9 @@ test("keeps model access server-side and exposes bounded canvas tools", async ()
   assert.match(route, /psychological-formulation-v3/);
   assert.match(route, /narrativeUnits/);
   assert.match(route, /user_confirmed_cause/);
-  assert.match(route, /propose_user_preference/);
+  assert.doesNotMatch(route, /propose_user_preference/);
   assert.match(route, /dialogueState/);
-  assert.match(route, /\[\[BUBBLE\]\]/);
+  assert.match(route, /BUBBLE/);
   assert.match(route, /closureReadiness/);
   assert.match(route, /assessedLayers/);
   assert.match(route, /unresolvedLayers/);
@@ -2707,7 +3536,7 @@ test("ships the complete theory-backed emotion ontology", async () => {
 
 test("keeps isolated local conversation threads and supports phone chat view", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /moodlens-local-workspace-v5/);
+  assert.match(page, /moodlens-local-workspace-v11/);
   assert.match(page, /conversationWorkspaceRef/);
   assert.match(page, /activeConversationId/);
   assert.match(page, /createNewConversation/);
@@ -2721,14 +3550,25 @@ test("keeps isolated local conversation threads and supports phone chat view", a
   assert.match(page, /replyMessages/);
   assert.match(page, /closureOffer/);
   assert.match(page, /生成当前完整描述/);
-  assert.match(page, /整理并结束/);
+  assert.match(page, /整理画布，结束对话/);
+  assert.match(page, /整理画布，继续对话/);
+  assert.match(page, /canvasMessageEmblem/);
+  assert.match(page, /补充未确认部分/);
+  assert.match(page, /CanvasChatSnapshot/);
+  assert.match(page, /canvasSnapshot/);
+  assert.match(page, /message\.kind !== "canvas"/);
   assert.match(page, /当前话题已经稳定，可以整理、继续或结束/);
-  assert.match(page, /runtimeTurnNumber = nextMessages\.filter/);
+  assert.match(page, /runtimeTurnNumber = contextMessages\.filter/);
   assert.doesNotMatch(page, /六个信息域均已评估，最近的数据更新已经收敛/);
   assert.match(page, /更新趋势/);
   assert.match(page, /模型服务暂时不可用/);
   assert.match(page, /本轮处理未完成/);
   assert.match(page, /showConvergenceActions/);
+  assert.ok(
+    page.indexOf("!sessionComplete && showConvergenceActions") < page.indexOf("<div ref={messageEndRef}"),
+    "closure controls should render before the scroll anchor inside the message list",
+  );
+  assert.match(page, /\[messages, isSending, showConvergenceActions, consultantInteraction\]/);
   assert.doesNotMatch(page, /请检查本地 API 配置后重试/);
 });
 
@@ -2747,10 +3587,17 @@ test("builds per-thread context packets instead of using the old fixed API trunc
   assert.match(contextManager, /resolveSemanticThread/);
   assert.match(contextManager, /semanticThread/);
   assert.match(contextManager, /fullHistoryLimits/);
+  assert.match(contextManager, /archivedUserEvidence: 120/);
+  assert.match(contextManager, /archivedEvidenceCharacters: 30_000/);
+  assert.match(route, /fullHistoryEvidencePrompt/);
+  assert.match(route, /investigationWorksheetPrompt/);
+  assert.doesNotMatch(route, /internalUnderstandingPrompt/);
   assert.match(agendaManager, /updateConversationAgenda/);
   assert.match(agendaManager, /decideAgendaTransition/);
   assert.match(agendaManager, /offer_direction/);
   assert.match(page, /buildConversationContextPacket/);
+  assert.match(page, /updateInvestigationWorksheetViaApi/);
+  assert.match(page, /nextTurn % 2 === 0/);
   assert.match(page, /contextVersion/);
   assert.match(route, /sanitizeConversationContextPacket/);
   assert.match(route, /contextPrelude/);
@@ -3041,7 +3888,7 @@ test("reconciles earlier canvas codes when the user corrects the interpretation"
       choices: [{
         message: {
           role: "assistant",
-          content: "这更接近愤怒，不是担心。你想让谁知道？你现在最想让对方知道什么？",
+          content: "你明确纠正了此前的判断，当前体验是强烈的愤怒。[[BUBBLE]]先前对担心的理解已经撤回。",
         },
       }],
     });
@@ -3070,9 +3917,8 @@ test("reconciles earlier canvas codes when the user corrects the interpretation"
     assert.deepEqual(result.canvas["3"].map((item) => item.code), ["3.04.04"]);
     assert.match(result.traces[2].label, /理论对照更新/);
     assert.deepEqual(result.replyMessages, [
-      "这更接近愤怒，不是担心。",
-      "你想让谁知道？",
-      "你现在最想让对方知道什么？",
+      "你明确纠正了此前的判断，当前体验是强烈的愤怒。",
+      "先前对担心的理解已经撤回。",
     ]);
     assert.equal(result.conversationState.stage, "experience");
     assert.equal(result.sessionComplete, false);
@@ -3405,6 +4251,9 @@ test("composes checkpoint summaries with the fixed scene-grounded reflection pro
     assert.doesNotMatch(result.reply, /身体没有|没有身体反应/);
     assert.equal(result.summary.narrativeUnits.length, 5);
     assert.equal(result.sessionComplete, false);
+    assert.equal(result.canvasPresentation.status, "ready");
+    assert.equal(result.canvasPresentation.coverage, 4);
+    assert.equal(result.interaction.type, "canvas_review");
     assert.equal(result.traces.at(-1).tool, "compose_emotion_summary");
     assert.equal(call, 2);
   } finally {
@@ -3918,17 +4767,20 @@ test("stops after two unsafe summary attempts and returns a grounded fallback", 
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         messages: [
-          { role: "user", content: "明天要做项目汇报，我一直担心结果。" },
+          {
+            role: "user",
+            content: "明天要做项目汇报。我肩膀一直绷着，心里很烦躁。我觉得自己的意见没有被认真对待；我希望能被完整听完，也想守住基本的尊重。下一次我准备直接说，请先让我把这句话讲完。",
+          },
           { role: "assistant", content: "这份担心还在。" },
           { role: "user", content: "我不想继续聊了" },
         ],
         canvas: {
-          "1": [],
-          "2": [],
-          "3": [{ code: "3.05.02", evidence: "一直担心结果", source: "user" }],
-          "4": [],
-          "5": [],
-          "6": [],
+          "1": [{ code: "1.01.02", evidence: "心里很烦躁", source: "user" }],
+          "2": [{ code: "2.02.01", evidence: "我肩膀一直绷着", source: "user" }],
+          "3": [{ code: "3.04.01", evidence: "心里很烦躁", source: "user" }],
+          "4": [{ code: "4.05.03", evidence: "意见没有被认真对待", source: "user" }],
+          "5": [{ code: "5.04.00", evidence: "希望能被完整听完", source: "user" }],
+          "6": [{ code: "6.03.02", evidence: "请先让我把这句话讲完", source: "user" }],
         },
         mode: "assessment",
         turnNumber: 4,
@@ -3944,6 +4796,11 @@ test("stops after two unsafe summary attempts and returns a grounded fallback", 
     assert.equal(result.traces.filter((trace) => trace.label === "完整描述未通过证据校验").length, 2);
     assert.equal(result.traces.at(-1).tool, "summary_fallback");
     assert.doesNotMatch(result.reply, /童年创伤/);
+    assert.match(result.reply, /肩膀一直绷着/);
+    assert.match(result.reply, /意见没有被认真对待/);
+    assert.match(result.reply, /希望能被完整听完/);
+    assert.match(result.reply, /请先让我把这句话讲完/);
+    assert.equal(result.coverage, 6);
     assert.equal(call, 3);
   } finally {
     globalThis.fetch = originalFetch;
@@ -3996,6 +4853,45 @@ test("does not end with unvalidated free text when the model skips the summary p
       });
     }
 
+    if (call === 2) {
+      assert.deepEqual(body.tool_choice, {
+        type: "function",
+        function: { name: "record_emotion_clues" },
+      });
+      assert.equal(body.messages.some((message) =>
+        message.content?.includes("第一次完整历史审计返回了零条线索") &&
+        message.content?.includes("明天要向项目组做汇报，我现在心里悬着"),
+      ), true);
+      return Response.json({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "free-text-audit-recovery-1",
+              type: "function",
+              function: {
+                name: "record_emotion_clues",
+                arguments: JSON.stringify({
+                  clues: [],
+                  revisions: [],
+                  dialogueState: {
+                    stage: "closure",
+                    focus: "结束前核对",
+                    missing: "",
+                    closureReadiness: "ready",
+                    movement: "hold",
+                    userWantsToStop: true,
+                  },
+                  note: "聚焦复核后仍没有可安全落码的线索",
+                }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
     assert.deepEqual(body.tool_choice, {
       type: "function",
       function: { name: "compose_emotion_summary" },
@@ -4030,10 +4926,14 @@ test("does not end with unvalidated free text when the model skips the summary p
     assert.equal(result.summaryProtocol, "psychological-formulation-v3-fallback");
     assert.equal(result.sessionComplete, true);
     assert.equal(result.diagnostics.summaryAttempts, 2);
+    assert.equal(result.diagnostics.auditCalls, 2);
+    assert.equal(result.diagnostics.completionAuditRecoveryUsed, true);
+    assert.equal(result.canvasPresentation.status, "empty");
+    assert.equal(result.interaction.type, "canvas_recovery");
     assert.equal(result.traces.filter((trace) => trace.tool === "summary_protocol_guard").length, 2);
     assert.doesNotMatch(result.reply, /没有证据结构/);
     assert.match(result.reply, /明天要向项目组做汇报/);
-    assert.equal(call, 3);
+    assert.equal(call, 4);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;

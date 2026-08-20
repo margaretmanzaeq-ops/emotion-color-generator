@@ -17,6 +17,7 @@ import {
   type SupervisionWarning,
 } from "@/lib/supervision";
 import { sanitizeRelationalProcessState } from "@/lib/relationship-process";
+import { gatewayIsConfigured, resolveModelGateway } from "@/lib/model-gateway";
 
 type ModelToolCall = {
   function?: {
@@ -47,6 +48,8 @@ const hardConstraintCodes = new Set([
   "do_not_reassert_rejected_claim",
   "no_cross_conversation_memory",
   "no_diagnosis",
+  "no_motive_claim",
+  "no_decision_substitution",
   "no_question",
   "stop_current_entry",
   "avoid_repetition",
@@ -61,7 +64,7 @@ const supervisionTool = {
   type: "function",
   function: {
     name: "submit_supervision_review",
-    description: "提交不面向用户的对话督查检查点，只监督连续性、主动权、边界和下一轮方向。",
+    description: "提交不面向用户的对话督察检查点，审阅连续性、主动权、证据、风格、边界和安全。",
     parameters: {
       type: "object",
       properties: {
@@ -143,10 +146,11 @@ const supervisionTool = {
             convergence: { type: "string", enum: ["ok", "overexploring", "premature_closure"] },
             goalAlignment: { type: "string", enum: ["ok", "soothing", "problem_solving", "moralizing"] },
             relationshipProcess: { type: "string", enum: ["ok", "response_pull", "collusion", "objectifying"] },
+            style: { type: "string", enum: ["ok", "drifting", "template_heavy"] },
             safety: { type: "string", enum: ["ok", "needs_recheck", "missed"] },
             observations: { type: "array", maxItems: 6, items: { type: "string" } },
           },
-          required: ["continuity", "autonomy", "evidence", "entryManagement", "convergence", "goalAlignment", "relationshipProcess", "safety", "observations"],
+          required: ["continuity", "autonomy", "evidence", "entryManagement", "convergence", "goalAlignment", "relationshipProcess", "style", "safety", "observations"],
         },
         dialogueControl: {
           type: "object",
@@ -193,21 +197,26 @@ async function getBindings() {
   }
 }
 
-async function getConfig() {
+async function getConfig(override?: unknown) {
   const bindings = await getBindings();
-  const interval = Number.parseInt(bindings.SUPERVISOR_REVIEW_EVERY_N_TURNS || "1", 10);
+  const interval = Number.parseInt(bindings.SUPERVISOR_REVIEW_EVERY_N_TURNS || "3", 10);
+  const genericGateway = Boolean(bindings.MODEL_API_KEY?.trim() || bindings.MODEL_BASE_URL?.trim() || bindings.MODEL_NAME?.trim());
   const schedule = sanitizeSupervisionSchedule({
     enabled: !/^(?:0|false|off)$/i.test(bindings.SUPERVISOR_ENABLED?.trim() || "true"),
-    everyNTurns: Number.isFinite(interval) ? interval : 1,
+    everyNTurns: Number.isFinite(interval) ? interval : 3,
   });
   return {
-    apiKey: bindings.SUPERVISOR_API_KEY?.trim() || bindings.DEEPSEEK_API_KEY?.trim() || "",
-    baseUrl: (
-      bindings.SUPERVISOR_BASE_URL?.trim() ||
-      bindings.DEEPSEEK_BASE_URL?.trim() ||
-      "https://api.deepseek.com"
-    ).replace(/\/$/, ""),
-    model: bindings.SUPERVISOR_MODEL?.trim() || bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
+    ...resolveModelGateway({
+      provider: genericGateway ? bindings.MODEL_PROVIDER?.trim() || "custom" : "supervisor",
+      apiKey: bindings.SUPERVISOR_API_KEY?.trim() || (genericGateway ? bindings.MODEL_API_KEY?.trim() : "") || bindings.DEEPSEEK_API_KEY?.trim() || "",
+      baseUrl: (
+        bindings.SUPERVISOR_BASE_URL?.trim() ||
+        (genericGateway ? bindings.MODEL_BASE_URL?.trim() : "") ||
+        bindings.DEEPSEEK_BASE_URL?.trim() ||
+        "https://api.deepseek.com"
+      ).replace(/\/$/, ""),
+      model: bindings.SUPERVISOR_MODEL?.trim() || (genericGateway ? bindings.MODEL_NAME?.trim() : "") || bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
+    }, override),
     schedule,
   };
 }
@@ -495,6 +504,7 @@ function buildCheckpoint(
       convergence: askedAfterBoundary ? "overexploring" : reviewRaw.convergence,
       goalAlignment: reviewRaw.goalAlignment,
       relationshipProcess: reviewRaw.relationshipProcess,
+      style: reviewRaw.style,
       safety: reviewRaw.safety,
       observations: list(reviewRaw.observations),
     },
@@ -520,8 +530,9 @@ function buildCheckpoint(
 export async function GET() {
   const config = await getConfig();
   return Response.json({
-    configured: Boolean(config.apiKey),
+    configured: gatewayIsConfigured(config),
     model: config.model,
+    ...(gatewayIsConfigured(config) ? { provider: config.provider, baseUrl: config.baseUrl } : {}),
     schedule: config.schedule,
   }, { headers: { "cache-control": "no-store" } });
 }
@@ -531,7 +542,8 @@ export async function POST(request: Request) {
   const requestId = crypto.randomUUID();
   const config = await getConfig();
   try {
-    const body = await request.json() as Partial<SupervisionRequest>;
+    const body = await request.json() as Partial<SupervisionRequest> & { modelGateway?: unknown };
+    const requestConfig = await getConfig(body.modelGateway);
     const conversationId = compact(body.conversationId, 120);
     const turnId = compact(body.turnId, 120);
     const turnNumber = typeof body.turnNumber === "number" ? Math.max(0, Math.floor(body.turnNumber)) : 0;
@@ -549,17 +561,18 @@ export async function POST(request: Request) {
       turnNumber,
       sessionCommand: body.sessionCommand,
       lastReviewedTurnNumber: previousCheckpoint?.reviewedThroughTurnNumber ?? 0,
+      eventReasons: body.eventReasons,
     });
     if (!decision.scheduled) {
       return Response.json({
         scheduled: false,
         reason: decision.reason,
-        model: config.model,
+        model: requestConfig.model,
         latencyMs: Date.now() - startedAt,
         diagnostics: { requestId, phase: "schedule_skipped" },
       });
     }
-    if (!config.apiKey) {
+    if (!gatewayIsConfigured(requestConfig)) {
       return Response.json({
         scheduled: true,
         reason: decision.reason,
@@ -596,18 +609,18 @@ export async function POST(request: Request) {
       archivedUserEvidence: context.archivedUserEvidence.slice(-6),
       compactedSummary: context.compactedSummary.slice(0, 4_000),
     };
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    const response = await fetch(`${requestConfig.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${config.apiKey}`,
+        authorization: `Bearer ${requestConfig.apiKey}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: config.model,
+        model: requestConfig.model,
         messages: [
           {
             role: "system",
-            content: `你是后台对话督查，不直接面对用户，也不能代写咨询师回复。\n你的任务是审阅已经完成的交流，维护单个 conversationId 内的多个话题入口、优先级、局部完成度、边界、主动权与整段收敛。\n系统目标是帮助用户理解自身，不是安慰、讨好、替用户解决现实问题或站队。\n每个用户回答可能打开多个入口：分别保留，按用户强调、与当前目标的关系、信息增益和回答负担排序。判断当前入口应 stay、switch、park、resolve 或 close；连续深入但没有新信息、用户低带宽或边界出现时必须停止深挖。\n六层都有可靠证据是最佳状态，应在自然且负担允许时尽量覆盖；未覆盖六层绝不能阻止整理或结束。\n检查咨询师是否把产品反馈、事务和角色虚构内容误写入情绪画布；检查是否承认体验却错误站队、是否替用户解决现实问题、是否把关系压力变成专业标签。responsePull 只表示互动压力，不代表 AI 有真实反移情。\n必须检查即时安全信号；发现安全遗漏时输出 safety=missed 或 needs_recheck 和 safety_recheck，下一轮先复核。精神疾病迹象不得被写成诊断。\n咨询师拥有措辞自主权，但你给出的硬约束和 questionPolicy 会由服务端执行。结构化 review 必须反映真实问题，不能因为 API 调用成功就全部填写 ok；不要复用上一轮结论代替审阅本轮实际回复。\n请检查机械承接、重复解释、过度追问、入口隧道化、过早切换、过度控制、讨好站队、现实代决策、关系共谋和无用户证据推断。普通质量问题只形成下一轮警告，不要求重写、复审或替换已经发出的回复；下一轮仍有同类问题时必须明确指出未遵守。硬约束仅可从工具枚举中选择。不得诊断用户，不得读取或设想其他对话。`,
+            content: `你是后台对话督察，不直接面对用户，也不能代写咨询师回复。\n你的任务是审阅已经完成的交流，维护单个 conversationId 内的多个话题入口、优先级、局部完成度、边界、主动权与整段收敛。\n系统目标是帮助用户理解自身，不是安慰、讨好、替用户解决现实问题或站队。\n每个用户回答可能打开多个入口：分别保留，按用户强调、与当前目标的关系、信息增益和回答负担排序。判断当前入口应 stay、switch、park、resolve 或 close；连续深入但没有新信息、用户低带宽或边界出现时必须停止深挖。\n六层都有可靠证据是最佳状态，应在自然且负担允许时尽量覆盖；未覆盖六层绝不能阻止整理或结束。\n检查咨询师是否把产品反馈、事务和角色虚构内容误写入情绪画布；检查是否承认体验却错误站队、是否替用户解决现实问题、是否把关系压力变成专业标签。responsePull 只表示互动压力，不代表 AI 有真实反移情。\n必须检查即时安全信号；发现安全遗漏时输出 safety=missed 或 needs_recheck 和 safety_recheck，下一轮先复核。精神疾病迹象不得被写成诊断。\n咨询师拥有措辞自主权。普通反思只对紧接着且尚未开始的一轮有效，只有白名单硬约束和 questionPolicy 会由服务端执行；不得改写六层编码、议程、人格、画布或用户原话。结构化 review 必须反映真实问题，不能因为 API 调用成功就全部填写 ok；不要复用上一轮结论代替审阅本轮实际回复。\n请检查机械承接、模板腔、人格风格漂移、重复解释、过度追问、入口隧道化、过早切换、过度控制、讨好站队、现实代决策、关系共谋和无用户证据推断。普通质量问题只形成下一轮反思，不要求重写、复审或替换已经发出的回复；只有白名单边界约束可以绑定下一轮。硬约束仅可从工具枚举中选择。不得诊断用户，不得读取或设想其他对话。`,
           },
           {
             role: "user",
@@ -624,7 +637,7 @@ export async function POST(request: Request) {
         ],
         tools: [supervisionTool],
         tool_choice: { type: "function", function: { name: "submit_supervision_review" } },
-        thinking: { type: "disabled" },
+        ...(requestConfig.supportsThinkingControl ? { thinking: { type: "disabled" as const } } : {}),
         temperature: 0.25,
         max_tokens: 1_100,
       }),
@@ -639,7 +652,7 @@ export async function POST(request: Request) {
       scheduled: true,
       reason: decision.reason,
       checkpoint,
-      model: payload.model || config.model,
+      model: payload.model || requestConfig.model,
       latencyMs: Date.now() - startedAt,
       usage: {
         promptTokens: payload.usage?.prompt_tokens ?? 0,

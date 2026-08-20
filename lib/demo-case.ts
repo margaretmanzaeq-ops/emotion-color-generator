@@ -1,0 +1,41 @@
+export const builtInDemoCase = {
+  id: "portfolio-demo-01",
+  title: "反复检查消息后的消耗",
+  disclosure: "内置只读案例，不调用模型，不代表实时回复",
+  conversation: [
+    { turn: 1, role: "user", text: "我发完一条工作消息后，总会反复打开看有没有说错。" },
+    { turn: 1, role: "consultant", text: "你已经把消息发出去了，但注意力还留在那条消息上。反复查看似乎能短暂确认没有出错，也让这件事一直没有真正结束。最近一次查看时，你最担心发生什么？", worksheetRead: false },
+    { turn: 2, role: "user", text: "怕别人觉得我不专业。每看一次会松一点，但很快又紧张，肩膀也一直绷着。" },
+    { turn: 2, role: "consultant", text: "这里不只是担心一个错字。你在意的是别人会不会据此否定你的专业性，所以每次确认只能带来很短的放松。肩膀一直绷着，也说明这件事在身体上还没有过去。", worksheetRead: true },
+    { turn: 3, role: "user", text: "对。我其实想停下来做下一件事，但又忍不住点回去。" },
+    { turn: 3, role: "consultant", text: "你想把注意力还给下一件事，实际动作却又回到消息上。这个拉扯已经足够清楚，可以先整理成画布，也可以继续看看什么会让你更放心地停下来。", worksheetRead: false },
+  ],
+  worksheetVersions: [
+    { version: 1, afterTurn: 1, confirmed: ["情景：工作消息已经发出", "回应：反复打开消息"], open: ["查看时担心的具体后果", "身体反应与需要"] },
+    { version: 2, afterTurn: 2, confirmed: ["意义：担心被认为不专业", "体验：短暂放松后再次紧张", "身体：肩膀持续绷紧"], open: ["用户希望保护或恢复的条件"] },
+    { version: 3, afterTurn: 3, confirmed: ["需要：把注意力转回下一件事", "行动关系：想停止查看，实际仍点回消息"], open: [] },
+  ],
+  supervisor: {
+    reviewedAfterTurn: 3,
+    scope: "advisory",
+    decision: "allow",
+    evidenceQuotes: ["每看一次会松一点，但很快又紧张", "想停下来做下一件事"],
+    reflection: "证据链连续，咨询师保留了用户选择；可以提出整理入口，不需要为覆盖六层继续追问。",
+  },
+  traces: [
+    { turn: 1, agent: "worksheet", event: "evidence_upsert", result: "工作表 v1" },
+    { turn: 2, agent: "consultant", event: "worksheet_read", result: "读取 v2，作为背景而非议程" },
+    { turn: 2, agent: "worksheet", event: "evidence_upsert", result: "工作表 v2" },
+    { turn: 3, agent: "worksheet", event: "evidence_upsert", result: "工作表 v3" },
+    { turn: 3, agent: "supervisor", event: "scheduled_review", result: "advisory / allow" },
+    { turn: 3, agent: "completion", event: "canvas_toolchain", result: "5 层、6 条可修正记录" },
+  ],
+  canvas: [
+    { layer: "1", layerName: "整体状态", code: "1.02.03", label: "警觉消耗", confidence: "高", evidence: "很快又紧张", theory: "持续警觉与能量消耗共同构成当前整体基调。", rationale: "用户描述了重复出现的紧张及对后续任务的挤占。" },
+    { layer: "2", layerName: "身体与冲动", code: "2.01.04", label: "肩部绷紧", confidence: "高", evidence: "肩膀也一直绷着", theory: "可直接观察或感知的身体紧张信号。", rationale: "直接保留用户的身体描述，不由身体信号反推其他层。" },
+    { layer: "3", layerName: "具体情绪", code: "3.04.02", label: "担心", confidence: "高", evidence: "怕别人觉得我不专业", theory: "面向可能负面结果的预期性不安。", rationale: "担心的对象和后果均由用户明确给出。" },
+    { layer: "4", layerName: "意义理解", code: "4.03.01", label: "能力评价威胁", confidence: "中", evidence: "怕别人觉得我不专业", theory: "事件被理解为可能影响个人能力评价。", rationale: "记录用户赋予事件的意义，不把他人的真实看法写成事实。" },
+    { layer: "5", layerName: "需要", code: "5.02.04", label: "可结束感", confidence: "中", evidence: "想停下来做下一件事", theory: "希望当前事件能够结束，使注意力可以转移。", rationale: "从用户明确想停止并转向下一任务的方向中提出，仍可修正。" },
+    { layer: "6", layerName: "回应行动", code: "6.01.03", label: "离开刺激源", relation: "反向行动", confidence: "高", evidence: "想停下来……但又忍不住点回去", theory: "行动方向是离开当前刺激；实际动作与该方向相反时记录反向关系。", rationale: "用户想停止查看，但实际继续点回消息；关系字段保存这个差异，不改写原话。" },
+  ],
+} as const;

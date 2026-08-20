@@ -85,13 +85,13 @@ export type DialoguePlan = {
   responseContract: ResponseContract;
   semanticThread: SemanticThreadState;
   trajectory: AgendaDecision;
+  workPriority?: "dialogue_support" | "coding_clarification";
 };
 
 export type ResponseContract = {
   requiredContribution: string;
   multiSituation: boolean;
   openingPolicy: string;
-  prohibitedOpenings: string[];
   somaticProbeAllowed: boolean;
   somaticProbeReason: string;
   allowedProbeLayers: LayerId[];
@@ -127,6 +127,8 @@ type PlanInput = {
   observation: TurnObservation;
   summaryRequested: boolean;
   canvas?: EmotionCanvas;
+  workPriority?: "dialogue_support" | "coding_clarification";
+  allowNewCodingProbe?: boolean;
 };
 
 const moves = dialogueKnowledge.moves as Record<DialogueMove, {
@@ -223,11 +225,10 @@ function responseContract(
     requiredContribution: alreadyAnswered
       ? "用户指出该问题已经回答过：不得再次总结或换词追问，必须承认重复并推进到一个真正不同的焦点"
       : multiSituation
-      ? "用户描述了多个情境：本轮必须完成比较、区分、连接或优先级选择中的至少一种，禁止逐件复述"
+      ? "用户描述了多个情境：本轮先保持这些情境的关系和当前体验，只有确实能改变理解时才进行比较、区分或连接，禁止逐件机械复述"
       : moveContributions[move],
     multiSituation,
     openingPolicy: "第一条消息直接给出本轮新贡献，不先做礼貌确认或同义改写",
-    prohibitedOpenings: ["我看见", "我看到", "我听见", "我理解", "我能理解", "听起来", "看起来", "谢谢你愿意分享"],
     somaticProbeAllowed,
     somaticProbeReason: hasSomaticEvidence
       ? "用户本轮已经提供身体线索，可以沿原话追问"
@@ -598,7 +599,16 @@ function plan(
 }
 
 export function createDialoguePlan(input: PlanInput): DialoguePlan {
-  const { intent, latestUserMessage, state, observation, summaryRequested, canvas } = input;
+  const {
+    intent,
+    latestUserMessage,
+    state,
+    observation,
+    summaryRequested,
+    canvas,
+    workPriority = "dialogue_support",
+    allowNewCodingProbe = false,
+  } = input;
   const review = canvas ? reviewCanvas(canvas, state, observation) : undefined;
   const makePlan = (
     move: DialogueMove,
@@ -638,8 +648,11 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
       ],
       responseContract: {
         ...baseContract,
-        allowedProbeLayers: hardConstraints.has("no_new_probe") ? [] : baseContract.allowedProbeLayers,
+        allowedProbeLayers: hardConstraints.has("no_new_probe") || !allowNewCodingProbe
+          ? []
+          : baseContract.allowedProbeLayers,
       },
+      workPriority,
     } satisfies DialoguePlan;
   };
   const formulationFocus = observation.formulation.centralPattern || state.centralPattern || state.focus;
@@ -719,50 +732,6 @@ export function createDialoguePlan(input: PlanInput): DialoguePlan {
       mustContributeFirst: true,
       prohibited: ["继续追问被拒绝的入口", "分析用户为什么拒绝", "把边界本身变成新的探索材料"],
     });
-  }
-  if (state.semanticThread.relation === "agreement") {
-    const thread = state.semanticThread;
-    const agendaDecision = decideAgendaTransition(state.agenda, thread);
-    const focus = agendaDecision.targetDirection || thread.openLoop ||
-      "与刚确认内容相连的具体影响、代价或下一步";
-    const move: DialogueMove = state.stage === "closure" || agendaDecision.transition === "organize"
-      ? "organize"
-      : agendaDecision.transition === "offer_direction" ? "suggest" : "advance";
-    const agreementPlan = makePlan(
-      move,
-      focus,
-      agendaDecision.transition === "offer_direction"
-        ? "用户连续确认但没有增加新证据；当前焦点已经停滞，由 AI 主动提供相邻方向"
-        : "用户已经确认当前理解；关闭这个确认点，并由 AI 推进到相关但不同的新焦点",
-      {
-        questionPolicy: move === "organize" || state.engagement === "overloaded"
-          ? "no_question"
-          : "optional",
-        mustContributeFirst: true,
-        prohibited: [
-          "宣布已经确认或汇报流程进度",
-          "只做礼貌确认或同义复述",
-          "根据阶段或编码空缺跳到通用问题",
-          "无连接地跳到不相关话题",
-        ],
-        trajectory: agendaDecision,
-      },
-    );
-    return {
-      ...agreementPlan,
-      canvasGuidance: {
-        mode: "stay",
-        targetLayer: null,
-        targetLabel: "议程中的相邻方向",
-        instruction: "允许从已确认点桥接到相关的新焦点，但不能为了补画布而机械跳层",
-        reason: "当前确认点已经解决，需要产生可辨认的对话进展",
-      },
-      responseContract: {
-        ...agreementPlan.responseContract,
-        requiredContribution: agendaDecision.requiredProgress,
-        openingPolicy: "第一句话就完成推进或提出方向；不得先致意、汇报确认状态或继续改写已确认观点",
-      },
-    };
   }
   if (observation.engagement === "overloaded" || observation.responseBurden === "high") {
     return makePlan("accompany", formulationFocus, "用户当前负担较高，本轮不继续索取信息", {
@@ -1080,9 +1049,7 @@ export function trajectoryNeedsRewrite(
   replyMessages: string[],
   planValue: DialoguePlan,
 ) {
-  if (planValue.trajectory.transition === "stay" && planValue.semanticThread.relation !== "agreement") {
-    return false;
-  }
+  if (planValue.trajectory.transition === "stay") return false;
   const workflowLanguage = /(?:已经确认|确认完(?:成)?|按这个(?:理解|方向)继续|下一步只看|尚未回答|仍需确认|进入下一(?:步|阶段)|推进到下一)/;
   const statements = replyMessages
     .flatMap((message) => message.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [message])
@@ -1105,46 +1072,62 @@ export function trajectoryNeedsRewrite(
 }
 
 export function dialoguePlanPrompt(planValue: DialoguePlan, observation: TurnObservation) {
-  return `现在切换到“对话者”角色。观察者只提供建议，不是用户事实；不得把 AI 先前说过的话当证据。
-本轮唯一交流动作：${planValue.moveLabel}（${planValue.move}）
-目标：${planValue.objective}
-焦点：${planValue.focus || "用户刚说的具体内容"}
-选择理由：${planValue.reason}
-问题策略：${planValue.questionPolicy}
-必须先贡献实质内容：${planValue.mustContributeFirst ? "是" : "否"}
-禁止：${planValue.prohibited.join("；")}
-本轮新增贡献：${planValue.responseContract.requiredContribution}
-当前语义线程：主题=${planValue.semanticThread.topic || "未命名"}；锚点=${planValue.semanticThread.anchor || "无"}；承接对象=${planValue.semanticThread.respondsTo || "无"}；关系=${planValue.semanticThread.relation}；开放线索=${planValue.semanticThread.openLoop || "无"}；推进目标=${planValue.semanticThread.continuationGoal || "无"}；上一条已贡献=${planValue.semanticThread.lastAssistantContribution || "无"}
-本轮议程决策：${JSON.stringify(planValue.trajectory)}
-话题入口队列：${JSON.stringify(observation.topicEntrances)}
-开头规则：${planValue.responseContract.openingPolicy}
-禁止以这些模板承接：${planValue.responseContract.prohibitedOpenings.join("、")}
-${planValue.responseContract.multiSituation
-  ? "用户包含多个情境。先识别它们的关系，再比较、区分、连接或选择优先焦点；不得把每个情境换词复述一遍。"
-  : "回应用户具体内容不等于复述原话；第一条消息必须带来区分、连接、暂时理解、推进焦点或可执行选择中的一种。"}
-情境地图：${JSON.stringify(observation.situationMap)}
-用户校准：${JSON.stringify(observation.calibration)}
-${observation.calibration.status === "already_answered"
-  ? "用户已明确表示这个问题回答过。本轮禁止复述答案、重新确认或换词追问；直接进入一个尚未处理的新焦点。"
-  : observation.calibration.status === "corrected" || observation.calibration.status === "rejected"
-    ? "用户正在修正旧理解。先撤回 rejectedClaims，只保留 acceptedClaims 和最新证据；不得把两边都说成用户承认了。"
-    : "不要把观察者的关系推断写成用户已经确认的事实。"}
-身体体验提问：${planValue.responseContract.somaticProbeAllowed ? "允许" : "禁止"}。${planValue.responseContract.somaticProbeReason}
-${planValue.responseContract.somaticProbeAllowed
-  ? "若询问身体体验，只能沿用户已有身体线索或规划器明确打开的身体入口继续，不替用户列举答案。"
-  : "本轮不得突然列举‘心口发紧、胸闷、呼吸变化’等身体例子，也不得借身体层空缺改变当前话题。"}
-本轮允许主动探问的编码领域：${planValue.responseContract.allowedProbeLayers.length
-  ? planValue.responseContract.allowedProbeLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、")
-  : "无；只能完成当前校准或边界处理"}。未列出的意义、需要、行动或身体领域不能主动开启。
-编码—对话关系：${planValue.canvasGuidance.instruction}
-编码审视理由：${planValue.canvasGuidance.reason}
-${planValue.canvasGuidance.mode === "bridge"
-  ? `允许从当前内容自然桥接到${planValue.canvasGuidance.targetLabel}，但不要展示层级、编码号或“填空”意图。`
-  : planValue.canvasGuidance.mode === "offer_closure"
-    ? "本轮必须在角色语气中提供整理、结束当前情景或继续三种选择；只提出选择，不替用户自动结束。"
-    : "不要因为编码区存在空缺而打断正在发展的当前项目。"}
-观察者的暂时概念化：${JSON.stringify(observation.formulation)}
-输出 2 到 4 个自然短气泡，用 [[BUBBLE]] 分隔。先回应具体内容，再按本轮动作推进。除非用户明确暂停或结束，不能用“停在这里、不碰了、等你想说再说”等封闭表达。`;
+  return JSON.stringify({
+    ...dialoguePlanModelView(planValue, observation),
+    outputContract: {
+      messageCount: { min: 1, max: 3 },
+      separator: "[[BUBBLE]]",
+      internalStateVisible: false,
+      evidenceRecordIsUserFact: false,
+      supportOnlyTurnAllowed: true,
+    },
+  });
+}
+
+export function dialoguePlanModelView(planValue: DialoguePlan, observation: TurnObservation) {
+  const constraintCodes = new Set<string>(["worksheet_gap_is_not_agenda"]);
+  if (planValue.questionPolicy === "no_question") constraintCodes.add("no_question");
+  if (planValue.workPriority !== "coding_clarification") constraintCodes.add("no_new_coding_probe");
+  if (!planValue.responseContract.somaticProbeAllowed) constraintCodes.add("no_ungrounded_somatic_probe");
+  if (observation.calibration.status === "corrected" || observation.calibration.status === "rejected") {
+    constraintCodes.add("discard_rejected_claim");
+    constraintCodes.add("no_new_domain_during_correction");
+  }
+  if (observation.calibration.status === "already_answered") {
+    constraintCodes.add("no_resolved_focus_repetition");
+    constraintCodes.add("no_last_question_rephrase");
+  }
+  if (observation.boundaryScope === "probe" || observation.boundaryScope === "topic") {
+    constraintCodes.add("respect_local_boundary");
+  }
+  return {
+    schema: "dialogue_turn_contract_v3",
+    move: planValue.move,
+    focus: planValue.focus || "",
+    questionPolicy: planValue.questionPolicy,
+    mustContributeFirst: planValue.mustContributeFirst,
+    workPriority: planValue.workPriority || "dialogue_support",
+    constraintCodes: [...constraintCodes],
+    responseContract: {
+      allowedProbeLayers: planValue.responseContract.allowedProbeLayers,
+      somaticProbeAllowed: planValue.responseContract.somaticProbeAllowed,
+      multiSituation: planValue.responseContract.multiSituation,
+    },
+    canvasGuidance: {
+      mode: planValue.canvasGuidance.mode,
+      targetLayer: planValue.canvasGuidance.targetLayer,
+    },
+    worksheetCreatesAgenda: false,
+    evidenceStatus: {
+      calibration: observation.calibration.status,
+      formulation: observation.formulation.confirmation,
+      newSituationEvidence: observation.situationMap.newEvidence,
+    },
+    semanticThread: planValue.semanticThread,
+    situationMap: observation.situationMap,
+    calibration: observation.calibration,
+    formulation: observation.formulation,
+  };
 }
 
 export function isDeadEndReply(reply: string) {

@@ -4,7 +4,6 @@ export type MaterialKind =
   | "practical"
   | "product_meta"
   | "system_error"
-  | "roleplay"
   | "safety";
 
 export type TurnMaterialRoute = {
@@ -29,7 +28,6 @@ function evidence(text: string, pattern: RegExp) {
 
 export function routeTurnMaterial(input: {
   text: string;
-  mode?: "assessment" | "roleplay";
   explicitSafety?: boolean;
 }): TurnMaterialRoute {
   const text = input.text.trim();
@@ -40,16 +38,6 @@ export function routeTurnMaterial(input: {
       codingEligible: false,
       evidence: [text.slice(0, 240)],
       reason: "命中即时安全信号，必须先进行安全复核",
-      deterministic: true,
-    };
-  }
-  if (input.mode === "roleplay") {
-    return {
-      primary: "roleplay",
-      secondary: emotionPattern.test(text) ? ["emotion"] : [],
-      codingEligible: false,
-      evidence: emotionPattern.test(text) ? evidence(text, emotionPattern) : [],
-      reason: "角色练习内容默认属于虚构场景，不自动写入用户画布",
       deterministic: true,
     };
   }

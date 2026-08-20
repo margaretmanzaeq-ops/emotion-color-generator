@@ -15,16 +15,17 @@ import {
   conversationStageLabels,
   createConversationState,
   createEmptyCanvas,
-  entries,
   entryByCode,
   layerTheoryRules,
   layerIds,
   layerLabels,
-  layerShortLabels,
   sanitizeCanvas,
   sanitizeConversationState,
   theoryReferences,
   type ColorEntry,
+  type CanvasItem,
+  type CanvasItemRelation,
+  type CanvasItemStatus,
   type ConversationState,
   type EmotionCanvas,
   type LayerId,
@@ -38,19 +39,51 @@ import {
 import {
   getConsultantStatus,
   runConversationTurn,
+  type ConsultantInteraction,
   type SupervisionResponse,
 } from "@/lib/conversation-runtime";
 import { deleteConversationDebugLogs } from "@/lib/debug-log-client";
 import {
-  applySupervisionCheckpoint,
-  isNewerSupervisionCheckpoint,
-  retargetLateSupervisionWarning,
   sanitizeSupervisionCheckpoint,
   type SupervisionCheckpoint,
 } from "@/lib/supervision";
+import {
+  createLocalWorkspaceSupervisionCheckpointStore,
+  type SupervisionCheckpointStatus,
+} from "@/lib/supervision-checkpoint-store";
+import {
+  consultantPersonaDescriptions,
+  consultantPersonaIds,
+  consultantPersonaLabels,
+  createConsultantStyleSnapshot,
+  sanitizeConsultantStyleSnapshot,
+  styleSnapshotForPreset,
+  updateConsultantStyleSnapshot,
+  type ConsultantPersonaId,
+  type ConsultantStyleProfile,
+} from "@/lib/consultant-style";
+import {
+  createInvestigationWorksheet,
+  deterministicWorksheetAppend,
+  migrateLegacyUnderstanding,
+  sanitizeInvestigationWorksheet,
+  syncWorksheetFormalCodes,
+  type InvestigationWorksheet,
+} from "@/lib/investigation-worksheet";
+import {
+  createCanvasInquiry,
+  markCanvasInquiryReady,
+  sanitizeCanvasInquiry,
+  type CanvasInquiry,
+} from "@/lib/canvas-inquiry";
+import {
+  MODEL_GATEWAY_PRESETS,
+  normalizeGatewayBaseUrl,
+  type ModelGatewayInput,
+} from "@/lib/model-gateway";
 
-type ExperienceMode = "direct" | "assessment" | "roleplay";
-type ConversationMode = Exclude<ExperienceMode, "direct">;
+type ExperienceMode = "assessment";
+type ConversationMode = "assessment";
 type ChatView = "wide" | "phone";
 
 type ChatMessage = {
@@ -58,6 +91,18 @@ type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   sentAt?: string;
+  kind?: "text" | "canvas" | "summary" | "canvas_event";
+  canvasSnapshot?: EmotionCanvas;
+  canvasStatus?: "ready" | "empty";
+  speaker?: "consultant" | "safety_supervisor";
+  summaryStatus?: "current" | "outdated";
+  canvasVersionStatus?: "current" | "outdated";
+};
+
+type CanvasTombstone = {
+  layer: LayerId;
+  code: string;
+  createdAt: string;
 };
 
 type ToolTrace = {
@@ -71,6 +116,11 @@ type CanvasHistoryItem = {
   label: string;
   detail: string;
   createdAt: string;
+  operation?: "confirm" | "correct" | "delete" | "system_update";
+  layer?: LayerId;
+  code?: string;
+  before?: CanvasItem;
+  after?: CanvasItem;
 };
 
 type ApiState = {
@@ -82,20 +132,13 @@ type ApiState = {
   demoMode?: boolean;
 };
 
-type RoleplayConfig = {
-  scene: string;
-  userRole: string;
-  aiRole: string;
-  goal: string;
-};
-
 type ConversationSession = {
   messages: ChatMessage[];
   input: string;
   userTurnCount: number;
   sessionComplete: boolean;
-  roleplayStarted: boolean;
   conversationState: ConversationState;
+  consultantInteraction: ConsultantInteraction | null;
 };
 
 type ConversationThread = ConversationSession & {
@@ -106,12 +149,14 @@ type ConversationThread = ConversationSession & {
   updatedAt: string;
   canvas: EmotionCanvas;
   canvasHistory: CanvasHistoryItem[];
+  canvasTombstones: CanvasTombstone[];
   preferences: UserPreferences;
-  roleplay: RoleplayConfig;
   contextVersion: number;
   checkpoint: ConversationContextCheckpoint;
   supervisionCheckpoint: SupervisionCheckpoint | null;
-  supervisionStatus: "idle" | "pending" | "ready" | "failed";
+  supervisionStatus: SupervisionCheckpointStatus;
+  investigationWorksheet: InvestigationWorksheet;
+  canvasInquiry: CanvasInquiry | null;
 };
 
 type ConversationWorkspace = {
@@ -125,23 +170,22 @@ type ChatRequestError = Error & {
   requestId?: string;
 };
 
-const modeMeta: Record<ExperienceMode, { index: string; title: string; description: string }> = {
-  direct: {
-    index: "01",
-    title: "直接记录",
-    description: "按六层浏览解释清楚的选项，由你自己选择，不经过 AI 推断。",
-  },
+type LocalModelGateway = ModelGatewayInput & { apiKey: string };
+
+const modelGatewayStorageKey = "moodlens-model-gateway-v1";
+
+const supervisionCheckpointStore = createLocalWorkspaceSupervisionCheckpointStore<
+  ConversationThread,
+  ConversationWorkspace
+>();
+
+const modeMeta = {
   assessment: {
-    index: "02",
+    index: "01",
     title: "自我理解对话",
-    description: "AI 帮你辨认体验、关系和内在冲突，不替你下结论或解决现实问题。",
+    description: "围绕一件具体的事，辨认体验、意义、需要和下一步，不替你下结论。",
   },
-  roleplay: {
-    index: "03",
-    title: "角色扮演",
-    description: "独立探索互动情景；虚构内容不会自动写入你的情绪画布。",
-  },
-};
+} satisfies Record<ExperienceMode, { index: string; title: string; description: string }>;
 
 const closureReadinessLabels: Record<ConversationState["closureReadiness"], string> = {
   exploring: "继续测量",
@@ -172,23 +216,25 @@ const assessmentWelcome: ChatMessage[] = [
 ];
 
 const defaultPreferences: UserPreferences = {
-  tone: "平衡",
   focus: "梳理",
   customInstruction: "",
-  remember: true,
-};
-
-const defaultRoleplay: RoleplayConfig = {
-  scene: "",
-  userRole: "我自己",
-  aiRole: "对话中的另一方",
-  goal: "看清我在互动中的感受、需要和应对方式",
+  style: createConsultantStyleSnapshot("calm_analyst", false),
 };
 
 const legacyPreferenceStorageKey = "emotion-canvas-preferences-v1";
 const legacyWorkspaceStorageKey = "moodlens-local-workspace-v2";
-const previousWorkspaceStorageKey = "moodlens-local-workspace-v4";
-const workspaceStorageKey = "moodlens-local-workspace-v5";
+const oldestWorkspaceStorageKey = "moodlens-local-workspace-v7";
+const olderWorkspaceStorageKey = "moodlens-local-workspace-v8";
+const previousWorkspaceStorageKey = "moodlens-local-workspace-v9";
+const immediatePreviousWorkspaceStorageKey = "moodlens-local-workspace-v10";
+const workspaceStorageKey = "moodlens-local-workspace-v11";
+const supersededWorkspaceStorageKeys = [
+  legacyWorkspaceStorageKey,
+  oldestWorkspaceStorageKey,
+  olderWorkspaceStorageKey,
+  previousWorkspaceStorageKey,
+  immediatePreviousWorkspaceStorageKey,
+];
 
 function emptyCheckpoint(): ConversationContextCheckpoint {
   return {
@@ -201,52 +247,61 @@ function emptyCheckpoint(): ConversationContextCheckpoint {
 }
 
 function createConversationThread(
-  mode: ConversationMode,
   id: string,
-  title = mode === "assessment" ? "新的自我理解对话" : "新的角色扮演",
+  title = "新的自我理解对话",
 ): ConversationThread {
   const now = new Date().toISOString();
   return {
     id,
-    mode,
+    mode: "assessment",
     title,
     createdAt: now,
     updatedAt: now,
-    messages: mode === "assessment" ? assessmentWelcome.map((message) => ({ ...message })) : [],
+    messages: [],
     input: "",
     userTurnCount: 0,
     sessionComplete: false,
-    roleplayStarted: false,
     conversationState: createConversationState(),
+    consultantInteraction: null,
     canvas: createEmptyCanvas(),
     canvasHistory: [],
-    preferences: { ...defaultPreferences },
-    roleplay: { ...defaultRoleplay },
+    canvasTombstones: [],
+    preferences: {
+      ...defaultPreferences,
+      style: createConsultantStyleSnapshot("calm_analyst", false),
+    },
     contextVersion: 1,
     checkpoint: emptyCheckpoint(),
     supervisionCheckpoint: null,
     supervisionStatus: "idle",
+    investigationWorksheet: createInvestigationWorksheet(id),
+    canvasInquiry: null,
   };
 }
 
 function createConversationWorkspace(): ConversationWorkspace {
-  const assessment = createConversationThread("assessment", "assessment-default");
-  const roleplay = createConversationThread("roleplay", "roleplay-default");
+  const assessment = createConversationThread("assessment-default");
   return {
     threads: {
       [assessment.id]: assessment,
-      [roleplay.id]: roleplay,
     },
-    order: [assessment.id, roleplay.id],
+    order: [assessment.id],
     activeByMode: {
       assessment: assessment.id,
-      roleplay: roleplay.id,
     },
   };
 }
 
 function sanitizeChatMessages(value: unknown, fallback: ChatMessage[]) {
   if (!Array.isArray(value)) return fallback;
+  const sanitizePersistedContent = (content: string) => {
+    const text = content.trim();
+    const leakedProviderFailure = /【本轮处理未完成】/.test(text) &&
+      /invoke model error|codec StatusCode|forward bad request|Unterminated string|BadRequestError/.test(text);
+    return leakedProviderFailure
+      ? "【本轮处理未完成】\n这次回复没有完整生成。\n\n已经保留此前的对话和画布记录，你可以直接重试。"
+      : text.slice(0, 4000);
+  };
   const messages = value.flatMap((rawMessage) => {
     if (!rawMessage || typeof rawMessage !== "object") return [];
     const message = rawMessage as Partial<ChatMessage>;
@@ -257,14 +312,69 @@ function sanitizeChatMessages(value: unknown, fallback: ChatMessage[]) {
     ) {
       return [];
     }
+    const isCanvasMessage = message.kind === "canvas" && message.role === "assistant";
+    const kind = isCanvasMessage
+      ? "canvas" as const
+      : message.kind === "summary" && message.role === "assistant"
+        ? "summary" as const
+        : message.kind === "canvas_event" && message.role === "assistant"
+          ? "canvas_event" as const
+          : "text" as const;
     return [{
       id: typeof message.id === "string" ? message.id : makeId(message.role),
       role: message.role,
-      content: message.content.slice(0, 4000),
+      content: sanitizePersistedContent(message.content),
       sentAt: typeof message.sentAt === "string" ? message.sentAt.slice(0, 40) : undefined,
+      kind,
+      canvasSnapshot: isCanvasMessage && message.canvasSnapshot
+        ? sanitizeCanvas(message.canvasSnapshot)
+        : undefined,
+      canvasStatus: isCanvasMessage
+        ? message.canvasStatus === "empty" ? "empty" as const : "ready" as const
+        : undefined,
+      speaker: message.speaker === "safety_supervisor" ? "safety_supervisor" as const : "consultant" as const,
+      summaryStatus: kind === "summary" && message.summaryStatus === "outdated" ? "outdated" as const : undefined,
+      canvasVersionStatus: isCanvasMessage && message.canvasVersionStatus === "outdated"
+        ? "outdated" as const
+        : isCanvasMessage ? "current" as const : undefined,
     }];
   });
   return messages.length ? messages : fallback;
+}
+
+function sanitizeConsultantInteraction(value: unknown): ConsultantInteraction | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<ConsultantInteraction>;
+  if (
+    raw.type !== "closure_offer" && raw.type !== "canvas_review" &&
+    raw.type !== "canvas_recovery" && raw.type !== "canvas_inquiry_ready"
+  ) {
+    return null;
+  }
+  const stringList = (items: unknown, limit: number) => Array.isArray(items)
+    ? items
+        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+        .map((item) => item.trim().slice(0, 240))
+        .slice(0, limit)
+    : [];
+  const validActions = new Set([
+    "clarify_unknowns",
+    "generate_canvas",
+    "continue_chat",
+    "generate_and_finish",
+    "update_canvas",
+    "continue_inquiry",
+  ]);
+  return {
+    type: raw.type,
+    reason: typeof raw.reason === "string" ? raw.reason.trim().slice(0, 240) : undefined,
+    confirmedItems: stringList(raw.confirmedItems, 4),
+    unresolvedItems: stringList(raw.unresolvedItems, 4),
+    suggestedAction: typeof raw.suggestedAction === "string"
+      ? raw.suggestedAction.trim().slice(0, 80)
+      : undefined,
+    actions: stringList(raw.actions, 4).filter((action) => validActions.has(action)),
+  };
 }
 
 function sanitizeConversationSession(
@@ -272,16 +382,18 @@ function sanitizeConversationSession(
   fallback: ConversationSession,
 ): ConversationSession {
   const raw = value && typeof value === "object" ? value as Partial<ConversationSession> : {};
+  const messages = sanitizeChatMessages(raw.messages, fallback.messages);
+  const conversationState = sanitizeConversationState(raw.conversationState, fallback.conversationState);
   return {
-    messages: sanitizeChatMessages(raw.messages, fallback.messages),
+    messages,
     input: typeof raw.input === "string" ? raw.input.slice(0, 4000) : "",
     userTurnCount:
       typeof raw.userTurnCount === "number"
         ? Math.max(0, Math.min(999, Math.floor(raw.userTurnCount)))
         : fallback.userTurnCount,
     sessionComplete: Boolean(raw.sessionComplete),
-    roleplayStarted: Boolean(raw.roleplayStarted),
-    conversationState: sanitizeConversationState(raw.conversationState, fallback.conversationState),
+    conversationState,
+    consultantInteraction: sanitizeConsultantInteraction(raw.consultantInteraction),
   };
 }
 
@@ -296,29 +408,60 @@ function sanitizeCanvasHistory(value: unknown): CanvasHistoryItem[] {
       label: item.label.slice(0, 100),
       detail: item.detail.slice(0, 300),
       createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date().toISOString(),
+      operation: item.operation === "confirm" || item.operation === "correct" ||
+        item.operation === "delete" ? item.operation : "system_update" as const,
+      layer: layerIds.includes(item.layer as LayerId) ? item.layer as LayerId : undefined,
+      code: typeof item.code === "string" ? item.code.slice(0, 40) : undefined,
+      before: item.before ? sanitizeCanvas({
+        "1": item.layer === "1" ? [item.before] : [],
+        "2": item.layer === "2" ? [item.before] : [],
+        "3": item.layer === "3" ? [item.before] : [],
+        "4": item.layer === "4" ? [item.before] : [],
+        "5": item.layer === "5" ? [item.before] : [],
+        "6": item.layer === "6" ? [item.before] : [],
+      })[item.layer as LayerId]?.[0] : undefined,
+      after: item.after ? sanitizeCanvas({
+        "1": item.layer === "1" ? [item.after] : [],
+        "2": item.layer === "2" ? [item.after] : [],
+        "3": item.layer === "3" ? [item.after] : [],
+        "4": item.layer === "4" ? [item.after] : [],
+        "5": item.layer === "5" ? [item.after] : [],
+        "6": item.layer === "6" ? [item.after] : [],
+      })[item.layer as LayerId]?.[0] : undefined,
     }];
   }).slice(0, 60);
 }
 
-function sanitizeRoleplayConfig(value: unknown): RoleplayConfig {
-  const raw = value && typeof value === "object" ? value as Partial<RoleplayConfig> : {};
-  return {
-    scene: typeof raw.scene === "string" ? raw.scene.slice(0, 800) : "",
-    userRole: typeof raw.userRole === "string" ? raw.userRole.slice(0, 120) : defaultRoleplay.userRole,
-    aiRole: typeof raw.aiRole === "string" ? raw.aiRole.slice(0, 120) : defaultRoleplay.aiRole,
-    goal: typeof raw.goal === "string" ? raw.goal.slice(0, 300) : defaultRoleplay.goal,
-  };
+function sanitizeCanvasTombstones(value: unknown): CanvasTombstone[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((rawItem) => {
+    if (!rawItem || typeof rawItem !== "object") return [];
+    const item = rawItem as Partial<CanvasTombstone>;
+    if (!layerIds.includes(item.layer as LayerId) || typeof item.code !== "string") return [];
+    return [{
+      layer: item.layer as LayerId,
+      code: item.code.slice(0, 40),
+      createdAt: typeof item.createdAt === "string" ? item.createdAt.slice(0, 40) : new Date().toISOString(),
+    }];
+  }).slice(-120);
 }
 
-function sanitizePreferences(value: unknown): UserPreferences {
-  const raw = value && typeof value === "object" ? value as Partial<UserPreferences> : {};
+function sanitizePreferences(value: unknown, lockedFallback = false): UserPreferences {
+  const raw = value && typeof value === "object" ? value as Partial<UserPreferences> & {
+    tone?: unknown;
+    remember?: unknown;
+  } : {};
+  const legacyPreset = raw.tone === "温和"
+    ? "warm_close"
+    : raw.tone === "直接" ? "candid_partner" : "calm_analyst";
+  const styleFallback = createConsultantStyleSnapshot(legacyPreset, lockedFallback);
+  const style = sanitizeConsultantStyleSnapshot(raw.style, styleFallback);
   return {
-    tone: raw.tone === "温和" || raw.tone === "直接" ? raw.tone : "平衡",
     focus: raw.focus === "倾听" || raw.focus === "行动" ? raw.focus : "梳理",
     customInstruction: typeof raw.customInstruction === "string"
       ? raw.customInstruction.slice(0, 800)
       : "",
-    remember: raw.remember !== false,
+    style: lockedFallback ? { ...style, locked: true } : style,
   };
 }
 
@@ -348,29 +491,39 @@ function sanitizeConversationThread(
   fallback: ConversationThread,
 ): ConversationThread {
   const raw = value && typeof value === "object" ? value as Partial<ConversationThread> : {};
-  const mode: ConversationMode = raw.mode === "roleplay" ? "roleplay" : "assessment";
   const session = sanitizeConversationSession(raw, fallback);
+  const canvas = sanitizeCanvas(raw.canvas);
+  const legacyUnderstanding = raw.conversationState && typeof raw.conversationState === "object"
+    ? (raw.conversationState as Record<string, unknown>).internalUnderstanding
+    : null;
+  const worksheetFallback = migrateLegacyUnderstanding(legacyUnderstanding, fallback.id, canvas);
   return {
     ...session,
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.slice(0, 120) : fallback.id,
-    mode,
+    mode: "assessment",
     title: typeof raw.title === "string" && raw.title.trim()
       ? raw.title.trim().slice(0, 42)
       : fallback.title,
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt.slice(0, 40) : fallback.createdAt,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : fallback.updatedAt,
-    canvas: sanitizeCanvas(raw.canvas),
+    canvas,
     canvasHistory: sanitizeCanvasHistory(raw.canvasHistory),
-    preferences: sanitizePreferences(raw.preferences),
-    roleplay: sanitizeRoleplayConfig(raw.roleplay),
+    canvasTombstones: sanitizeCanvasTombstones(raw.canvasTombstones),
+    preferences: sanitizePreferences(raw.preferences, session.userTurnCount > 0),
     contextVersion: typeof raw.contextVersion === "number"
       ? Math.max(1, Math.min(1_000_000, Math.floor(raw.contextVersion)))
       : fallback.contextVersion,
     checkpoint: sanitizeCheckpoint(raw.checkpoint),
     supervisionCheckpoint: sanitizeSupervisionCheckpoint(raw.supervisionCheckpoint),
-    supervisionStatus: raw.supervisionStatus === "pending" || raw.supervisionStatus === "ready" || raw.supervisionStatus === "failed"
+    supervisionStatus: raw.supervisionStatus === "pending" || raw.supervisionStatus === "ready" ||
+      raw.supervisionStatus === "stale" || raw.supervisionStatus === "failed"
       ? raw.supervisionStatus
       : "idle",
+    investigationWorksheet: sanitizeInvestigationWorksheet(
+      raw.investigationWorksheet,
+      worksheetFallback,
+    ),
+    canvasInquiry: sanitizeCanvasInquiry(raw.canvasInquiry, canvas),
   };
 }
 
@@ -384,9 +537,8 @@ function sanitizeConversationWorkspace(value: unknown): ConversationWorkspace {
   const threads = Object.fromEntries(
     Object.entries(rawThreads).flatMap(([id, threadValue]) => {
       if (!threadValue || typeof threadValue !== "object") return [];
-      const rawThread = threadValue as Partial<ConversationThread>;
-      const mode: ConversationMode = rawThread.mode === "roleplay" ? "roleplay" : "assessment";
-      const threadFallback = createConversationThread(mode, id);
+      if ((threadValue as { mode?: unknown }).mode === "roleplay") return [];
+      const threadFallback = createConversationThread(id);
       const thread = sanitizeConversationThread(threadValue, threadFallback);
       return thread.id ? [[thread.id, thread]] : [];
     }),
@@ -396,23 +548,18 @@ function sanitizeConversationWorkspace(value: unknown): ConversationWorkspace {
     : [];
   const order = [...new Set([...validOrder, ...Object.keys(threads)])].slice(-30);
 
-  for (const mode of ["assessment", "roleplay"] as ConversationMode[]) {
-    if (!order.some((id) => threads[id]?.mode === mode)) {
-      const thread = fallback.threads[fallback.activeByMode[mode]];
-      threads[thread.id] = thread;
-      order.push(thread.id);
-    }
+  if (!order.some((id) => threads[id]?.mode === "assessment")) {
+    const thread = fallback.threads[fallback.activeByMode.assessment];
+    threads[thread.id] = thread;
+    order.push(thread.id);
   }
 
-  const activeByMode = Object.fromEntries(
-    (["assessment", "roleplay"] as ConversationMode[]).map((mode) => {
-      const requested = raw.activeByMode?.[mode];
-      const active = typeof requested === "string" && threads[requested]?.mode === mode
-        ? requested
-        : order.findLast((id) => threads[id]?.mode === mode)!;
-      return [mode, active];
-    }),
-  ) as Record<ConversationMode, string>;
+  const requested = raw.activeByMode?.assessment;
+  const activeByMode = {
+    assessment: typeof requested === "string" && threads[requested]?.mode === "assessment"
+      ? requested
+      : order.findLast((id) => threads[id]?.mode === "assessment")!,
+  };
 
   return { threads, order, activeByMode };
 }
@@ -424,38 +571,27 @@ function migrateLegacyWorkspace(
   const workspace = createConversationWorkspace();
   const legacyCanvas = sanitizeCanvas(value.canvas);
   const legacyHistory = sanitizeCanvasHistory(value.canvasHistory);
-  const legacyRoleplay = sanitizeRoleplayConfig(value.roleplay);
   const rawSessions = value.sessions && typeof value.sessions === "object"
-    ? value.sessions as Partial<Record<ConversationMode, unknown>>
+    ? value.sessions as Record<string, unknown>
     : {};
-
-  for (const mode of ["assessment", "roleplay"] as ConversationMode[]) {
-    const id = workspace.activeByMode[mode];
-    const fallback = workspace.threads[id];
-    const session = sanitizeConversationSession(rawSessions[mode], fallback);
-    workspace.threads[id] = {
-      ...fallback,
-      ...session,
-      canvas: legacyCanvas,
-      canvasHistory: legacyHistory,
-      preferences: legacyPreferences,
-      roleplay: legacyRoleplay,
-      title: session.userTurnCount
-        ? mode === "assessment" ? "已迁移的自我理解对话" : "已迁移的角色扮演"
-        : fallback.title,
-    };
-  }
-
-  const savedMode: ExperienceMode = value.mode === "assessment" || value.mode === "roleplay"
-    ? value.mode
-    : "direct";
-  const activeMode: ConversationMode = savedMode === "roleplay" ? "roleplay" : "assessment";
+  const id = workspace.activeByMode.assessment;
+  const fallback = workspace.threads[id];
+  const session = sanitizeConversationSession(rawSessions.assessment ?? value, fallback);
+  workspace.threads[id] = {
+    ...fallback,
+    ...session,
+    mode: "assessment",
+    canvas: legacyCanvas,
+    canvasHistory: legacyHistory,
+    canvasTombstones: [],
+    canvasInquiry: null,
+    preferences: legacyPreferences,
+    title: session.userTurnCount ? "已迁移的自我理解对话" : fallback.title,
+  };
   return {
     workspace,
-    mode: savedMode,
     chatView: value.chatView === "phone" ? "phone" as const : "wide" as const,
-    activeLayer: layerIds.includes(value.activeLayer as LayerId) ? value.activeLayer as LayerId : "1" as const,
-    activeConversationId: workspace.activeByMode[activeMode],
+    activeConversationId: workspace.activeByMode.assessment,
   };
 }
 
@@ -478,6 +614,43 @@ function wait(milliseconds: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
 }
 
+type WorksheetApiResponse = {
+  worksheet?: InvestigationWorksheet;
+  degraded?: boolean;
+};
+
+async function updateInvestigationWorksheetViaApi(input: {
+  conversationId: string;
+  turnId: string;
+  turnNumber: number;
+  userMessage: string;
+  worksheet: InvestigationWorksheet;
+  canvas: EmotionCanvas;
+  modelGateway?: ModelGatewayInput;
+}) {
+  const fallback = deterministicWorksheetAppend(input.worksheet, {
+    conversationId: input.conversationId,
+    turnId: input.turnId,
+    turnNumber: input.turnNumber,
+    userText: input.userMessage,
+    canvas: input.canvas,
+  });
+  try {
+    const response = await fetch("/api/worksheet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const result = await response.json().catch(() => ({})) as WorksheetApiResponse;
+    return {
+      worksheet: sanitizeInvestigationWorksheet(result.worksheet, fallback),
+      degraded: !response.ok || result.degraded === true,
+    };
+  } catch {
+    return { worksheet: fallback, degraded: true };
+  }
+}
+
 function pointAt(cx: number, cy: number, radius: number, angle: number) {
   const radians = ((angle - 90) * Math.PI) / 180;
   return { x: cx + radius * Math.cos(radians), y: cy + radius * Math.sin(radians) };
@@ -494,6 +667,13 @@ function stableNumber(value: number) {
 }
 
 function ornamentPath(inner: number, outer: number, start: number, end: number) {
+  const points = ornamentPoints(inner, outer, start, end);
+  const printPoints = (pathPoints: Array<{ x: number; y: number }>) =>
+    pathPoints.map((point) => `${stableNumber(point.x)} ${stableNumber(point.y)}`).join(" L ");
+  return `M ${printPoints(points)} Z`;
+}
+
+function ornamentPoints(inner: number, outer: number, start: number, end: number) {
   const steps = Math.max(4, Math.ceil((end - start) / 7));
   const angles = Array.from(
     { length: steps + 1 },
@@ -505,21 +685,92 @@ function ornamentPath(inner: number, outer: number, start: number, end: number) 
   const innerPoints = [...angles]
     .reverse()
     .map((angle) => pointAt(200, 200, polygonRadius(inner, angle), angle));
-  const printPoints = (points: Array<{ x: number; y: number }>) =>
-    points.map((point) => `${stableNumber(point.x)} ${stableNumber(point.y)}`).join(" L ");
-  return `M ${printPoints(outerPoints)} L ${printPoints(innerPoints)} Z`;
+  return [...outerPoints, ...innerPoints];
 }
 
-function Emblem({ canvas }: { canvas: EmotionCanvas }) {
-  const bands = layerIds.map((layer) => {
+type EmblemSegment = Pick<ColorEntry, "code" | "label" | "hex">;
+
+function emblemBands(canvas: EmotionCanvas): EmblemSegment[][] {
+  return layerIds.map((layer) => {
     const selected = canvas[layer].flatMap((item) => {
       const entry = entryByCode.get(item.code);
-      return entry ? [entry] : [];
+      return entry ? [{ code: entry.code, label: entry.label, hex: entry.hex }] : [];
     });
     return selected.length
       ? selected
-      : [{ code: `empty-${layer}`, label: "未记录", hex: "#d9deda", metaphor: "" }];
+      : [{ code: `empty-${layer}`, label: "未记录", hex: "#d9deda" }];
   });
+}
+
+function emblemSvgMarkup(canvas: EmotionCanvas) {
+  const paths = emblemBands(canvas).flatMap((band, index) => {
+    const outer = 192 - index * 28;
+    const inner = outer - 22;
+    const share = 360 / band.length;
+    const phase = index % 2 === 0 ? 0 : 15;
+    return band.map((entry, segmentIndex) =>
+      `<path d="${ornamentPath(inner, outer, phase + segmentIndex * share, phase + (segmentIndex + 1) * share)}" fill="${entry.hex}"/>`,
+    );
+  }).join("");
+  return `<svg class="printEmblem" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-label="六层情绪颜色纹章">${paths}<polygon class="printEmblemCenter" points="200,166 229,183 229,217 200,234 171,217 171,183"/></svg>`;
+}
+
+function drawEmblemToCanvas(
+  context: CanvasRenderingContext2D,
+  canvas: EmotionCanvas,
+  x: number,
+  y: number,
+  size: number,
+) {
+  context.save();
+  context.translate(x, y);
+  context.scale(size / 400, size / 400);
+  context.lineJoin = "bevel";
+  context.lineWidth = 1.5;
+  for (const [index, band] of emblemBands(canvas).entries()) {
+    const outer = 192 - index * 28;
+    const inner = outer - 22;
+    const share = 360 / band.length;
+    const phase = index % 2 === 0 ? 0 : 15;
+    band.forEach((entry, segmentIndex) => {
+      const points = ornamentPoints(
+        inner,
+        outer,
+        phase + segmentIndex * share,
+        phase + (segmentIndex + 1) * share,
+      );
+      context.beginPath();
+      points.forEach((point, pointIndex) => {
+        if (pointIndex === 0) context.moveTo(point.x, point.y);
+        else context.lineTo(point.x, point.y);
+      });
+      context.closePath();
+      context.fillStyle = entry.hex;
+      context.fill();
+      context.strokeStyle = "rgba(29, 42, 44, 0.76)";
+      context.stroke();
+    });
+  }
+  const center = [
+    { x: 200, y: 166 }, { x: 229, y: 183 }, { x: 229, y: 217 },
+    { x: 200, y: 234 }, { x: 171, y: 217 }, { x: 171, y: 183 },
+  ];
+  context.beginPath();
+  center.forEach((point, index) => {
+    if (index === 0) context.moveTo(point.x, point.y);
+    else context.lineTo(point.x, point.y);
+  });
+  context.closePath();
+  context.fillStyle = "#fafbf7";
+  context.fill();
+  context.strokeStyle = "#315f5a";
+  context.lineWidth = 2;
+  context.stroke();
+  context.restore();
+}
+
+function Emblem({ canvas }: { canvas: EmotionCanvas }) {
+  const bands = emblemBands(canvas);
 
   return (
     <svg className="emblem" viewBox="0 0 400 400" role="img" aria-label="六层情绪颜色画布">
@@ -593,55 +844,214 @@ function MessageContent({ content }: { content: string }) {
   );
 }
 
-const layerGuidance: Record<LayerId, string> = {
-  "1": "整体状态只描述基调、能量和清晰度，不等于具体情绪。",
-  "2": "只选择实际观察到的身体反应或行动冲动，不能据此自动推断情绪。",
-  "3": "具体情绪词优先；方向已知但无法细分时才使用家族码，也允许多种情绪并存。",
-  "4": "记录你如何理解这件事，而不是把主观评价当成客观事实。",
-  "5": "记录此刻希望保护、恢复或满足的条件，优先级由你决定。",
-  "6": "记录已经选择、计划或尝试的回应，行动不能反向证明情绪判断。",
+const canvasRelationLabels: Record<CanvasItemRelation, string> = {
+  enacted: "正向发生",
+  opposed: "反向发生",
+  considered: "考虑过",
+  inhibited: "想做但受阻",
 };
 
-function entryExplanation(layer: LayerId, entry: ColorEntry) {
-  return `${entry.definition} ${layerGuidance[layer]}`;
+function canvasRelationDisplayLabel(layer: LayerId, relation: CanvasItemRelation) {
+  return layer === "6" ? canvasRelationLabels[relation] : "证据记录";
 }
 
-function ChatAvatar({ role }: { role: ChatMessage["role"] }) {
-  return <span className={`chatAvatar avatar-${role}`}>{role === "assistant" ? "M" : "我"}</span>;
+const canvasStatusLabels: Record<CanvasItemStatus, string> = {
+  proposed: "待你确认",
+  user_confirmed: "你已确认",
+  user_corrected: "你已修正",
+  user_rejected: "你已否定",
+};
+
+function canvasItemDisplayEvidence(item: CanvasItem) {
+  return item.userNote || item.evidenceQuotes[0] || item.evidence ||
+    (item.source === "user" ? "由你直接加入" : "尚未保存证据摘录");
+}
+
+function ChatAvatar({ role, speaker }: { role: ChatMessage["role"]; speaker?: ChatMessage["speaker"] }) {
+  const safety = role === "assistant" && speaker === "safety_supervisor";
+  return <span className={`chatAvatar avatar-${role}${safety ? " avatar-safety" : ""}`}>{safety ? "安" : role === "assistant" ? "M" : "我"}</span>;
+}
+
+function CanvasChatSnapshot({
+  message,
+  onInspect,
+  onDownload,
+}: {
+  message: ChatMessage;
+  onInspect: (layer: LayerId, item: CanvasItem) => void;
+  onDownload: () => void;
+}) {
+  const snapshot = message.canvasSnapshot ?? createEmptyCanvas();
+  const coverage = layerIds.filter((layer) => snapshot[layer].length > 0).length;
+  return (
+    <section className={`canvasMessage canvasMessage-${message.canvasStatus ?? "ready"}${message.canvasVersionStatus === "outdated" ? " canvasMessage-outdated" : ""}`} aria-label="六层情绪画布">
+      <header>
+        <div>
+          <span>六层编码画布</span>
+          <strong>{message.content}</strong>
+        </div>
+        <b>{message.canvasVersionStatus === "outdated" ? "已有新版" : `${coverage}/6 层`}</b>
+      </header>
+      <div className="canvasMessageBody">
+        <div className="canvasMessageEmblem">
+          <Emblem canvas={snapshot} />
+          <span>{coverage ? `${coverage}/6 层形成纹章` : "当前无正式编码，纹章保留为空白基底"}</span>
+        </div>
+        <div className="canvasMessageLayers">
+          {layerIds.map((layer) => (
+            <section className={snapshot[layer].length ? "canvasMessageLayer hasCanvasCodes" : "canvasMessageLayer"} key={layer}>
+              <header>
+                <b>{layer}</b>
+                <strong>{layerLabels[layer]}</strong>
+              </header>
+              {snapshot[layer].length ? (
+                <ul>
+                  {snapshot[layer].map((item) => {
+                    const entry = entryByCode.get(item.code);
+                    return (
+                      <li key={item.id || item.code}>
+                        <button type="button" onClick={() => onInspect(layer, item)}>
+                          <div>
+                            <code>{item.code}</code><strong>{entry?.label || item.code}</strong>
+                            {layer === "6" && <span>{canvasRelationDisplayLabel(layer, item.relation)}</span>}
+                          </div>
+                          <p>{canvasItemDisplayEvidence(item)}</p>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <p className="canvasMessageEmpty">未记录</p>}
+            </section>
+          ))}
+        </div>
+      </div>
+      <footer>
+        <span>只呈现有原话证据的内容；空白层不会被推断补齐。</span>
+        <button type="button" onClick={onDownload}>下载画布</button>
+      </footer>
+    </section>
+  );
+}
+
+function CanvasRecordDetail({
+  layer,
+  item,
+  inquiryActive,
+  onBack,
+  onConfirm,
+  onDiscuss,
+  onDelete,
+}: {
+  layer: LayerId;
+  item: CanvasItem;
+  inquiryActive: boolean;
+  onBack: () => void;
+  onConfirm: () => void;
+  onDiscuss: () => void;
+  onDelete: () => void;
+}) {
+  const entry = entryByCode.get(item.code);
+  if (!entry) return null;
+  const references = entry.references.map((reference) => theoryReferences[reference]).filter(Boolean);
+  const confidenceLabel = item.confidence === "high"
+    ? "较充分"
+    : item.confidence === "medium" ? "部分匹配" : "未经过咨询师匹配";
+  return (
+    <div className="canvasRecordDetail">
+      <button className="detailBack" type="button" onClick={onBack}>返回全部编码</button>
+      <header>
+        <i style={{ backgroundColor: entry.hex }} />
+        <div><code>{item.code}</code><h3>{entry.label}</h3></div>
+      </header>
+      <div className="recordBadges">
+        <span className={`relationBadge relation-${item.relation}`}>{canvasRelationDisplayLabel(layer, item.relation)}</span>
+        <span>{canvasStatusLabels[item.status]}</span>
+        <span>理论匹配：{confidenceLabel}</span>
+      </div>
+
+      <section>
+        <h4>实际记录</h4>
+        <p>{canvasItemDisplayEvidence(item)}</p>
+      </section>
+      <section>
+        <h4>用户原话证据</h4>
+        {item.evidenceQuotes.length
+          ? item.evidenceQuotes.map((quote, index) => <blockquote key={`${item.id}-quote-${index}`}>{quote}</blockquote>)
+          : <p className="detailEmpty">这条记录没有单独保存原话摘录。</p>}
+        <small className="immutableEvidenceNote">原话作为对话证据保留，不会在画布详情中改写。</small>
+      </section>
+      <section>
+        <h4>理论描述</h4>
+        <p>{entry.definition}</p>
+        <dl>
+          <div><dt>元含义</dt><dd>{entry.coreMeaning}</dd></div>
+          <div><dt>相近项边界</dt><dd>{entry.boundary}</dd></div>
+          <div><dt>本层选择规则</dt><dd>{layerTheoryRules[layer].selectionRule}</dd></div>
+        </dl>
+      </section>
+      <section>
+        <h4>理论选择根据</h4>
+        <p>{item.rationale || (item.source === "user" ? "这项由你直接选择，尚未经过咨询师理论匹配。" : "没有单独保存选择理由。")}</p>
+      </section>
+      {references.length > 0 && <small className="recordReferences">理论来源：{references.slice(0, 3).join("；")}</small>}
+      <div className="recordDetailActions">
+        {item.status !== "user_confirmed" && <button type="button" onClick={onConfirm}>确认记录</button>}
+        <button className="discussRecordAction" type="button" onClick={onDiscuss}>
+          {inquiryActive ? "返回对话继续探讨" : "对此有疑问，继续谈"}
+        </button>
+        <button className="dangerAction" type="button" onClick={onDelete}>撤下记录</button>
+      </div>
+    </div>
+  );
 }
 
 export default function Home() {
-  const [mode, setMode] = useState<ExperienceMode>("direct");
   const [chatView, setChatView] = useState<ChatView>("wide");
   const [messages, setMessages] = useState<ChatMessage[]>(assessmentWelcome);
   const [input, setInput] = useState("");
   const [canvas, setCanvas] = useState<EmotionCanvas>(() => createEmptyCanvas());
   const [preferences, setPreferences] = useState<UserPreferences>(defaultPreferences);
-  const [roleplay, setRoleplay] = useState<RoleplayConfig>(defaultRoleplay);
-  const [roleplayStarted, setRoleplayStarted] = useState(false);
   const [conversationState, setConversationState] = useState<ConversationState>(() => createConversationState());
   const [supervisionCheckpoint, setSupervisionCheckpoint] = useState<SupervisionCheckpoint | null>(null);
   const [supervisionStatus, setSupervisionStatus] = useState<ConversationThread["supervisionStatus"]>("idle");
-  const [activeLayer, setActiveLayer] = useState<LayerId>("1");
-  const [directSearch, setDirectSearch] = useState("");
+  const [investigationWorksheet, setInvestigationWorksheet] = useState<InvestigationWorksheet>(
+    () => createInvestigationWorksheet("assessment-default"),
+  );
   const [userTurnCount, setUserTurnCount] = useState(0);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [deliveryStatus, setDeliveryStatus] = useState<"thinking" | "typing">("thinking");
   const [showConvergenceActions, setShowConvergenceActions] = useState(false);
+  const [consultantInteraction, setConsultantInteraction] = useState<ConsultantInteraction | null>(null);
+  const [failedCanvasCommand, setFailedCanvasCommand] = useState<"checkpoint" | "finish" | null>(null);
   const [traces, setTraces] = useState<ToolTrace[]>([]);
   const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryItem[]>([]);
+  const [canvasTombstones, setCanvasTombstones] = useState<CanvasTombstone[]>([]);
+  const [canvasInquiry, setCanvasInquiry] = useState<CanvasInquiry | null>(null);
   const [canvasInspectorOpen, setCanvasInspectorOpen] = useState(false);
   const [canvasInspectorTab, setCanvasInspectorTab] = useState<"current" | "history">("current");
+  const [selectedCanvasRecord, setSelectedCanvasRecord] = useState<{ layer: LayerId; code: string } | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<"pdf" | "png" | "json">("pdf");
+  const [exportDetails, setExportDetails] = useState(true);
+  const [exportHistory, setExportHistory] = useState(false);
+  const [exportSummary, setExportSummary] = useState(false);
+  const [exportConversation, setExportConversation] = useState(false);
   const [unseenCanvasUpdates, setUnseenCanvasUpdates] = useState(0);
-  const [preferenceSuggestion, setPreferenceSuggestion] = useState<string | null>(null);
   const [apiState, setApiState] = useState<ApiState>({
     checked: false,
     configured: false,
     model: "deepseek-v4-flash",
   });
-  const [runMeta, setRunMeta] = useState<{ latencyMs?: number; totalTokens?: number }>({});
-  const [notice, setNotice] = useState("请选择一种方式开始；每个对话都有独立画布与上下文");
+  const [modelGateway, setModelGateway] = useState<LocalModelGateway>({
+    provider: "",
+    baseUrl: "",
+    apiKey: "",
+    model: "",
+  });
+  const [modelGatewayOpen, setModelGatewayOpen] = useState(false);
+  const [notice, setNotice] = useState("每个对话都有独立画布与上下文");
   const [workspaceHydrated, setWorkspaceHydrated] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState("assessment-default");
   const [conversationWorkspace, setConversationWorkspace] = useState<ConversationWorkspace>(
@@ -655,16 +1065,18 @@ export default function Home() {
   const startedTurnNumbersRef = useRef<Record<string, number>>({});
 
   const conversationThreads = useMemo(() => {
-    const visibleMode = mode === "direct"
-      ? conversationWorkspace.threads[activeConversationId]?.mode
-      : mode;
     return conversationWorkspace.order
       .map((id) => conversationWorkspace.threads[id])
-      .filter((thread): thread is ConversationThread => Boolean(thread) && thread.mode === visibleMode)
+      .filter((thread): thread is ConversationThread => Boolean(thread) && thread.mode === "assessment")
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  }, [activeConversationId, conversationWorkspace, mode]);
+  }, [conversationWorkspace]);
 
   const activeThread = conversationWorkspace.threads[activeConversationId];
+  const latestAssistantSpeaker = useMemo(
+    () => [...messages].reverse().find((message) => message.role === "assistant")?.speaker ?? "consultant",
+    [messages],
+  );
+  const safetySupervisorVisible = conversationState.safety.supervisorActive || latestAssistantSpeaker === "safety_supervisor";
 
   function installConversationWorkspace(workspace: ConversationWorkspace) {
     conversationWorkspaceRef.current = workspace;
@@ -680,14 +1092,16 @@ export default function Home() {
       input,
       userTurnCount,
       sessionComplete,
-      roleplayStarted,
       conversationState,
+      consultantInteraction,
       supervisionCheckpoint,
       supervisionStatus,
+      investigationWorksheet,
+      canvasInquiry,
       canvas,
       canvasHistory,
-      preferences: preferences.remember ? preferences : { ...defaultPreferences },
-      roleplay,
+      canvasTombstones,
+      preferences,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -712,19 +1126,20 @@ export default function Home() {
     setInput(thread.input);
     setUserTurnCount(thread.userTurnCount);
     setSessionComplete(thread.sessionComplete);
-    setRoleplayStarted(thread.roleplayStarted);
     setConversationState(thread.conversationState);
+    setConsultantInteraction(thread.consultantInteraction);
     setSupervisionCheckpoint(thread.supervisionCheckpoint);
     setSupervisionStatus(thread.supervisionStatus);
+    setInvestigationWorksheet(thread.investigationWorksheet);
+    setCanvasInquiry(thread.canvasInquiry);
     setCanvas(thread.canvas);
     setCanvasHistory(thread.canvasHistory);
+    setCanvasTombstones(thread.canvasTombstones);
     setPreferences(thread.preferences);
-    setRoleplay(thread.roleplay);
     setTraces([]);
     setCanvasInspectorOpen(false);
-    setPreferenceSuggestion(null);
-    setShowConvergenceActions(false);
-    setRunMeta({});
+    setSelectedCanvasRecord(null);
+    setShowConvergenceActions(thread.consultantInteraction?.type === "closure_offer");
   }
 
   const selectedCount = useMemo(
@@ -735,52 +1150,39 @@ export default function Home() {
     () => layerIds.filter((layer) => canvas[layer].length > 0).length,
     [canvas],
   );
-  const directEntries = useMemo(() => {
-    const query = directSearch.trim().toLocaleLowerCase("zh-CN");
-    return entries.filter((entry) => {
-      if (!entry.code.startsWith(`${activeLayer}.`) || entry.code.endsWith(".99")) return false;
-      if (!query) return true;
-      return `${entry.label}${entry.definition}${entry.boundary}${entry.metaphor}${entry.code}`
-        .toLocaleLowerCase("zh-CN")
-        .includes(query);
-    });
-  }, [activeLayer, directSearch]);
-
+  const selectedCanvasItem = useMemo(() => {
+    if (!selectedCanvasRecord) return null;
+    return canvas[selectedCanvasRecord.layer].find((item) => item.code === selectedCanvasRecord.code) ?? null;
+  }, [canvas, selectedCanvasRecord]);
   useEffect(() => {
     const currentStoredWorkspace = window.localStorage.getItem(workspaceStorageKey);
     const previousStoredWorkspace = currentStoredWorkspace
       ? null
-      : window.localStorage.getItem(previousWorkspaceStorageKey);
+      : window.localStorage.getItem(immediatePreviousWorkspaceStorageKey) ??
+        window.localStorage.getItem(previousWorkspaceStorageKey) ??
+        window.localStorage.getItem(olderWorkspaceStorageKey) ??
+        window.localStorage.getItem(oldestWorkspaceStorageKey);
     const storedWorkspace = currentStoredWorkspace ?? previousStoredWorkspace;
     if (storedWorkspace) {
       try {
         const saved = JSON.parse(storedWorkspace) as Record<string, unknown>;
         const workspace = sanitizeConversationWorkspace(saved.workspace);
-        const savedMode: ExperienceMode = saved.mode === "assessment" || saved.mode === "roleplay"
-          ? saved.mode
-          : "direct";
         const savedView: ChatView = saved.chatView === "phone" ? "phone" : "wide";
-        const savedLayer = layerIds.includes(saved.activeLayer as LayerId)
-          ? saved.activeLayer as LayerId
-          : "1";
-        const activeMode: ConversationMode = savedMode === "roleplay" ? "roleplay" : "assessment";
         const requestedId = typeof saved.activeConversationId === "string"
           ? saved.activeConversationId
-          : workspace.activeByMode[activeMode];
+          : workspace.activeByMode.assessment;
         const activeId = workspace.threads[requestedId]
           ? requestedId
-          : workspace.activeByMode[activeMode];
+          : workspace.activeByMode.assessment;
         const thread = workspace.threads[activeId];
         conversationWorkspaceRef.current = workspace;
         queueMicrotask(() => {
           setConversationWorkspace(workspace);
-          setMode(savedMode);
           setChatView(savedView);
-          setActiveLayer(savedLayer);
           loadConversationThread(thread);
           setWorkspaceHydrated(true);
           setNotice(previousStoredWorkspace
-             ? "旧工作区已迁移到 v5；对话、画布和上下文保持不变"
+             ? "旧工作区已迁移；画布词条现在可以回到原对话继续探讨"
             : "已恢复当前对话；其他对话保持独立");
         });
       } catch {
@@ -800,9 +1202,7 @@ export default function Home() {
           const thread = migrated.workspace.threads[migrated.activeConversationId];
           queueMicrotask(() => {
             setConversationWorkspace(migrated.workspace);
-            setMode(migrated.mode);
             setChatView(migrated.chatView);
-            setActiveLayer(migrated.activeLayer);
             loadConversationThread(thread);
             setWorkspaceHydrated(true);
             setNotice("旧工作区已迁移为相互隔离的对话线程");
@@ -815,10 +1215,74 @@ export default function Home() {
       }
     }
 
-    getConsultantStatus()
-      .then((state) => setApiState({ ...state, checked: true }))
-      .catch(() => setApiState((current) => ({ ...current, checked: true })));
+    const savedGateway = window.localStorage.getItem(modelGatewayStorageKey);
+    let hasSavedGateway = false;
+    if (savedGateway) {
+      try {
+        const parsed = JSON.parse(savedGateway) as Partial<LocalModelGateway>;
+        const restoredGateway = {
+          provider: typeof parsed.provider === "string" ? parsed.provider : "",
+          baseUrl: normalizeGatewayBaseUrl(parsed.baseUrl),
+          apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.slice(0, 2048) : "",
+          model: typeof parsed.model === "string" ? parsed.model.slice(0, 256) : "",
+        };
+        queueMicrotask(() => setModelGateway(restoredGateway));
+        if (parsed.apiKey && parsed.baseUrl && parsed.model) {
+          hasSavedGateway = true;
+          queueMicrotask(() => setApiState((current) => ({
+              ...current,
+              checked: true,
+              configured: true,
+              model: String(parsed.model).slice(0, 256),
+              provider: typeof parsed.provider === "string" ? parsed.provider : "custom",
+              baseUrl: normalizeGatewayBaseUrl(parsed.baseUrl),
+            })));
+        }
+      } catch {
+        window.localStorage.removeItem(modelGatewayStorageKey);
+      }
+    }
+    if (!hasSavedGateway) {
+      getConsultantStatus()
+        .then((state) => setApiState({ ...state, checked: true }))
+        .catch(() => setApiState((current) => ({ ...current, checked: true })));
+    }
   }, []);
+
+  function updateModelGateway(next: Partial<LocalModelGateway>) {
+    setModelGateway((current) => ({ ...current, ...next }));
+  }
+
+  function saveModelGateway() {
+    const normalized = {
+      ...modelGateway,
+      baseUrl: normalizeGatewayBaseUrl(modelGateway.baseUrl),
+      apiKey: modelGateway.apiKey.trim().slice(0, 2048),
+      model: modelGateway.model.trim().slice(0, 256),
+    };
+    setModelGateway(normalized);
+    window.localStorage.setItem(modelGatewayStorageKey, JSON.stringify(normalized));
+    setModelGatewayOpen(false);
+    setApiState((current) => ({
+      ...current,
+      checked: true,
+      configured: Boolean(normalized.apiKey && normalized.baseUrl && normalized.model),
+      model: normalized.model || current.model,
+      provider: normalized.provider || current.provider,
+      baseUrl: normalized.baseUrl || current.baseUrl,
+    }));
+    setNotice("模型 API 配置已保存；密钥只保存在当前浏览器，并通过服务端请求使用");
+    void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
+  }
+
+  function clearModelGateway() {
+    const empty = { provider: "", baseUrl: "", apiKey: "", model: "" };
+    setModelGateway(empty);
+    window.localStorage.removeItem(modelGatewayStorageKey);
+    setModelGatewayOpen(false);
+    void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
+    setNotice("已清除浏览器中的自定义模型 API 配置，将恢复服务端默认配置");
+  }
 
   useEffect(() => {
     if (!workspaceHydrated) return;
@@ -830,14 +1294,16 @@ export default function Home() {
       input,
       userTurnCount,
       sessionComplete,
-      roleplayStarted,
       conversationState,
+      consultantInteraction,
       supervisionCheckpoint,
       supervisionStatus,
+      investigationWorksheet,
+      canvasInquiry,
       canvas,
       canvasHistory,
-      preferences: preferences.remember ? preferences : { ...defaultPreferences },
-      roleplay,
+      canvasTombstones,
+      preferences,
       updatedAt: new Date().toISOString(),
     };
     const workspace: ConversationWorkspace = {
@@ -850,32 +1316,31 @@ export default function Home() {
       window.localStorage.setItem(
         workspaceStorageKey,
         JSON.stringify({
-          version: 4,
-          mode,
+          version: 11,
           chatView,
-          activeLayer,
           activeConversationId,
           workspace,
         }),
       );
+      supersededWorkspaceStorageKeys.forEach((key) => window.localStorage.removeItem(key));
     }, 120);
     return () => window.clearTimeout(saveTimer);
   }, [
     workspaceHydrated,
-    mode,
     chatView,
     canvas,
-    roleplay,
-    activeLayer,
     canvasHistory,
+    canvasTombstones,
     messages,
     input,
     userTurnCount,
     sessionComplete,
-    roleplayStarted,
     conversationState,
+    consultantInteraction,
     supervisionCheckpoint,
     supervisionStatus,
+    investigationWorksheet,
+    canvasInquiry,
     preferences,
     activeConversationId,
     conversationWorkspace,
@@ -883,7 +1348,7 @@ export default function Home() {
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, isSending]);
+  }, [messages, isSending, showConvergenceActions, consultantInteraction]);
 
   useEffect(() => {
     if (!canvasInspectorOpen) return;
@@ -895,10 +1360,44 @@ export default function Home() {
   }, [canvasInspectorOpen]);
 
   function updatePreferences(patch: Partial<UserPreferences>) {
-    setPreferences((current) => ({ ...current, ...patch }));
+    setPreferences((current) => current.style.locked ? current : ({ ...current, ...patch }));
   }
 
-  function recordCanvasEvents(events: Array<{ label: string; detail: string }>) {
+  function selectConsultantPersona(preset: ConsultantPersonaId) {
+    setPreferences((current) => current.style.locked
+      ? current
+      : { ...current, style: styleSnapshotForPreset(preset, false) });
+  }
+
+  function updateConsultantStyle(patch: Partial<ConsultantStyleProfile>) {
+    setPreferences((current) => ({
+      ...current,
+      style: updateConsultantStyleSnapshot(current.style, patch),
+    }));
+  }
+
+  function startAssessmentConversation() {
+    if (preferences.style.locked || isSending) return;
+    const lockedStyle = { ...preferences.style, locked: true };
+    setPreferences((current) => ({ ...current, style: lockedStyle }));
+    setMessages(assessmentWelcome.map((message) => ({
+      ...message,
+      id: makeId("assessment-welcome"),
+      sentAt: new Date().toISOString(),
+      speaker: "consultant" as const,
+    })));
+    setNotice(`已使用“${consultantPersonaLabels[lockedStyle.preset]}”开始；本次对话中的人格保持不变`);
+  }
+
+  function recordCanvasEvents(events: Array<{
+    label: string;
+    detail: string;
+    operation?: CanvasHistoryItem["operation"];
+    layer?: LayerId;
+    code?: string;
+    before?: CanvasItem;
+    after?: CanvasItem;
+  }>) {
     if (!events.length) return;
     const createdAt = new Date().toISOString();
     const historyItems = events.map((event) => ({
@@ -906,6 +1405,11 @@ export default function Home() {
       label: event.label,
       detail: event.detail,
       createdAt,
+      operation: event.operation ?? "system_update",
+      layer: event.layer,
+      code: event.code,
+      before: event.before,
+      after: event.after,
     }));
     setCanvasHistory((current) => [...historyItems, ...current].slice(0, 60));
     if (!canvasInspectorOpen) {
@@ -919,28 +1423,122 @@ export default function Home() {
     setUnseenCanvasUpdates(0);
   }
 
-  function changeMode(nextMode: ExperienceMode) {
-    if (nextMode === mode) return;
-    const workspace = commitActiveThread();
-    setMode(nextMode);
-    if (nextMode !== "direct") {
-      const thread = workspace.threads[workspace.activeByMode[nextMode]];
-      loadConversationThread(thread);
+  function inspectCanvasItem(layer: LayerId, item: CanvasItem) {
+    setSelectedCanvasRecord({ layer, code: item.code });
+    openCanvasInspector("current");
+  }
+
+  function beginCanvasInquiry(layer: LayerId, item: CanvasItem) {
+    if (conversationState.safety.supervisorPhase === "close") {
+      setNotice("安全流程已经关闭这段对话，不能在其中恢复普通咨询");
+      return;
     }
-    setTraces([]);
-    setCanvasInspectorOpen(false);
-    setPreferenceSuggestion(null);
+    if (activeThread?.mode !== "assessment") {
+      setNotice("编码探讨需要回到产生这份画布的自我理解对话");
+      return;
+    }
+    const sameInquiry = canvasInquiry?.layer === layer && canvasInquiry.code === item.code;
+    setCanvasInquiry(sameInquiry ? canvasInquiry : createCanvasInquiry(layer, item, userTurnCount));
+    setSessionComplete(false);
     setShowConvergenceActions(false);
-    setRunMeta({});
-    setNotice(
-      nextMode === "direct"
-        ? "直接记录只修改当前对话的画布，不会影响其他对话"
-        : nextMode === "assessment"
-          ? "已打开该引导式对话；其他对话上下文不会注入"
-          : workspace.threads[workspace.activeByMode.roleplay].roleplayStarted
-            ? "已恢复该角色扮演，可以从原处继续"
-            : "先定义场景与角色；开始后 AI 会推进对话并收集线索",
+    setConsultantInteraction(null);
+    setCanvasInspectorOpen(false);
+    setSelectedCanvasRecord(null);
+    setNotice(`已回到原对话，接下来只集中讨论“${entryByCode.get(item.code)?.label || item.code}”这条理解`);
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  function continueCanvasInquiry() {
+    if (!canvasInquiry) return;
+    setCanvasInquiry({ ...canvasInquiry, status: "open", readinessReason: undefined, updatedAt: new Date().toISOString() });
+    setConsultantInteraction(null);
+    setShowConvergenceActions(false);
+    setNotice(`继续讨论“${canvasInquiry.label}”；画布保持不变`);
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  function cancelCanvasInquiry() {
+    if (!canvasInquiry) return;
+    setCanvasInquiry(null);
+    if (consultantInteraction?.type === "canvas_inquiry_ready") setConsultantInteraction(null);
+    setShowConvergenceActions(false);
+    setNotice("已退出这条编码的集中讨论，当前画布没有改变");
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  function appendCanvasRevisionMessage(content: string) {
+    setMessages((current) => [
+      ...current.map((message) => (
+        message.kind === "summary" || /^【(?:最终整理|此时此刻的完整描述)/.test(message.content)
+          ? { ...message, summaryStatus: "outdated" as const }
+          : message
+      )),
+      {
+        id: makeId("canvas-event"),
+        role: "assistant" as const,
+        kind: "canvas_event" as const,
+        content,
+        sentAt: new Date().toISOString(),
+        speaker: "consultant" as const,
+      },
+    ]);
+  }
+
+  function syncLatestCanvasMessage(nextCanvas: EmotionCanvas) {
+    setMessages((current) => {
+      const latestCanvasIndex = current.findLastIndex((message) => message.kind === "canvas");
+      if (latestCanvasIndex < 0) return current;
+      return current.map((message, index) => index === latestCanvasIndex
+        ? {
+            ...message,
+            content: "当前六层编码画布 · 已由你修订",
+            canvasSnapshot: nextCanvas,
+            canvasStatus: layerIds.some((layer) => nextCanvas[layer].length) ? "ready" as const : "empty" as const,
+          }
+        : message);
+    });
+  }
+
+  function updateCanvasItem(
+    layer: LayerId,
+    code: string,
+    patch: Partial<Pick<CanvasItem, "relation" | "status" | "userNote" | "evidence" | "evidenceQuotes">>,
+    historyDetail: string,
+  ) {
+    const now = new Date().toISOString();
+    const before = canvas[layer].find((item) => item.code === code);
+    const nextCanvas: EmotionCanvas = {
+      ...canvas,
+      [layer]: canvas[layer].map((item) => item.code === code
+        ? { ...item, ...patch, source: "user" as const, updatedAt: now }
+        : item),
+    };
+    setCanvas(nextCanvas);
+    syncLatestCanvasMessage(nextCanvas);
+    const entry = entryByCode.get(code);
+    const after = nextCanvas[layer].find((item) => item.code === code);
+    recordCanvasEvents([{
+      label: "你修正了画布",
+      detail: historyDetail,
+      operation: patch.status === "user_confirmed" ? "confirm" : "correct",
+      layer,
+      code,
+      before,
+      after,
+    }]);
+    appendCanvasRevisionMessage(
+      `画布记录已更新：${code} ${entry?.label || code}，${historyDetail}。此前生成的整理仍保留，但需要按当前画布重新生成。`,
     );
+  }
+
+  function confirmCanvasItem(layer: LayerId, item: CanvasItem) {
+    updateCanvasItem(
+      layer,
+      item.code,
+      { status: "user_confirmed" },
+      `确认 ${canvasRelationDisplayLabel(layer, item.relation)} · ${entryByCode.get(item.code)?.label || item.code}`,
+    );
+    setNotice("这条记录已确认；后续咨询师会使用确认后的画布");
   }
 
   function switchConversation(threadId: string) {
@@ -953,24 +1551,21 @@ export default function Home() {
       activeByMode: { ...workspace.activeByMode, [thread.mode]: thread.id },
     };
     installConversationWorkspace(nextWorkspace);
-    if (mode !== "direct") setMode(thread.mode);
     loadConversationThread(thread);
     setNotice("已切换对话；上下文、画布和交流设定均来自这一对话");
   }
 
-  function createNewConversation(requestedMode?: ConversationMode) {
+  function createNewConversation() {
     if (isSending) return;
     const workspace = commitActiveThread();
-    const threadMode = requestedMode ?? (mode === "roleplay" ? "roleplay" : "assessment");
     const id = makeId("conversation");
-    const thread = createConversationThread(threadMode, id);
+    const thread = createConversationThread(id);
     const nextWorkspace: ConversationWorkspace = {
       threads: { ...workspace.threads, [id]: thread },
       order: [...workspace.order, id].slice(-30),
-      activeByMode: { ...workspace.activeByMode, [threadMode]: id },
+      activeByMode: { assessment: id },
     };
     installConversationWorkspace(nextWorkspace);
-    if (mode !== "direct") setMode(threadMode);
     loadConversationThread(thread);
     setNotice("已新建空白对话；不会读取其他对话的消息、画布或总结");
   }
@@ -990,7 +1585,7 @@ export default function Home() {
     const threads = { ...workspace.threads };
     delete threads[activeThread.id];
     if (!replacement) {
-      replacement = createConversationThread(activeThread.mode, makeId("conversation"));
+      replacement = createConversationThread(makeId("conversation"));
       threads[replacement.id] = replacement;
       remainingIds.push(replacement.id);
     }
@@ -1012,8 +1607,14 @@ export default function Home() {
     options: { command?: "start" | "checkpoint" | "finish"; displayText?: string } = {},
   ) {
     const content = text.trim();
-    if (!content || sendingRef.current || sessionComplete) return;
+    if (!content || sendingRef.current || sessionComplete || !preferences.style.locked) return;
+    const command = options.command ?? (
+      /^(?:请)?(?:调用|生成|整理)(?:一下|当前|六层|情绪|编码)*画布(?:并)?(?:继续|不要结束)?[。！!？?，,\s]*$/.test(content)
+        ? "checkpoint" as const
+        : undefined
+    );
     sendingRef.current = true;
+    setFailedCanvasCommand(null);
 
     const shownContent = options.displayText?.trim() || content;
     const userMessage: ChatMessage = {
@@ -1023,31 +1624,27 @@ export default function Home() {
       sentAt: new Date().toISOString(),
     };
     const nextMessages = [...messages, userMessage];
-    const nextTurn = options.command ? userTurnCount : userTurnCount + 1;
-    const runtimeTurnNumber = nextMessages.filter((message) => message.role === "user").length;
+    const contextMessages = nextMessages.filter(
+      (message) => message.kind !== "canvas" && message.kind !== "canvas_event",
+    );
+    const nextTurn = command ? userTurnCount : userTurnCount + 1;
+    const runtimeTurnNumber = contextMessages.filter((message) => message.role === "user").length;
     startedTurnNumbersRef.current[activeConversationId] = runtimeTurnNumber;
     const currentThread = conversationWorkspaceRef.current.threads[activeConversationId];
-    const storedCandidate = sanitizeSupervisionCheckpoint(currentThread?.supervisionCheckpoint);
-    const stateCandidate = sanitizeSupervisionCheckpoint(supervisionCheckpoint);
-    const storedCheckpoint = storedCandidate?.conversationId === activeConversationId ? storedCandidate : null;
-    const stateCheckpoint = stateCandidate?.conversationId === activeConversationId ? stateCandidate : null;
-    const runtimeCheckpoint = isNewerSupervisionCheckpoint(storedCheckpoint, stateCheckpoint)
-      ? storedCheckpoint
-      : stateCheckpoint;
-    const runtimeConversationState = applySupervisionCheckpoint(
-      conversationState,
-      runtimeCheckpoint,
-      runtimeTurnNumber,
-    );
+    // The latest completed review may contribute one versioned directive to
+    // this turn; it never replaces the consultant's coding or persona state.
+    const runtimeCheckpoint = supervisionCheckpoint;
+    const runtimeConversationState = conversationState;
+    const runtimeCanvasInquiry = canvasInquiry;
     const contextPacket = buildConversationContextPacket({
       conversationId: activeConversationId,
       turnId: userMessage.id,
       contextVersion: (currentThread?.contextVersion ?? 1) + 1,
-      messages: nextMessages,
-      fullHistory: options.command === "checkpoint" || options.command === "finish",
+      messages: contextMessages,
+      fullHistory: command === "checkpoint" || command === "finish",
       semanticThread: runtimeConversationState.semanticThread,
     });
-    if (currentThread && currentThread.title.startsWith("新的 ") && !options.command) {
+    if (currentThread && currentThread.title.startsWith("新的 ") && !command) {
       installConversationWorkspace({
         ...conversationWorkspaceRef.current,
         threads: {
@@ -1068,31 +1665,56 @@ export default function Home() {
     setDeliveryStatus("thinking");
     setSupervisionStatus("pending");
     setTraces([]);
-    setPreferenceSuggestion(null);
     setShowConvergenceActions(false);
+    setConsultantInteraction(null);
     setNotice(
-      options.command === "finish"
+      command === "finish"
         ? "正在核对证据并生成最终完整描述…"
-        : options.command === "checkpoint"
+        : command === "checkpoint"
           ? "正在按当前证据生成阶段完整描述，不会结束对话…"
-          : "正在对照已有记录，新增或修正本轮编码…",
+          : "咨询师正在根据六层理论理解这段话…",
     );
 
     try {
       const turnConversationId = activeConversationId;
-      const result = await runConversationTurn({
+      const worksheetUpdate = await updateInvestigationWorksheetViaApi({
         conversationId: turnConversationId,
-        conversationTitle: currentThread?.title || shownContent.slice(0, 42) || "未命名对话",
-        mode,
         turnId: userMessage.id,
         turnNumber: runtimeTurnNumber,
         userMessage: content,
-        conversationMessages: nextMessages,
+        worksheet: investigationWorksheet,
+        canvas,
+        modelGateway: modelGateway.apiKey && modelGateway.baseUrl && modelGateway.model ? modelGateway : undefined,
+      });
+      const nextWorksheet = worksheetUpdate.worksheet;
+      setInvestigationWorksheet(nextWorksheet);
+      const worksheetThread = conversationWorkspaceRef.current.threads[turnConversationId];
+      if (worksheetThread) {
+        installConversationWorkspace({
+          ...conversationWorkspaceRef.current,
+          threads: {
+            ...conversationWorkspaceRef.current.threads,
+            [turnConversationId]: {
+              ...worksheetThread,
+              investigationWorksheet: nextWorksheet,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
+      const consultantReadsWorksheet = Boolean(command) || (nextTurn > 0 && nextTurn % 2 === 0);
+      const result = await runConversationTurn({
+        conversationId: turnConversationId,
+        conversationTitle: currentThread?.title || shownContent.slice(0, 42) || "未命名对话",
+        turnId: userMessage.id,
+        turnNumber: runtimeTurnNumber,
+        userMessage: content,
+        conversationMessages: contextMessages,
         context: contextPacket,
         conversationStateBefore: runtimeConversationState,
         canvasBefore: canvas,
         previousCheckpoint: runtimeCheckpoint,
-        sessionCommand: options.command ?? "continue",
+        sessionCommand: command ?? "continue",
         requestBody: {
           messages: contextPacket.recentMessages.map(({ role, content: messageContent }) => ({
             role,
@@ -1100,12 +1722,16 @@ export default function Home() {
           })),
           context: contextPacket,
           canvas,
+          canvasTombstones,
           preferences,
-          mode,
+          styleSnapshot: preferences.style,
           turnNumber: runtimeTurnNumber,
-          roleplayConfig: roleplay,
           conversationState: runtimeConversationState,
-          sessionCommand: options.command,
+          sessionCommand: command,
+          investigationWorksheet: consultantReadsWorksheet ? nextWorksheet : undefined,
+          worksheetReadRevision: consultantReadsWorksheet ? nextWorksheet.revision : null,
+          canvasInquiry: runtimeCanvasInquiry,
+          modelGateway: modelGateway.apiKey && modelGateway.baseUrl && modelGateway.model ? modelGateway : undefined,
         },
         onSupervision: async (supervision: SupervisionResponse) => {
           const workspace = conversationWorkspaceRef.current;
@@ -1129,35 +1755,28 @@ export default function Home() {
             if (activeConversationIdRef.current === turnConversationId) setSupervisionStatus("idle");
             return true;
           }
-          const rawCheckpoint = sanitizeSupervisionCheckpoint(supervision.checkpoint);
-          if (!rawCheckpoint || rawCheckpoint.conversationId !== turnConversationId) return false;
-          const checkpoint = retargetLateSupervisionWarning(
-            rawCheckpoint,
-            startedTurnNumbersRef.current[turnConversationId] ?? rawCheckpoint.reviewedThroughTurnNumber,
-          );
-          const currentCheckpoint = sanitizeSupervisionCheckpoint(target.supervisionCheckpoint);
-          if (!isNewerSupervisionCheckpoint(checkpoint, currentCheckpoint)) return false;
-          const nextThread = {
-            ...target,
-            conversationState: applySupervisionCheckpoint(target.conversationState, checkpoint),
-            supervisionCheckpoint: checkpoint,
-            supervisionStatus: "ready" as const,
-            updatedAt: new Date().toISOString(),
-          };
-          installConversationWorkspace({
-            ...workspace,
-            threads: { ...workspace.threads, [turnConversationId]: nextThread },
+          const startedTurn = startedTurnNumbersRef.current[turnConversationId] ?? 0;
+          const saved = supervisionCheckpointStore.saveIfNewer({
+            workspace,
+            conversationId: turnConversationId,
+            checkpoint: supervision.checkpoint,
+            latestStartedTurnNumber: startedTurn,
           });
+          installConversationWorkspace(saved.workspace);
           if (activeConversationIdRef.current === turnConversationId) {
-            setSupervisionCheckpoint(checkpoint);
-            setSupervisionStatus("ready");
+            if (saved.applied && saved.checkpoint) setSupervisionCheckpoint(saved.checkpoint);
+            setSupervisionStatus(saved.status);
           }
-          return checkpoint;
+          return saved.applied;
         },
       });
       if (!result.reply) throw new Error("这次没有收到有效回复");
 
       setUserTurnCount(nextTurn);
+      const worksheetAfterTurn = result.canvas
+        ? syncWorksheetFormalCodes(nextWorksheet, result.canvas)
+        : nextWorksheet;
+      setInvestigationWorksheet(worksheetAfterTurn);
       const latestThread = conversationWorkspaceRef.current.threads[activeConversationId];
       if (latestThread) {
         installConversationWorkspace({
@@ -1169,6 +1788,7 @@ export default function Home() {
               contextVersion: contextPacket.contextVersion,
               checkpoint: contextCheckpoint(contextPacket),
               supervisionStatus: "pending",
+              investigationWorksheet: worksheetAfterTurn,
               updatedAt: new Date().toISOString(),
             },
           },
@@ -1178,11 +1798,6 @@ export default function Home() {
       const nextTraces = result.traces ?? [];
       setTraces(nextTraces);
       recordCanvasEvents(nextTraces);
-      setPreferenceSuggestion(result.preferenceSuggestion ?? null);
-      setRunMeta({
-        latencyMs: result.latencyMs,
-        totalTokens: result.usage?.totalTokens,
-      });
       setApiState((current) => ({
         ...current,
         configured: true,
@@ -1200,7 +1815,27 @@ export default function Home() {
           {
             id: makeId("assistant"),
             role: "assistant",
+            kind: result.canvasPresentation ? "summary" as const : "text" as const,
             content: messageContent,
+            sentAt: new Date().toISOString(),
+            speaker: result.speaker === "safety_supervisor" ? "safety_supervisor" : "consultant",
+          },
+        ]);
+      }
+      if (result.canvasPresentation) {
+        const snapshot = sanitizeCanvas(result.canvasPresentation.canvas);
+        setMessages((current) => [
+          ...current.map((message) => message.kind === "canvas"
+            ? { ...message, canvasVersionStatus: "outdated" as const }
+            : message),
+          {
+            id: makeId("canvas"),
+            role: "assistant",
+            kind: "canvas",
+            content: result.canvasPresentation!.title,
+            canvasSnapshot: snapshot,
+            canvasStatus: result.canvasPresentation!.status,
+            canvasVersionStatus: "current",
             sentAt: new Date().toISOString(),
           },
         ]);
@@ -1209,21 +1844,35 @@ export default function Home() {
         result.conversationState,
         conversationState,
       );
+      const nextInteraction = sanitizeConsultantInteraction(result.interaction);
       setConversationState(nextConversationState);
-      setShowConvergenceActions(Boolean(result.convergenceReminder));
+      setConsultantInteraction(nextInteraction);
+      if (nextInteraction?.type === "canvas_inquiry_ready" && runtimeCanvasInquiry) {
+        setCanvasInquiry(markCanvasInquiryReady(runtimeCanvasInquiry, nextInteraction.reason));
+      } else if (result.canvasPresentation && runtimeCanvasInquiry) {
+        setCanvasInquiry(null);
+      }
+      setShowConvergenceActions(Boolean(
+        result.convergenceReminder || nextInteraction?.type === "closure_offer",
+      ));
       setSessionComplete(Boolean(result.sessionComplete));
       setNotice(
-        result.sessionComplete
+        result.canvasPresentation?.status === "empty"
+          ? "整理已完成，但没有足够证据写入六层编码；空白层已如实展示"
+          : result.sessionComplete
           ? "本次信息收集已结束；你仍可修正右侧画布"
           : nextConversationState.closureReadiness === "ready"
             ? "当前话题已经稳定，可以整理、继续或结束"
             : nextConversationState.closureReadiness === "nearly_ready"
               ? "当前话题接近阶段稳定；仍可继续补充或直接整理"
+          : nextTraces.some((trace) => trace.tool === "consultant_autonomy")
+            ? "咨询师已回应；本轮未动态编码，选择整理后会生成六层画布"
           : result.traces?.length
             ? `已写入本轮线索 · 当前覆盖 ${result.coverage ?? coverage}/6 层`
             : "本轮没有足够依据写入新线索",
       );
     } catch (error) {
+      if (command === "checkpoint" || command === "finish") setFailedCanvasCommand(command);
       setSupervisionStatus("failed");
       const requestError = error as ChatRequestError;
       const message = error instanceof Error ? error.message : "这轮处理没有完成";
@@ -1263,97 +1912,290 @@ export default function Home() {
     }
   }
 
-  function startRoleplay() {
-    if (!roleplay.scene.trim() || !roleplay.aiRole.trim()) {
-      setNotice("请至少写清楚对话情景和 AI 扮演的角色");
-      return;
-    }
-    setRoleplayStarted(true);
-    const setup = `情景：${roleplay.scene}\n我的角色：${roleplay.userRole}\n你的角色：${roleplay.aiRole}\n本次目标：${roleplay.goal}`;
-    void runTurn(setup, {
-      command: "start",
-      displayText: `【角色设定】\n${setup}`,
-    });
-  }
-
   function finishConversation() {
+    setConsultantInteraction(null);
+    setShowConvergenceActions(false);
     void runTurn("请先核对整段对话与当前画布，补充遗漏、修正冲突，再按固定证据协议生成完整描述并结束本次对话。", {
       command: "finish",
-      displayText: "生成完整描述并结束本次对话",
+      displayText: "整理六层画布并结束本次对话",
     });
   }
 
   function createCheckpoint() {
+    setConsultantInteraction(null);
+    setShowConvergenceActions(false);
     void runTurn("请核对整段对话与当前画布，按固定证据协议生成当前完整描述；不要结束对话，整理后继续交流。", {
       command: "checkpoint",
-      displayText: "生成当前完整描述（继续对话）",
+      displayText: "整理六层画布并继续对话",
+    });
+  }
+
+  function updateCanvasFromInquiry() {
+    if (!canvasInquiry || canvasInquiry.status !== "ready_to_update") return;
+    setConsultantInteraction(null);
+    setShowConvergenceActions(false);
+    void runTurn("请核对当前讨论与原对话，重新判断被质疑的编码应当保留、撤下、替换还是补充，并生成更新后的画布。", {
+      command: "checkpoint",
+      displayText: `更新“${canvasInquiry.label}”讨论后的六层画布`,
     });
   }
 
   function continueAfterClosureOffer() {
     setShowConvergenceActions(false);
+    setConsultantInteraction(null);
+    setSessionComplete(false);
     setNotice("可以继续；直接说你还想展开的部分，不会重新从头问起");
     window.requestAnimationFrame(() => composerRef.current?.focus());
   }
 
+  function clarifyClosureUnknowns() {
+    const firstUnknown = consultantInteraction?.unresolvedItems?.[0]?.trim();
+    setInput(firstUnknown ? `关于“${firstUnknown}”，` : "我想先补充：");
+    setShowConvergenceActions(false);
+    setConsultantInteraction(null);
+    setSessionComplete(false);
+    setNotice("请直接补充你愿意说的部分；不需要逐项回答");
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  function keepEmptyCanvas() {
+    setShowConvergenceActions(false);
+    setConsultantInteraction(null);
+    setNotice(sessionComplete
+      ? "本次已结束；六层画布按现有证据保持空白"
+      : "画布已按现有证据保持空白，可以继续交流");
+  }
+
   function removeCanvasItem(layer: LayerId, code: string) {
     const label = entryByCode.get(code)?.label || code;
-    setCanvas((current) => ({
-      ...current,
-      [layer]: current[layer].filter((item) => item.code !== code),
-    }));
-    recordCanvasEvents([{ label: "你修正了画布", detail: `移除 ${layerLabels[layer]}·${label}` }]);
+    const before = canvas[layer].find((item) => item.code === code);
+    const nextCanvas = {
+      ...canvas,
+      [layer]: canvas[layer].filter((item) => item.code !== code),
+    };
+    setCanvas(nextCanvas);
+    syncLatestCanvasMessage(nextCanvas);
+    setCanvasTombstones((current) => [
+      ...current.filter((item) => !(item.layer === layer && item.code === code)),
+      { layer, code, createdAt: new Date().toISOString() },
+    ].slice(-120));
+    recordCanvasEvents([{
+      label: "你修正了画布",
+      detail: `移除 ${layerLabels[layer]}·${label}`,
+      operation: "delete",
+      layer,
+      code,
+      before,
+    }]);
+    appendCanvasRevisionMessage(
+      `画布记录已撤回：${code} ${label}。此前生成的整理仍保留，但需要按当前画布重新生成。`,
+    );
+    setSelectedCanvasRecord(null);
+    if (canvasInquiry?.layer === layer && canvasInquiry.code === code) {
+      setCanvasInquiry(null);
+      if (consultantInteraction?.type === "canvas_inquiry_ready") setConsultantInteraction(null);
+    }
     setNotice("你已纠正这条编码；后续对话会使用修正后的画布");
   }
 
-  function toggleManualCode(layer: LayerId, code: string) {
-    const entry = entryByCode.get(code);
-    const wasSelected = canvas[layer].some((item) => item.code === code);
-    setCanvas((current) => {
-      const exists = current[layer].some((item) => item.code === code);
-      return {
-        ...current,
-        [layer]: exists
-          ? current[layer].filter((item) => item.code !== code)
-          : [...current[layer], { code, source: "user" as const, evidence: "由你直接选择" }],
-      };
-    });
-    recordCanvasEvents([{
-      label: "直接记录更新",
-      detail: `${wasSelected ? "移除" : "新增"} ${layerLabels[layer]}·${entry?.label || code}`,
-    }]);
-    setNotice("直接记录已更新；这项选择完全由你决定");
-  }
-
-  function acceptPreferenceSuggestion() {
-    if (!preferenceSuggestion) return;
-    const combined = [preferences.customInstruction.trim(), preferenceSuggestion]
-      .filter(Boolean)
-      .join("；");
-    updatePreferences({ customInstruction: combined, remember: true });
-    setPreferenceSuggestion(null);
-    setNotice("这条交流偏好已保存到当前对话，不会带入新对话");
-  }
-
   function resetAll() {
-    createNewConversation(
-      mode === "direct"
-        ? activeThread?.mode ?? "assessment"
-        : mode === "roleplay" ? "roleplay" : "assessment",
-    );
-    setActiveLayer("1");
-    setDirectSearch("");
+    createNewConversation();
     setUnseenCanvasUpdates(0);
     setNotice("已新建独立对话；之前的对话仍保留在对话列表中");
   }
 
   async function copyCanvas() {
-    await navigator.clipboard.writeText(JSON.stringify({ mode, canvas, preferences }, null, 2));
+    await navigator.clipboard.writeText(JSON.stringify({ canvas, preferences }, null, 2));
     setNotice("本次结构化记录已复制");
   }
 
+  function latestConsultantSummary() {
+    const canvasIndex = messages.findLastIndex((message) => message.kind === "canvas");
+    if (canvasIndex < 0) return "";
+    for (let index = canvasIndex - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (/^【(?:最终整理|此时此刻的完整描述)/.test(message.content)) return message.content;
+    }
+    const summaryParts: string[] = [];
+    for (let index = canvasIndex - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.kind !== "summary") break;
+      summaryParts.unshift(message.content);
+    }
+    return summaryParts.join("\n\n");
+  }
+
+  function canvasExportData() {
+    const detailCanvas = Object.fromEntries(layerIds.map((layer) => [
+      layer,
+      canvas[layer].map((item) => {
+        const entry = entryByCode.get(item.code);
+        return {
+          ...item,
+          layerLabel: layerLabels[layer],
+          theoryLabel: entry?.label,
+          ...(exportDetails ? {
+            theoryDescription: entry?.definition,
+            theoryMeaning: entry?.coreMeaning,
+            theoryBoundary: entry?.boundary,
+            layerSelectionRule: layerTheoryRules[layer].selectionRule,
+          } : {}),
+        };
+      }),
+    ]));
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      conversationId: activeConversationId,
+      theoryVersion: "emotion-layers-v0.1",
+      canvas: detailCanvas,
+      ...(exportHistory ? { revisionHistory: canvasHistory, deletedRecords: canvasTombstones } : {}),
+      ...(exportSummary ? {
+        consultantSummary: {
+          label: "咨询师整理（包含可修正理解）",
+          status: "not_equivalent_to_confirmed_canvas_facts",
+          text: latestConsultantSummary(),
+        },
+      } : {}),
+      ...(exportConversation ? {
+        conversation: messages
+          .filter((message) => message.kind !== "canvas")
+          .map(({ role, content, sentAt, kind }) => ({ role, content, sentAt, kind })),
+      } : {}),
+    };
+  }
+
+  function downloadBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+
+  function exportCanvasJson() {
+    downloadBlob(
+      new Blob([JSON.stringify(canvasExportData(), null, 2)], { type: "application/json;charset=utf-8" }),
+      `moodlens-canvas-${new Date().toISOString().slice(0, 10)}.json`,
+    );
+  }
+
+  function escapeExportHtml(value: string) {
+    return value.replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#039;",
+    })[character] || character);
+  }
+
+  function exportCanvasPdf() {
+    const summary = latestConsultantSummary();
+    const sections = layerIds.map((layer) => `
+      <section><h2>${layer} ${escapeExportHtml(layerLabels[layer])}</h2>
+      ${canvas[layer].length ? canvas[layer].map((item) => {
+        const entry = entryByCode.get(item.code);
+        return `<article><h3>${escapeExportHtml(item.code)} ${escapeExportHtml(entry?.label || item.code)} <span>${escapeExportHtml(canvasRelationDisplayLabel(layer, item.relation))}</span></h3>
+          <p><b>实际记录：</b>${escapeExportHtml(canvasItemDisplayEvidence(item))}</p>
+          ${exportDetails ? `<p><b>匹配状况：</b>${escapeExportHtml(item.confidence)} · ${escapeExportHtml(canvasStatusLabels[item.status])}</p><p><b>选择根据：</b>${escapeExportHtml(item.rationale || "未单独保存")}</p><p><b>理论描述：</b>${escapeExportHtml(entry?.definition || "")}</p>` : ""}
+        </article>`;
+      }).join("") : "<p class='empty'>未记录</p>"}</section>`).join("");
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setNotice("浏览器阻止了打印窗口，请允许此页面打开新窗口后重试");
+      return;
+    }
+    printWindow.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>MoodLens 六层画布</title><style>
+      @page{size:A4;margin:15mm}body{font-family:system-ui,sans-serif;color:#263936;font-size:12px;line-height:1.65}.printHeader{display:grid;grid-template-columns:1fr 145px;align-items:center;gap:20px;border-bottom:2px solid #456d68;margin-bottom:18px;padding-bottom:12px}.printHeader p,.empty{color:#74817e}.printEmblem{display:block;width:145px;height:145px}.printEmblem path{stroke:rgba(29,42,44,.76);stroke-width:1.5;stroke-linejoin:bevel}.printEmblemCenter{fill:#fafbf7;stroke:#315f5a;stroke-width:2}.grid{display:grid;grid-template-columns:1fr 1fr;border:1px solid #c8d4d1}.grid>section{min-height:130px;border-right:1px solid #d8e0de;border-bottom:1px solid #d8e0de;padding:12px}.grid>section:nth-child(2n){border-right:0}h1{font-size:22px}h2{font-size:14px;color:#3d6863}h3{font-size:12px}h3 span{border:1px solid #a9bcb8;padding:2px 5px;font-size:9px}article{border-left:3px solid #72958f;padding-left:9px}article p{margin:4px 0}.summary{page-break-before:auto;margin-top:20px;border-top:2px solid #b6c6c2}.summary pre{white-space:pre-wrap;font:inherit}.note{color:#7c6251}
+    </style></head><body><header class="printHeader"><div><h1>MoodLens 六层情绪画布</h1><p>${new Date().toLocaleString("zh-CN")} · ${coverage}/6 层 · ${selectedCount} 条记录</p></div>${emblemSvgMarkup(canvas)}</header><main class="grid">${sections}</main>
+    ${exportHistory ? `<section class="summary"><h2>修订记录</h2>${canvasHistory.map((item) => `<p>${escapeExportHtml(item.createdAt)} · ${escapeExportHtml(item.label)} · ${escapeExportHtml(item.detail)}</p>`).join("")}</section>` : ""}
+    ${exportSummary && summary ? `<section class="summary"><h2>咨询师整理（包含可修正理解）</h2><p class="note">该部分不等同于经过确认的画布事实。</p><pre>${escapeExportHtml(summary)}</pre></section>` : ""}
+    ${exportConversation ? `<section class="summary"><h2>原始对话</h2>${messages.filter((message) => message.kind !== "canvas").map((message) => `<p><b>${message.role === "user" ? "用户" : "咨询师"}：</b>${escapeExportHtml(message.content)}</p>`).join("")}</section>` : ""}
+    <script>window.addEventListener('load',()=>window.print())<\/script></body></html>`);
+    printWindow.document.close();
+  }
+
+  function wrapCanvasText(context: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number) {
+    let line = "";
+    let cursorY = y;
+    for (const character of text) {
+      const candidate = line + character;
+      if (context.measureText(candidate).width > maxWidth && line) {
+        context.fillText(line, x, cursorY);
+        line = character;
+        cursorY += lineHeight;
+      } else line = candidate;
+    }
+    if (line) context.fillText(line, x, cursorY);
+    return cursorY + lineHeight;
+  }
+
+  function exportCanvasPng() {
+    const summary = exportSummary ? latestConsultantSummary() : "";
+    const pngCanvas = document.createElement("canvas");
+    pngCanvas.width = 1500;
+    pngCanvas.height = summary ? 2300 : 1600;
+    const context = pngCanvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#f7f9f6";
+    context.fillRect(0, 0, pngCanvas.width, pngCanvas.height);
+    context.fillStyle = "#29443f";
+    context.font = "700 42px system-ui";
+    context.fillText("MoodLens 六层情绪画布", 80, 82);
+    context.font = "24px system-ui";
+    context.fillStyle = "#6b7d79";
+    context.fillText(`${coverage}/6 层 · ${selectedCount} 条记录`, 80, 125);
+    drawEmblemToCanvas(context, canvas, 1160, 28, 270);
+    const columnWidth = 650;
+    layerIds.forEach((layer, layerIndex) => {
+      const x = 80 + (layerIndex % 2) * 710;
+      let y = 330 + Math.floor(layerIndex / 2) * 400;
+      context.strokeStyle = "#becdca";
+      context.strokeRect(x, y, columnWidth, 350);
+      context.fillStyle = "#456d68";
+      context.font = "700 25px system-ui";
+      context.fillText(`${layer}  ${layerLabels[layer]}`, x + 24, y + 43);
+      y += 82;
+      context.font = "20px system-ui";
+      for (const item of canvas[layer]) {
+        const entry = entryByCode.get(item.code);
+        context.fillStyle = entry?.hex || "#78908b";
+        context.fillRect(x + 24, y - 18, 8, 64);
+        context.fillStyle = "#2f4945";
+        context.font = "700 20px system-ui";
+        context.fillText(`${item.code} ${entry?.label || item.code} · ${canvasRelationDisplayLabel(layer, item.relation)}`, x + 48, y);
+        if (exportDetails) {
+          context.fillStyle = "#657572";
+          context.font = "17px system-ui";
+          y = wrapCanvasText(context, canvasItemDisplayEvidence(item), x + 48, y + 28, columnWidth - 80, 23) + 18;
+        } else {
+          y += 46;
+        }
+      }
+    });
+    if (summary) {
+      context.fillStyle = "#29443f";
+      context.font = "700 28px system-ui";
+      context.fillText("咨询师整理（包含可修正理解）", 80, 1570);
+      context.fillStyle = "#7c6251";
+      context.font = "18px system-ui";
+      context.fillText("该部分不等同于经过确认的画布事实。", 80, 1605);
+      context.fillStyle = "#455a56";
+      context.font = "19px system-ui";
+      wrapCanvasText(context, summary, 80, 1650, 1340, 28);
+    }
+    pngCanvas.toBlob((blob) => {
+      if (blob) downloadBlob(blob, `moodlens-canvas-${new Date().toISOString().slice(0, 10)}.png`);
+    }, "image/png");
+  }
+
+  function completeCanvasExport() {
+    if (exportFormat === "json") exportCanvasJson();
+    else if (exportFormat === "png") exportCanvasPng();
+    else exportCanvasPdf();
+    setExportDialogOpen(false);
+    setNotice(exportFormat === "pdf" ? "已打开打印视图，可在系统打印窗口中保存为 PDF" : "画布已下载");
+  }
+
   function conversationControls(compact = false) {
-    const threadMode = activeThread?.mode ?? (mode === "roleplay" ? "roleplay" : "assessment");
     return (
       <div className={compact ? "conversationThreadControls threadControlsCompact" : "conversationThreadControls"}>
         <label>
@@ -1374,7 +2216,7 @@ export default function Home() {
         <button
           className="threadNewButton"
           type="button"
-          onClick={() => createNewConversation(threadMode)}
+          onClick={() => createNewConversation()}
           disabled={isSending}
           title="新建独立对话"
           aria-label="新建独立对话"
@@ -1422,6 +2264,9 @@ export default function Home() {
                 : "等待本地 API 配置"
               : "正在检查连接"}
           </span>
+          <button className="textButton" type="button" onClick={() => setModelGatewayOpen(true)}>
+            模型 API
+          </button>
           <Link className="architectureLink" href="/architecture">对话逻辑图</Link>
           <Link className="architectureLink" href="/debug">调试日志</Link>
           <Link className="architectureLink" href="/prd">Agent PRD</Link>
@@ -1429,124 +2274,57 @@ export default function Home() {
         </div>
       </header>
 
-      <section className="modeChooser" aria-label="选择体验方式">
-        {(["direct", "assessment", "roleplay"] as ExperienceMode[]).map((item) => (
-          <button
-            className={mode === item ? "modeCard modeActive" : "modeCard"}
-            type="button"
-            onClick={() => changeMode(item)}
-            disabled={isSending}
-            key={item}
-          >
-            <span>{modeMeta[item].index}</span>
-            <strong>{modeMeta[item].title}</strong>
-            <small>{modeMeta[item].description}</small>
-          </button>
-        ))}
+      {modelGatewayOpen && (
+        <section className="modelGatewayPanel" role="dialog" aria-modal="true" aria-labelledby="model-gateway-title">
+          <header>
+            <div>
+              <p className="eyebrow">Model gateway</p>
+              <h2 id="model-gateway-title">连接你的模型 API</h2>
+            </div>
+            <button type="button" aria-label="关闭模型 API 配置" onClick={() => setModelGatewayOpen(false)}>×</button>
+          </header>
+          <p>支持 OpenAI-compatible 的服务：OpenAI、DeepSeek、通义、智谱、Kimi、硅基流动、OpenRouter、Ollama，也可以填写自己的网关。</p>
+          <label><span>服务商</span><select value={modelGateway.provider || "custom"} onChange={(event) => {
+            const preset = MODEL_GATEWAY_PRESETS.find((item) => item.id === event.target.value);
+            updateModelGateway(preset ? { provider: preset.id, baseUrl: preset.baseUrl, model: preset.model } : { provider: "custom" });
+          }}>
+            {MODEL_GATEWAY_PRESETS.map((preset) => <option value={preset.id} key={preset.id}>{preset.label}</option>)}
+          </select></label>
+          <label><span>Base URL</span><input value={modelGateway.baseUrl} onChange={(event) => updateModelGateway({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" /></label>
+          <label><span>模型名称</span><input value={modelGateway.model} onChange={(event) => updateModelGateway({ model: event.target.value })} placeholder="gpt-4o-mini" /></label>
+          <label><span>API Key</span><input type="password" value={modelGateway.apiKey} onChange={(event) => updateModelGateway({ apiKey: event.target.value })} placeholder="sk-..." autoComplete="off" /></label>
+          <small>自定义配置只保存在本机浏览器 localStorage，不会写入源码或发送到第三方配置服务。每次调用仍由当前应用服务端代理。</small>
+          <footer><button type="button" onClick={clearModelGateway}>恢复服务端默认</button><button type="button" className="primary" onClick={saveModelGateway}>保存并使用</button></footer>
+        </section>
+      )}
+
+      <section className="modeChooser" aria-label="当前体验方式">
+        <div className="modeCard modeActive">
+          <span>{modeMeta.assessment.index}</span>
+          <strong>{modeMeta.assessment.title}</strong>
+          <small>{modeMeta.assessment.description}</small>
+        </div>
       </section>
 
       <section className="productNote">
-        <p>
-          {mode === "direct"
-            ? "不想聊天也没关系。你可以按层查看说明、自己选择，系统不会猜测你的心理状态。"
-            : mode === "assessment"
-               ? "AI 会先分辨这是情绪、关系还是事务内容，再决定是否推进；编码只在有用户证据时写入。"
-               : "AI 每轮推进独立情景；虚构角色材料不会自动成为你的情绪编码。"}
-        </p>
+        <p>AI 会先分辨这是情绪、关系还是事务内容，再决定是否推进；编码只在有用户证据时写入。</p>
         <span>{notice}</span>
       </section>
 
-      <div className={`workspace ${mode === "direct" ? "workspaceDirect" : `workspaceChat workspace-${chatView}`}`}>
-        <section className={`conversationPanel ${mode === "direct" ? "" : `conversation-${chatView}`}`} aria-label="情绪记录工作区">
-          {mode === "direct" ? (
-            <div className="directFlow">
-              <div className="conversationHeader">
-                <div>
-                  <p className="eyebrow">Direct record</p>
-                  <h2>直接选择你的感受</h2>
-                </div>
-                <div className="directHeaderActions">
-                  <span className="privacyBadge">保存在本机 · 不调用 AI</span>
-                  {conversationControls(true)}
-                </div>
-              </div>
+      {apiState.checked && !apiState.configured && (
+        <section className="builtInDemoCallout" aria-label="无 API 配置演示">
+          <div><strong>暂未配置模型 API</strong><span>仍可查看完整的固定 Harness 案例，不会写入你的工作区。</span></div>
+          <Link href="/demo">查看内置演示</Link>
+        </section>
+      )}
 
-              <div className="directProgress" aria-label="六层直接记录导航">
-                {layerIds.map((layer) => (
-                  <button
-                    className={activeLayer === layer ? "directLayerActive" : ""}
-                    type="button"
-                    onClick={() => { setActiveLayer(layer); setDirectSearch(""); }}
-                    key={layer}
-                  >
-                    <b>{layer}</b>
-                    <span>{layerShortLabels[layer]}</span>
-                    <small>{canvas[layer].length ? `${canvas[layer].length} 已选` : "未选择"}</small>
-                  </button>
-                ))}
-              </div>
-
-              <div className="directSectionIntro">
-                <div>
-                  <span>第 {activeLayer} 层</span>
-                  <h3>{layerLabels[activeLayer]}</h3>
-                  <p>{layerGuidance[activeLayer]}</p>
-                </div>
-                <label className="optionSearch">
-                  <span>筛选选项</span>
-                  <input
-                    value={directSearch}
-                    onChange={(event) => setDirectSearch(event.target.value)}
-                    placeholder="输入感受词或编码"
-                  />
-                </label>
-              </div>
-
-              <div className="optionGrid">
-                {directEntries.map((entry) => {
-                  const selected = canvas[activeLayer].some((item) => item.code === entry.code);
-                  return (
-                    <button
-                      className={selected ? "emotionOption optionSelected" : "emotionOption"}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => toggleManualCode(activeLayer, entry.code)}
-                      key={entry.code}
-                    >
-                      <i style={{ backgroundColor: entry.hex }} />
-                      <span className="optionMain">
-                        <span><strong>{entry.label}</strong><code>{entry.code}</code></span>
-                        <small>{entryExplanation(activeLayer, entry)}</small>
-                      </span>
-                      <b className="optionCheck">{selected ? "✓" : "+"}</b>
-                    </button>
-                  );
-                })}
-                {!directEntries.length && <p className="emptyOptions">没有匹配的选项，请换一个关键词。</p>}
-              </div>
-
-              <div className="directFooter">
-                <span>可多选，也可以留空；这些选项是自我记录，不是测评分数。</span>
-                <div>
-                  {activeLayer !== "1" && (
-                    <button type="button" onClick={() => setActiveLayer(layerIds[layerIds.indexOf(activeLayer) - 1])}>
-                      上一层
-                    </button>
-                  )}
-                  {activeLayer !== "6" && (
-                    <button className="primaryAction" type="button" onClick={() => setActiveLayer(layerIds[layerIds.indexOf(activeLayer) + 1])}>
-                      下一层
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          ) : (
+      <div className={`workspace workspaceChat workspace-${chatView}`}>
+        <section className={`conversationPanel conversation-${chatView}`} aria-label="情绪记录工作区">
             <div className={`chatFlow chat-${chatView}`}>
               <div className="conversationHeader">
                 <div>
-                  <p className="eyebrow">{mode === "assessment" ? "Guided assessment" : "Role play"}</p>
-                  <h2>{modeMeta[mode].title}</h2>
+                  <p className="eyebrow">Guided assessment</p>
+                  <h2>{modeMeta.assessment.title}</h2>
                 </div>
                 <div className="chatHeaderActions">
                   {conversationControls()}
@@ -1578,7 +2356,7 @@ export default function Home() {
                 </div>
               </div>
 
-              {!sessionComplete && (mode === "assessment" || roleplayStarted) && (
+              {!sessionComplete && (
                 <aside className="conversationGuide" aria-label="当前对话进程">
                   <div>
                     <span>现在进行到</span>
@@ -1601,38 +2379,44 @@ export default function Home() {
                 </aside>
               )}
 
-              {mode === "roleplay" && !roleplayStarted ? (
-                <div className="roleplaySetup">
-                  <div className="setupLead">
-                    <span>SCENE BRIEF</span>
-                    <h3>先把情景交给 AI</h3>
-                    <p>写清楚谁和谁、正在发生什么。AI 会保持角色，但每一轮都要推进情景并获取新的体验线索。</p>
+              {!preferences.style.locked ? (
+                <div className="consultantStyleSetup">
+                  <div className="styleSetupLead">
+                    <span>CONSULTANT VOICE</span>
+                    <h3>这次想和怎样的咨询师聊</h3>
+                    <p>人格只改变说话方式。六层理论、证据边界和安全原则保持不变。</p>
                   </div>
-                  <label className="wideField">
-                    <span>对话情景 *</span>
-                    <textarea
-                      value={roleplay.scene}
-                      onChange={(event) => setRoleplay((current) => ({ ...current, scene: event.target.value }))}
-                      placeholder="例如：我需要和主管讨论被临时增加的工作，但担心显得不配合。"
-                    />
-                  </label>
-                  <div className="setupColumns">
-                    <label>
-                      <span>我扮演</span>
-                      <input value={roleplay.userRole} onChange={(event) => setRoleplay((current) => ({ ...current, userRole: event.target.value }))} />
-                    </label>
-                    <label>
-                      <span>AI 扮演 *</span>
-                      <input value={roleplay.aiRole} onChange={(event) => setRoleplay((current) => ({ ...current, aiRole: event.target.value }))} />
-                    </label>
+                  <div className="personaSelector" role="group" aria-label="选择咨询师人格">
+                    {consultantPersonaIds.map((preset) => (
+                      <button
+                        className={preferences.style.preset === preset ? "personaActive" : ""}
+                        type="button"
+                        onClick={() => selectConsultantPersona(preset)}
+                        key={preset}
+                      >
+                        <strong>{consultantPersonaLabels[preset]}</strong>
+                        <span>{consultantPersonaDescriptions[preset]}</span>
+                      </button>
+                    ))}
                   </div>
-                  <label className="wideField">
-                    <span>我想探索的目标</span>
-                    <input value={roleplay.goal} onChange={(event) => setRoleplay((current) => ({ ...current, goal: event.target.value }))} />
+                  <div className="styleControlGrid">
+                    <label><span>语言</span><select value={preferences.style.colloquiality} onChange={(event) => updateConsultantStyle({ colloquiality: event.target.value as ConsultantStyleProfile["colloquiality"] })}><option value="conversational">口语</option><option value="natural">自然</option><option value="professional">专业</option></select></label>
+                    <label><span>温度</span><select value={preferences.style.warmth} onChange={(event) => updateConsultantStyle({ warmth: event.target.value as ConsultantStyleProfile["warmth"] })}><option value="warm">温暖</option><option value="contained">克制</option><option value="cool">冷静</option></select></label>
+                    <label><span>直接度</span><select value={preferences.style.directness} onChange={(event) => updateConsultantStyle({ directness: event.target.value as ConsultantStyleProfile["directness"] })}><option value="gentle">委婉</option><option value="balanced">平衡</option><option value="direct">直接</option></select></label>
+                    <label><span>挑战</span><select value={preferences.style.challenge} onChange={(event) => updateConsultantStyle({ challenge: event.target.value as ConsultantStyleProfile["challenge"] })}><option value="gentle">轻柔</option><option value="clear">清楚</option><option value="sharp">锐利</option></select></label>
+                    <label><span>长度</span><select value={preferences.style.responseLength} onChange={(event) => updateConsultantStyle({ responseLength: event.target.value as ConsultantStyleProfile["responseLength"] })}><option value="short">简短</option><option value="standard">标准</option><option value="expanded">展开</option></select></label>
+                    <label><span>提问</span><select value={preferences.style.questionFrequency} onChange={(event) => updateConsultantStyle({ questionFrequency: event.target.value as ConsultantStyleProfile["questionFrequency"] })}><option value="selective">少问</option><option value="balanced">适度</option><option value="frequent">主动</option></select></label>
+                    <label><span>句子节奏</span><select value={preferences.style.rhythm} onChange={(event) => updateConsultantStyle({ rhythm: event.target.value as ConsultantStyleProfile["rhythm"] })}><option value="compact">紧凑</option><option value="balanced">均衡</option><option value="varied">长短交错</option></select></label>
+                    <label><span>这次更需要</span><select value={preferences.focus} onChange={(event) => updatePreferences({ focus: event.target.value as UserPreferences["focus"] })}><option>倾听</option><option>梳理</option><option>行动</option></select></label>
+                  </div>
+                  <label className="styleCustomInstruction">
+                    <span>其他交流偏好</span>
+                    <textarea value={preferences.customInstruction} onChange={(event) => updatePreferences({ customInstruction: event.target.value })} placeholder="例如：少用专业词，发现矛盾时直接告诉我。" />
                   </label>
-                  <button className="startRoleplay" type="button" onClick={startRoleplay} disabled={isSending}>
-                    进入情景
-                  </button>
+                  <div className="styleSetupFooter">
+                    <span>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义版本" : ""}</span>
+                    <button type="button" onClick={startAssessmentConversation}>以此风格开始</button>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -1645,7 +2429,7 @@ export default function Home() {
                       </div>
                     )}
                     <div className="wechatTitlebar">
-                      <span>{chatView === "phone" ? "‹" : ""} {mode === "assessment" ? "MoodLens 引导员" : roleplay.aiRole}</span>
+                      <span>{chatView === "phone" ? "‹" : ""} {safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
                       <small>
                         {sessionComplete
                           ? "本次访谈已结束"
@@ -1660,28 +2444,89 @@ export default function Home() {
                     </div>
                     <div className="messageList" aria-live="polite">
                       {messages.map((message) => (
-                        <article className={`message message-${message.role}`} key={message.id}>
-                          <ChatAvatar role={message.role} />
+                        <article className={`message message-${message.role}${message.kind === "canvas" ? " message-canvas" : ""}${message.kind === "canvas_event" ? " message-canvas-event" : ""}${message.speaker === "safety_supervisor" ? " message-safety" : ""}`} key={message.id}>
+                          <ChatAvatar role={message.role} speaker={message.speaker} />
                           <div className="messageBody">
                             <span className="messageName">
-                              <span>{message.role === "assistant" ? (mode === "assessment" ? "MoodLens" : roleplay.aiRole) : "我"}</span>
+                              <span>{message.role === "assistant" ? (message.speaker === "safety_supervisor" ? "安全督察" : consultantPersonaLabels[preferences.style.preset]) : "我"}</span>
                               {message.sentAt && <time dateTime={message.sentAt}>{formatMessageTime(message.sentAt)}</time>}
                             </span>
-                            <div className="messageBubble"><MessageContent content={message.content} /></div>
+                            <div className="messageBubble">
+                              {message.kind === "canvas"
+                                ? <CanvasChatSnapshot message={message} onInspect={inspectCanvasItem} onDownload={() => setExportDialogOpen(true)} />
+                                : message.kind === "canvas_event"
+                                  ? <div className="canvasRevisionMessage"><strong>画布修订</strong><p>{message.content}</p></div>
+                                  : <>
+                                      {message.summaryStatus === "outdated" && <span className="outdatedSummaryBadge">依据旧版画布</span>}
+                                      <MessageContent content={message.content} />
+                                    </>}
+                            </div>
                           </div>
                         </article>
                       ))}
                       {isSending && (
                         <article className="message message-assistant messageThinking">
-                          <ChatAvatar role="assistant" />
+                          <ChatAvatar role="assistant" speaker={conversationState.safety.supervisorActive ? "safety_supervisor" : "consultant"} />
                           <div className="messageBody">
-                            <span className="messageName">{mode === "assessment" ? "MoodLens" : roleplay.aiRole}</span>
+                            <span className="messageName">{conversationState.safety.supervisorActive ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
                             <div className="messageBubble">
                               <i /><i /><i />
                               <span>{deliveryStatus === "typing" ? " 对方正在输入" : " 正在想"}</span>
                             </div>
                           </div>
                         </article>
+                      )}
+                      {!sessionComplete && showConvergenceActions && !canvasInquiry && (
+                        <aside className="closureOffer">
+                          <div>
+                            <strong>{consultantInteraction?.unresolvedItems?.length
+                              ? "先决定怎样处理还没确认的部分"
+                              : "这段理解已经可以整理"}</strong>
+                            <span>{consultantInteraction?.unresolvedItems?.length
+                              ? "你可以先补充，也可以让未确认内容保持空白；不需要为了填满六层继续回答。"
+                              : "选择“整理画布，继续对话”会保留输入框；选择“整理画布，结束对话”会关闭本次对话。"}</span>
+                          </div>
+                          <div>
+                            {consultantInteraction?.actions?.includes("clarify_unknowns") && (
+                              <button type="button" onClick={clarifyClosureUnknowns}>补充未确认部分</button>
+                            )}
+                            {(!consultantInteraction?.actions || consultantInteraction.actions.includes("generate_canvas")) && (
+                              <button type="button" onClick={createCheckpoint}>整理画布，继续对话</button>
+                            )}
+                            {(!consultantInteraction?.actions || consultantInteraction.actions.includes("continue_chat")) && (
+                              <button type="button" onClick={continueAfterClosureOffer}>继续聊</button>
+                            )}
+                            {(!consultantInteraction?.actions || consultantInteraction.actions.includes("generate_and_finish")) && (
+                              <button className="finishButton" type="button" onClick={finishConversation}>整理画布，结束对话</button>
+                            )}
+                          </div>
+                        </aside>
+                      )}
+
+                      {!sessionComplete && canvasInquiry?.status === "ready_to_update" && (
+                        <aside className="closureOffer canvasInquiryReadyOffer" aria-label="编码讨论已经可以更新画布">
+                          <div>
+                            <strong>“{canvasInquiry.label}”这部分已经可以重新整理</strong>
+                            <span>更新会重新核对原对话和刚才的讨论；旧画布仍会保留，并标记为已有新版。</span>
+                          </div>
+                          <div>
+                            <button type="button" onClick={updateCanvasFromInquiry}>更新画布</button>
+                            <button type="button" onClick={continueCanvasInquiry}>继续讨论</button>
+                          </div>
+                        </aside>
+                      )}
+
+                      {consultantInteraction?.type === "canvas_recovery" && (
+                        <aside className="closureOffer canvasRecoveryOffer">
+                          <div>
+                            <strong>画布暂时保持空白</strong>
+                            <span>当前原话还不足以支持具体编码。你可以补充一个最重要的缺口，也可以保留空白结束。</span>
+                          </div>
+                          <div>
+                            <button type="button" onClick={clarifyClosureUnknowns}>补充一点</button>
+                            <button type="button" onClick={keepEmptyCanvas}>保留空白</button>
+                          </div>
+                        </aside>
                       )}
                       <div ref={messageEndRef} />
                     </div>
@@ -1699,54 +2544,72 @@ export default function Home() {
                     </aside>
                   )}
 
-                  {preferenceSuggestion && (
-                    <aside className="memorySuggestion">
+                  {failedCanvasCommand && !isSending && (
+                    <aside className="closureOffer canvasRetryOffer" role="alert">
                       <div>
-                        <span>AI 注意到一条当前对话偏好</span>
-                        <strong>{preferenceSuggestion}</strong>
+                        <strong>刚才的画布整理没有完成</strong>
+                        <span>对话、内部原话记录和现有画布都已保留，可以按原选择直接重试。</span>
                       </div>
                       <div>
-                        <button type="button" onClick={acceptPreferenceSuggestion}>记住</button>
-                        <button type="button" onClick={() => setPreferenceSuggestion(null)}>仅本次</button>
+                        <button type="button" onClick={failedCanvasCommand === "finish" ? finishConversation : createCheckpoint}>
+                          {failedCanvasCommand === "finish" ? "重试整理并结束" : "重试整理并继续"}
+                        </button>
                       </div>
                     </aside>
                   )}
 
-                  {!sessionComplete && showConvergenceActions && (
-                      <aside className="closureOffer">
-                        <div>
-                          <strong>这段理解已经收拢了</strong>
-                          <span>可以继续聊，也可以先看完整描述。描述生成后仍能修正，确认贴近后再决定是否结束。</span>
-                        </div>
-                        <div>
-                          <button type="button" onClick={createCheckpoint}>先整理此刻</button>
-                          <button type="button" onClick={continueAfterClosureOffer}>继续聊</button>
-                          <button className="finishButton" type="button" onClick={finishConversation}>整理并结束</button>
-                        </div>
-                      </aside>
-                    )}
+                  {conversationState.safety.supervisorActive && (
+                    <aside className="safetySupervisorActions" aria-label="安全状态快捷回复">
+                      <strong>安全督察正在处理即时安全</strong>
+                      <div>
+                        {(conversationState.safety.supervisorPhase === "connect"
+                          ? ["正在联系", "已联系", "暂时无法联系"]
+                          : ["安全", "不安全", "不确定"]
+                        ).map((answer) => (
+                          <button type="button" onClick={() => void runTurn(answer)} disabled={isSending} key={answer}>{answer}</button>
+                        ))}
+                      </div>
+                    </aside>
+                  )}
 
                   {sessionComplete ? (
                     <div className="sessionCompleteCard">
-                      <strong>本次信息收集已完成</strong>
-                      <p>完整描述已留在上方。你可以选择更接近的一版、修正右侧编码，或重新开始另一种体验。</p>
+                      <strong>{conversationState.safety.supervisorPhase === "close"
+                        ? "安全流程已结束，本对话保持关闭"
+                        : consultantInteraction?.type === "canvas_recovery"
+                        ? "本次对话已结束，画布保持空白"
+                        : "本次信息收集已完成"}</strong>
+                      <p>{conversationState.safety.supervisorPhase === "close"
+                        ? "普通六层咨询不会在这段对话中自动恢复。需要时请继续联系现实中的可信任者或紧急支持。"
+                        : consultantInteraction?.type === "canvas_recovery"
+                        ? "上方已经明确展示未记录层，没有用推测补齐内容。"
+                        : "完整描述和六层画布已留在上方；右侧编码仍可修正。"}</p>
                       <button type="button" onClick={resetAll}>重新开始</button>
                     </div>
                   ) : (
                     <form className="composer" onSubmit={submitMessage}>
+                      {canvasInquiry && (
+                        <div className="canvasInquiryFocus" aria-label={`正在讨论编码 ${canvasInquiry.code} ${canvasInquiry.label}`}>
+                          <span>正在讨论</span>
+                          <strong><code>{canvasInquiry.code}</code>{canvasInquiry.label}</strong>
+                          <button type="button" onClick={cancelCanvasInquiry}>结束讨论</button>
+                        </div>
+                      )}
                       <textarea
                         ref={composerRef}
                         value={input}
                         onChange={(event) => setInput(event.target.value)}
                         onKeyDown={handleComposerKeyDown}
-                        placeholder={mode === "assessment" ? "回答当前问题，也可以直接纠正 AI 的理解…" : `以“${roleplay.userRole}”的身份回应…`}
+                        placeholder={canvasInquiry
+                          ? `说说“${canvasInquiry.label}”哪里不贴近，或你还想弄清什么…`
+                          : "回答当前问题，也可以直接纠正 AI 的理解…"}
                         aria-label="输入对话内容"
                         disabled={isSending}
                       />
                       <div className="composerFooter">
                         <div className="conversationControls">
-                          <button type="button" onClick={createCheckpoint} disabled={isSending || userTurnCount === 0}>阶段描述</button>
-                          <button className="finishButton" type="button" onClick={finishConversation} disabled={isSending || userTurnCount === 0}>结束本次</button>
+                          <button type="button" onClick={createCheckpoint} disabled={isSending || userTurnCount === 0}>整理并继续</button>
+                          <button className="finishButton" type="button" onClick={finishConversation} disabled={isSending || userTurnCount === 0}>整理并结束</button>
                         </div>
                         <span>Enter 发送 · Shift + Enter 换行</span>
                         <button className="sendButton" type="submit" disabled={isSending || !input.trim()}>
@@ -1757,109 +2620,24 @@ export default function Home() {
                   )}
                   </div>
 
-                  <details className="preferencePanel">
-                    <summary>
-                      <span>我的交流设定</span>
-                      <small>语气、重点和自定义规则都由你决定</small>
-                    </summary>
-                    <div className="preferenceGrid">
-                      <label>
-                        <span>语气</span>
-                        <select value={preferences.tone} onChange={(event) => updatePreferences({ tone: event.target.value as UserPreferences["tone"] })}>
-                          <option>温和</option><option>平衡</option><option>直接</option>
-                        </select>
-                      </label>
-                      <label>
-                        <span>这次更需要</span>
-                        <select value={preferences.focus} onChange={(event) => updatePreferences({ focus: event.target.value as UserPreferences["focus"] })}>
-                          <option>倾听</option><option>梳理</option><option>行动</option>
-                        </select>
-                      </label>
-                      <label className="customPreference">
-                        <span>自定义规则</span>
-                        <textarea value={preferences.customInstruction} onChange={(event) => updatePreferences({ customInstruction: event.target.value })} placeholder="例如：先复述事实，不替我判断别人的动机。" />
-                      </label>
-                      <label className="rememberToggle">
-                        <input type="checkbox" checked={preferences.remember} onChange={(event) => updatePreferences({ remember: event.target.checked })} />
-                         <span>仅保存在当前对话，不会带到新对话</span>
-                      </label>
+                  {preferences.style.locked && (
+                    <div className="lockedStyleSummary" aria-label="本次咨询师人格">
+                      <span>本次人格</span>
+                      <strong>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义" : ""}</strong>
+                      <small>已锁定；新建对话可重新设置</small>
                     </div>
-                  </details>
+                  )}
                 </>
               )}
             </div>
-          )}
         </section>
 
-        {mode === "direct" && (
-        <aside className="canvasPanel" aria-label="实时情绪画布">
-          <div className="canvasHeader">
-            <div>
-              <p className="eyebrow">Living canvas</p>
-              <h2>编码记录</h2>
-            </div>
-            <span>{selectedCount} 个线索 · {coverage}/6 层</span>
-          </div>
-
-          <div className="emblemStage">
-            <Emblem canvas={canvas} />
-            <div className="canvasProgress" aria-label="六层记录进度">
-              {layerIds.map((layer) => (
-                <span className={canvas[layer].length ? "layerFilled" : ""} key={layer}>
-                  <b>{layer}</b>{layerShortLabels[layer]}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div className="layerRecords">
-            {layerIds.map((layer) => (
-              <article className="layerRecord" key={layer}>
-                <header>
-                  <span>{layer}</span>
-                  <strong>{layerLabels[layer]}</strong>
-                  <small>{canvas[layer].length ? `${canvas[layer].length} 项` : "未记录"}</small>
-                </header>
-                {canvas[layer].length > 0 && (
-                  <div className="recordItems">
-                    {canvas[layer].map((item) => {
-                      const entry = entryByCode.get(item.code);
-                      if (!entry) return null;
-                      return (
-                        <div className="recordItem" key={item.code}>
-                          <i style={{ backgroundColor: entry.hex }} />
-                          <span>
-                            <b>{entry.label}</b>
-                            <small>{item.evidence || (item.source === "user" ? "由你加入" : "AI 暂时理解")}</small>
-                          </span>
-                          <button type="button" onClick={() => removeCanvasItem(layer, item.code)} aria-label={`移除 ${entry.label}`}>×</button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-
-          <div className="canvasActions">
-            <button type="button" onClick={copyCanvas}>复制结构</button>
-            <button type="button" onClick={() => changeMode("direct")}>直接修正</button>
-          </div>
-          <div className="runMeta">
-            <span>{mode === "direct" ? "人工选择" : apiState.model}</span>
-            {runMeta.latencyMs ? <b>{(runMeta.latencyMs / 1000).toFixed(1)}s</b> : null}
-            {runMeta.totalTokens ? <b>{runMeta.totalTokens} tokens</b> : null}
-          </div>
-          <p className="safetyNote">画布是用户可修改的自我整理记录，不构成医学或心理诊断。危机情况请优先联系身边可信任的人及当地紧急支持。</p>
-        </aside>
-        )}
+        
       </div>
 
-      {mode !== "direct" && (
-        <>
+      <>
           <button
-            className="floatingCanvasTrigger"
+            className={`floatingCanvasTrigger floatingCanvasTrigger-${chatView}`}
             type="button"
             onClick={() => openCanvasInspector("current")}
             aria-label={`打开编码记录，当前 ${selectedCount} 个线索`}
@@ -1887,7 +2665,17 @@ export default function Home() {
                   <button className={canvasInspectorTab === "history" ? "inspectorTabActive" : ""} type="button" onClick={() => setCanvasInspectorTab("history")} role="tab" aria-selected={canvasInspectorTab === "history"}>更新记录</button>
                 </div>
 
-                {canvasInspectorTab === "current" ? (
+                {canvasInspectorTab === "current" && selectedCanvasRecord && selectedCanvasItem ? (
+                  <CanvasRecordDetail
+                    layer={selectedCanvasRecord.layer}
+                    item={selectedCanvasItem}
+                    inquiryActive={canvasInquiry?.layer === selectedCanvasRecord.layer && canvasInquiry.code === selectedCanvasItem.code}
+                    onBack={() => setSelectedCanvasRecord(null)}
+                    onConfirm={() => confirmCanvasItem(selectedCanvasRecord.layer, selectedCanvasItem)}
+                    onDiscuss={() => beginCanvasInquiry(selectedCanvasRecord.layer, selectedCanvasItem)}
+                    onDelete={() => removeCanvasItem(selectedCanvasRecord.layer, selectedCanvasItem.code)}
+                  />
+                ) : canvasInspectorTab === "current" ? (
                   <div className="inspectorCurrent">
                     <div className="inspectorOverview">
                       <Emblem canvas={canvas} />
@@ -1904,48 +2692,25 @@ export default function Home() {
                           {canvas[layer].map((item) => {
                             const entry = entryByCode.get(item.code);
                             if (!entry) return null;
-                            const references = entry.references
-                              .map((reference) => theoryReferences[reference])
-                              .filter(Boolean);
                             return (
-                              <div className="inspectorCode" key={item.code}>
+                              <button
+                                className="inspectorCode"
+                                type="button"
+                                key={item.code}
+                                onClick={() => inspectCanvasItem(layer, item)}
+                                aria-label={`查看理论依据与记录详情：${entry.label}`}
+                              >
                                 <i style={{ backgroundColor: entry.hex }} />
                                 <div className="inspectorCodeBody">
                                   <div className="inspectorCodeTitle">
                                     <b>{entry.label}</b>
                                     <code>{entry.code}</code>
                                   </div>
-                                  <small className="inspectorEvidence">{item.evidence || "暂时理解"}</small>
-                                  <details className="inspectorTheory">
-                                    <summary>查看理论依据</summary>
-                                    <dl>
-                                      <div>
-                                        <dt>元含义</dt>
-                                        <dd>{entry.coreMeaning}</dd>
-                                      </div>
-                                      <div>
-                                        <dt>相近项边界</dt>
-                                        <dd>{entry.boundary}</dd>
-                                      </div>
-                                      <div>
-                                        <dt>层级规则</dt>
-                                        <dd>{layerTheoryRules[layer].selectionRule}</dd>
-                                      </div>
-                                      <div>
-                                        <dt>理论来源</dt>
-                                        <dd>{entry.source}</dd>
-                                      </div>
-                                    </dl>
-                                    {references.length > 0 && (
-                                      <p>
-                                        {references.slice(0, 2).join("；")}
-                                        {references.length > 2 ? `；另有 ${references.length - 2} 项参考` : ""}
-                                      </p>
-                                    )}
-                                  </details>
+                                  {layer === "6" && <span className={`relationBadge relation-${item.relation}`}>{canvasRelationDisplayLabel(layer, item.relation)}</span>}
+                                  <small className="inspectorEvidence">{canvasItemDisplayEvidence(item)}</small>
                                 </div>
-                                <button type="button" onClick={() => removeCanvasItem(layer, item.code)} aria-label={`移除 ${entry.label}`}>×</button>
-                              </div>
+                                <span aria-hidden="true">›</span>
+                              </button>
                             );
                           })}
                         </section>
@@ -1967,11 +2732,39 @@ export default function Home() {
 
                 <footer className="inspectorActions">
                   <button type="button" onClick={copyCanvas}>复制结构</button>
-                  <button type="button" onClick={() => changeMode("direct")}>进入直接修正</button>
+                  <button type="button" onClick={() => setExportDialogOpen(true)}>下载画布</button>
                 </footer>
               </aside>
             </>
           )}
+        </>
+
+      {exportDialogOpen && (
+        <>
+          <button className="canvasScrim exportScrim" type="button" onClick={() => setExportDialogOpen(false)} aria-label="关闭下载设置" />
+          <section className="canvasExportDialog" role="dialog" aria-modal="true" aria-labelledby="canvas-export-title">
+            <header>
+              <div><p className="eyebrow">Export</p><h2 id="canvas-export-title">下载六层画布</h2></div>
+              <button type="button" onClick={() => setExportDialogOpen(false)} aria-label="关闭">×</button>
+            </header>
+            <div className="exportFormats" role="group" aria-label="下载格式">
+              <button className={exportFormat === "pdf" ? "exportFormatActive" : ""} type="button" onClick={() => setExportFormat("pdf")}>打印 / PDF</button>
+              <button className={exportFormat === "png" ? "exportFormatActive" : ""} type="button" onClick={() => setExportFormat("png")}>PNG 图片</button>
+              <button className={exportFormat === "json" ? "exportFormatActive" : ""} type="button" onClick={() => setExportFormat("json")}>JSON 数据</button>
+            </div>
+            <div className="exportOptions">
+              <label className="exportRequired"><input type="checkbox" checked disabled /><span><b>六层画布</b><small>始终包含当前编码与发生关系</small></span></label>
+              <label><input type="checkbox" checked={exportDetails} onChange={(event) => setExportDetails(event.target.checked)} /><span><b>编码详情与证据</b><small>理论描述、匹配状况和选择根据</small></span></label>
+              <label><input type="checkbox" checked={exportHistory} onChange={(event) => setExportHistory(event.target.checked)} /><span><b>确认与修改记录</b><small>包含撤回记录</small></span></label>
+              <label className="summaryExportOption"><input type="checkbox" checked={exportSummary} onChange={(event) => setExportSummary(event.target.checked)} /><span><b>咨询师整理</b><small>包含可修正理解，不等同于已确认的编码事实</small></span></label>
+              <label><input type="checkbox" checked={exportConversation} onChange={(event) => setExportConversation(event.target.checked)} /><span><b>原始聊天</b><small>包含隐私内容，默认不下载</small></span></label>
+            </div>
+            {exportSummary && !latestConsultantSummary() && <p className="exportWarning">当前对话还没有可加入的阶段或最终整理。</p>}
+            <footer>
+              <button type="button" onClick={() => setExportDialogOpen(false)}>取消</button>
+              <button className="primaryExportAction" type="button" onClick={completeCanvasExport}>{exportFormat === "pdf" ? "打开打印视图" : "下载"}</button>
+            </footer>
+          </section>
         </>
       )}
     </main>

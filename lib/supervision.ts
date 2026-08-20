@@ -14,11 +14,25 @@ import {
   sanitizeRelationalProcessState,
   type RelationalProcessState,
 } from "@/lib/relationship-process";
+import {
+  sanitizeSupervisorDecision,
+  type SupervisorConstraintCode,
+  type SupervisorDecision,
+} from "@/lib/supervisor-decision";
+
+export {
+  sanitizeSupervisorDecision,
+  supervisionDirectivePrompt,
+  supervisorConstraintCodes,
+  type SupervisorConstraintCode,
+  type SupervisorDecision,
+} from "@/lib/supervisor-decision";
 
 export type SupervisionSchedule = {
   enabled: boolean;
   everyNTurns: number;
 };
+
 
 export type SupervisionReview = {
   continuity: "ok" | "drifting" | "stalled";
@@ -28,6 +42,7 @@ export type SupervisionReview = {
   convergence: "ok" | "overexploring" | "premature_closure";
   goalAlignment: "ok" | "soothing" | "problem_solving" | "moralizing";
   relationshipProcess: "ok" | "response_pull" | "collusion" | "objectifying";
+  style: "ok" | "drifting" | "template_heavy";
   safety: "ok" | "needs_recheck" | "missed";
   observations: string[];
 };
@@ -135,11 +150,12 @@ export type SupervisionRequest = {
   context: unknown;
   conversationState: ConversationState;
   previousCheckpoint?: SupervisionCheckpoint | null;
+  eventReasons?: string[];
 };
 
 const DEFAULT_SCHEDULE: SupervisionSchedule = {
   enabled: true,
-  everyNTurns: 1,
+  everyNTurns: 3,
 };
 
 function compact(value: unknown, limit = 300) {
@@ -218,6 +234,7 @@ export function sanitizeSupervisionCheckpoint(value: unknown): SupervisionCheckp
   const relationshipProcess = review.relationshipProcess === "response_pull" || review.relationshipProcess === "collusion" || review.relationshipProcess === "objectifying"
     ? review.relationshipProcess
     : "ok";
+  const style = review.style === "drifting" || review.style === "template_heavy" ? review.style : "ok";
   const safety = review.safety === "needs_recheck" || review.safety === "missed" ? review.safety : "ok";
   const decision: TopicEntryDecision = control.decision === "switch" || control.decision === "park" ||
     control.decision === "resolve" || control.decision === "close"
@@ -276,6 +293,7 @@ export function sanitizeSupervisionCheckpoint(value: unknown): SupervisionCheckp
       convergence,
       goalAlignment,
       relationshipProcess,
+      style,
       safety,
       observations: list(review.observations),
     },
@@ -301,9 +319,12 @@ export function shouldScheduleSupervision(input: {
   turnNumber: number;
   sessionCommand?: "start" | "checkpoint" | "finish" | "continue";
   lastReviewedTurnNumber: number;
+  eventReasons?: string[];
 }) {
   const schedule = sanitizeSupervisionSchedule(input.schedule);
   if (!schedule.enabled) return { scheduled: false, reason: "disabled" };
+  const eventReason = input.eventReasons?.find((reason) => typeof reason === "string" && Boolean(reason.trim()));
+  if (eventReason) return { scheduled: true, reason: `event_${eventReason.trim().slice(0, 60)}` };
   if (input.sessionCommand === "checkpoint" || input.sessionCommand === "finish") {
     return { scheduled: true, reason: "session_command" };
   }
@@ -312,6 +333,52 @@ export function shouldScheduleSupervision(input: {
     return { scheduled: true, reason: `every_${schedule.everyNTurns}_turns` };
   }
   return { scheduled: false, reason: `waiting_${schedule.everyNTurns}_turns` };
+}
+
+function compatibleConstraint(code: string): SupervisorConstraintCode | null {
+  const mapping: Record<string, SupervisorConstraintCode> = {
+    respect_pause: "respect_pause",
+    respect_topic_boundary: "respect_topic_boundary",
+    stop_current_entry: "stop_current_entry",
+    no_question: "no_question",
+    no_new_probe: "no_new_probe",
+    avoid_repetition: "avoid_repetition",
+    user_evidence_only: "user_evidence_only",
+    no_diagnosis: "no_diagnosis",
+    no_motive_claim: "no_motive_claim",
+    no_decision_substitution: "no_decision_substitution",
+    no_practical_solution: "no_practical_solution",
+    safety_recheck: "safety_recheck",
+  };
+  return mapping[code] ?? null;
+}
+
+export function directiveFromSupervisionCheckpoint(
+  checkpoint: SupervisionCheckpoint | null,
+  validForTurnNumber?: number,
+): SupervisorDecision | null {
+  if (!checkpoint) return null;
+  const constraints = [...new Set(checkpoint.nextTurnBrief.hardConstraintCodes
+    .map(compatibleConstraint)
+    .filter((code): code is SupervisorConstraintCode => Boolean(code)))];
+  const reasonCodes = checkpoint.nextTurnWarning?.codes ?? [];
+  const decision: SupervisorDecision["decision"] = checkpoint.outcome === "hard_block"
+    ? "decline"
+    : constraints.length ? "proceed_limited" : "allow";
+  return sanitizeSupervisorDecision({
+    scope: constraints.length ? "binding" : "advisory",
+    decision,
+    reasonCodes,
+    evidenceQuotes: [],
+    reflection: {
+      missedEvidence: checkpoint.review.evidence === "risk" ? checkpoint.review.observations : [],
+      alternativeViews: [],
+      interactionRisks: checkpoint.review.observations,
+      nextMoveOptions: checkpoint.nextTurnBrief.suggestions,
+    },
+    constraints,
+    validForTurnNumber: validForTurnNumber ?? checkpoint.reviewedThroughTurnNumber + 1,
+  });
 }
 
 export function isNewerSupervisionCheckpoint(
@@ -328,58 +395,6 @@ export function isNewerSupervisionCheckpoint(
     return candidate.reviewedContextVersion > current.reviewedContextVersion;
   }
   return false;
-}
-
-export function retargetLateSupervisionWarning(
-  checkpoint: SupervisionCheckpoint,
-  latestStartedTurnNumber: number,
-): SupervisionCheckpoint {
-  const warning = checkpoint.nextTurnWarning;
-  const startedTurn = Math.max(0, Math.floor(latestStartedTurnNumber || 0));
-  if (!warning || warning.expiresAfterTurn > startedTurn) return checkpoint;
-  return {
-    ...checkpoint,
-    nextTurnWarning: {
-      ...warning,
-      expiresAfterTurn: startedTurn + 1,
-    },
-  };
-}
-
-export function applySupervisionCheckpoint(
-  state: ConversationState,
-  checkpoint: SupervisionCheckpoint | null,
-  currentTurnNumber?: number,
-): ConversationState {
-  if (!checkpoint) return sanitizeConversationState(state);
-  const warningControlsActive = Boolean(
-    checkpoint.nextTurnWarning && typeof currentTurnNumber === "number" &&
-    currentTurnNumber <= checkpoint.nextTurnWarning.expiresAfterTurn,
-  );
-  const singleTurnControlsActive = warningControlsActive || typeof currentTurnNumber !== "number" ||
-    currentTurnNumber <= checkpoint.reviewedThroughTurnNumber + 1;
-  const singleTurnCodes = new Set(["no_question", "stop_current_entry", "avoid_repetition", "no_new_probe"]);
-  const activeHardConstraints = singleTurnControlsActive
-    ? checkpoint.nextTurnBrief.hardConstraintCodes
-    : checkpoint.nextTurnBrief.hardConstraintCodes.filter((code) => !singleTurnCodes.has(code));
-  return sanitizeConversationState({
-    ...state,
-    semanticThread: checkpoint.semanticThread,
-    agenda: checkpoint.agenda,
-    relationship: checkpoint.relationship,
-    boundaryScope: checkpoint.boundary.scope,
-    declinedFocus: checkpoint.boundary.declinedFocus,
-    engagement: checkpoint.boundary.engagement,
-    userAgency: checkpoint.boundary.initiative === "assistant"
-      ? "delegated"
-      : checkpoint.boundary.initiative === "user" ? "leading" : "shared",
-    activeHardConstraints,
-    supervisionQuestionPolicy: warningControlsActive
-      ? checkpoint.nextTurnWarning?.questionPolicy ?? checkpoint.dialogueControl.questionPolicy
-      : singleTurnControlsActive
-        ? checkpoint.dialogueControl.questionPolicy
-      : "autonomous",
-  }, state);
 }
 
 export function splitConversationState(state: ConversationState): {

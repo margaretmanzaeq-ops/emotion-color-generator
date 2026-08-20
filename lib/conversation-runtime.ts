@@ -2,15 +2,22 @@
 
 import type { ConversationContextPacket } from "@/lib/conversation-context";
 import type { ConversationState, EmotionCanvas } from "@/lib/emotion-canvas";
+import type { ConsultantStyleDiagnostics } from "@/lib/consultant-style";
 import {
   patchDebugTurnRecord,
   putDebugTurnRecord,
 } from "@/lib/debug-log-client";
-import type { DebugError, DebugTurnRecord, TokenUsage, ToolTrace } from "@/lib/debug-log";
+import type {
+  DebugError,
+  DebugTurnRecord,
+  DebugWorksheetSummary,
+  TokenUsage,
+  ToolTrace,
+} from "@/lib/debug-log";
 import { collectUnreviewedSupervisionTurns } from "@/lib/supervision-turns";
 import {
   defaultSupervisionSchedule,
-  applySupervisionCheckpoint,
+  directiveFromSupervisionCheckpoint,
   sanitizeSupervisionCheckpoint,
   sanitizeSupervisionSchedule,
   shouldScheduleSupervision,
@@ -19,13 +26,28 @@ import {
   type SupervisionSchedule,
 } from "@/lib/supervision";
 
+export type ConsultantInteraction = {
+  type: "closure_offer" | "canvas_review" | "canvas_recovery" | "canvas_inquiry_ready";
+  reason?: string;
+  confirmedItems?: string[];
+  unresolvedItems?: string[];
+  suggestedAction?: string;
+  actions?: string[];
+};
+
+export type CanvasPresentation = {
+  status: "ready" | "empty";
+  title: string;
+  canvas: EmotionCanvas;
+  coverage: number;
+};
+
 export type ConsultantResponse = {
   reply?: string;
   replyMessages?: string[];
   canvas?: EmotionCanvas;
   traces?: ToolTrace[];
   conversationState?: ConversationState;
-  preferenceSuggestion?: string | null;
   model?: string;
   latencyMs?: number;
   usage?: TokenUsage;
@@ -36,6 +58,14 @@ export type ConsultantResponse = {
   errorCode?: string;
   conversationIntent?: string;
   convergenceReminder?: boolean;
+  interaction?: ConsultantInteraction | null;
+  canvasPresentation?: CanvasPresentation;
+  speaker?: "consultant" | "safety_supervisor";
+  safetySession?: {
+    active: boolean;
+    phase: "inactive" | "assess" | "connect" | "close";
+  };
+  styleDiagnostics?: ConsultantStyleDiagnostics;
   validation?: {
     warnings: string[];
     hardBlocked: boolean;
@@ -46,6 +76,8 @@ export type ConsultantResponse = {
 export type ConsultantStatus = {
   configured: boolean;
   model: string;
+  provider?: string;
+  baseUrl?: string;
   knowledgeChannel?: string;
   knowledgeRuleCount?: number;
   demoMode?: boolean;
@@ -66,7 +98,6 @@ export type SupervisionResponse = {
 type RuntimeInput = {
   conversationId: string;
   conversationTitle: string;
-  mode: string;
   turnId: string;
   turnNumber: number;
   userMessage: string;
@@ -105,6 +136,53 @@ function debugError(error: unknown, fallbackCode: string): DebugError {
   };
 }
 
+function worksheetSummary(value: unknown): DebugWorksheetSummary | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const evidence = Array.isArray(raw.evidence) ? raw.evidence : [];
+  const candidates = Array.isArray(raw.candidates) ? raw.candidates : [];
+  const formalCodes = Array.isArray(raw.formalCodes) ? raw.formalCodes : [];
+  const lastUpdate = raw.lastUpdate && typeof raw.lastUpdate === "object"
+    ? raw.lastUpdate as Record<string, unknown>
+    : {};
+  return {
+    revision: typeof raw.revision === "number" ? raw.revision : 0,
+    sourceThroughTurnNumber: typeof raw.sourceThroughTurnNumber === "number"
+      ? raw.sourceThroughTurnNumber
+      : 0,
+    activeEvidenceCount: evidence.filter((entry) =>
+      entry && typeof entry === "object" && (entry as Record<string, unknown>).status !== "rejected" &&
+      (entry as Record<string, unknown>).status !== "superseded",
+    ).length,
+    candidateCount: candidates.length,
+    formalCodeCount: formalCodes.length,
+    lastUpdateStatus: typeof lastUpdate.status === "string" ? lastUpdate.status : "unknown",
+  };
+}
+
+function diagnosticWorksheetSummary(value: unknown, fallback: DebugWorksheetSummary | null) {
+  if (!value || typeof value !== "object") return fallback;
+  const raw = value as Record<string, unknown>;
+  return {
+    revision: typeof raw.revision === "number" ? raw.revision : fallback?.revision ?? 0,
+    sourceThroughTurnNumber: typeof raw.sourceThroughTurnNumber === "number"
+      ? raw.sourceThroughTurnNumber
+      : fallback?.sourceThroughTurnNumber ?? 0,
+    activeEvidenceCount: typeof raw.activeEvidenceCount === "number"
+      ? raw.activeEvidenceCount
+      : fallback?.activeEvidenceCount ?? 0,
+    candidateCount: typeof raw.candidateCount === "number"
+      ? raw.candidateCount
+      : fallback?.candidateCount ?? 0,
+    formalCodeCount: typeof raw.formalCodeCount === "number"
+      ? raw.formalCodeCount
+      : fallback?.formalCodeCount ?? 0,
+    lastUpdateStatus: typeof raw.lastUpdateStatus === "string"
+      ? raw.lastUpdateStatus
+      : fallback?.lastUpdateStatus ?? "unknown",
+  } satisfies DebugWorksheetSummary;
+}
+
 async function supervisionSchedule() {
   if (!cachedSchedule) {
     cachedSchedule = fetch("/api/supervision", { cache: "no-store" })
@@ -131,11 +209,29 @@ async function reviewInBackground(
   recordId: string,
 ) {
   const schedule = await supervisionSchedule();
+  const userCorrection = /(?:不对|不是这个意思|你理解错|说反了|我没说过|别替我|你在说什么|什么意思|没看懂|没听懂)/.test(input.userMessage);
+  const userRefusal = /(?:不想说|别问|不要再问|跳过|换一个|到此为止)/.test(input.userMessage);
+  const lowInvestment = /^(?:嗯|哦|不知道|随便|都行|没什么|不清楚)[。.!！]?$/i.test(input.userMessage.trim());
+  const boundaryChanged = result.conversationState?.boundaryScope !== input.conversationStateBefore.boundaryScope ||
+    result.conversationState?.engagement !== input.conversationStateBefore.engagement;
+  const eventReasons = [
+    ...(input.sessionCommand === "checkpoint" || input.sessionCommand === "finish" ? [input.sessionCommand] : []),
+    ...(result.conversationIntent === "pause" || result.conversationIntent === "topic_skip" ? [result.conversationIntent] : []),
+    ...(result.interaction?.type === "closure_offer" ? ["closure_offer"] : []),
+    ...(result.validation?.warnings.length ? ["quality_warning"] : []),
+    ...(result.traces?.some((trace) => trace.tool === "consultant_style_guard") ? ["style_rewrite"] : []),
+    ...(result.speaker === "safety_supervisor" ? ["critical_safety"] : []),
+    ...(userCorrection ? ["user_correction"] : []),
+    ...(userRefusal ? ["user_refusal"] : []),
+    ...(lowInvestment ? ["low_investment"] : []),
+    ...(boundaryChanged ? ["boundary_change"] : []),
+  ];
   const decision = shouldScheduleSupervision({
     schedule,
     turnNumber: input.turnNumber,
     sessionCommand: input.sessionCommand,
     lastReviewedTurnNumber: input.previousCheckpoint?.reviewedThroughTurnNumber ?? 0,
+    eventReasons,
   });
   if (!decision.scheduled) {
     if (input.onSupervision) {
@@ -190,6 +286,8 @@ async function reviewInBackground(
         context: input.context,
         conversationState,
         previousCheckpoint: input.previousCheckpoint,
+        eventReasons,
+        modelGateway: input.requestBody.modelGateway,
       }),
     });
     const supervision = await response.json().catch(() => ({})) as SupervisionResponse;
@@ -207,15 +305,14 @@ async function reviewInBackground(
     const normalized = { ...supervision, checkpoint };
     const application = input.onSupervision ? await input.onSupervision(normalized) : true;
     const applied = application !== false;
-    const appliedCheckpoint = typeof application === "object"
-      ? sanitizeSupervisionCheckpoint(application) ?? checkpoint
-      : checkpoint;
-    const appliedConversationState = applySupervisionCheckpoint(conversationState, appliedCheckpoint);
-    const nextState = splitConversationState(appliedConversationState);
+    // Only the versioned directive derived from this checkpoint may be used by
+    // the next not-yet-started turn. Coding, agenda and persona stay untouched.
+    const appliedCheckpoint = checkpoint;
+    const nextState = splitConversationState(conversationState);
     const warningTrace: ToolTrace | null = appliedCheckpoint.nextTurnWarning
       ? {
-          tool: "supervision_warning",
-          label: applied ? "督查警告已写入下一轮" : "督查警告因检查点过期未应用",
+          tool: "supervision_audit",
+          label: applied ? "督查完成审计" : "督查结果未应用",
           detail: appliedCheckpoint.nextTurnWarning.codes.join("、") || appliedCheckpoint.nextTurnWarning.primaryAim,
         }
       : null;
@@ -237,8 +334,8 @@ async function reviewInBackground(
         state: {
           ...current.state,
           supervisionAfter: nextState.supervision,
-          safetyAfter: appliedConversationState.safety,
-          relationshipAfter: appliedConversationState.relationship,
+          safetyAfter: conversationState.safety,
+          relationshipAfter: conversationState.relationship,
         },
     })));
   } catch (error) {
@@ -267,13 +364,14 @@ async function reviewInBackground(
 export async function runConversationTurn(input: RuntimeInput): Promise<ConsultantResponse> {
   const recordId = `${input.conversationId}:${input.turnId}`;
   const stateBefore = splitConversationState(input.conversationStateBefore);
+  const worksheetBefore = worksheetSummary(input.requestBody.investigationWorksheet);
   const record: DebugTurnRecord = {
     id: recordId,
     schemaVersion: 2,
     pagePath: typeof window === "undefined" ? "unknown" : window.location.pathname,
     conversationId: input.conversationId,
     conversationTitle: input.conversationTitle,
-    mode: input.mode,
+    mode: "assessment",
     turnId: input.turnId,
     turnNumber: input.turnNumber,
     startedAt: new Date().toISOString(),
@@ -294,6 +392,7 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
       safetyBefore: input.conversationStateBefore.safety,
       relationshipBefore: input.conversationStateBefore.relationship,
       canvasBefore: input.canvasBefore,
+      worksheetBefore,
     },
     context: {
       contextVersion: input.context.contextVersion,
@@ -311,7 +410,7 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         ...input.requestBody,
-        supervisionCheckpoint: input.previousCheckpoint,
+        supervisionDirective: directiveFromSupervisionCheckpoint(input.previousCheckpoint, input.turnNumber),
       }),
     });
     const result = await response.json().catch(() => ({})) as ConsultantResponse;
@@ -326,6 +425,13 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
     }
     const afterConversationState = result.conversationState ?? input.conversationStateBefore;
     const stateAfter = splitConversationState(afterConversationState);
+    const toolArgumentDiagnostics = Array.isArray(result.diagnostics?.toolArguments)
+      ? result.diagnostics.toolArguments.filter((entry): entry is { tool: string; status: string; errorCode?: string } =>
+          Boolean(entry && typeof entry === "object" &&
+            typeof (entry as Record<string, unknown>).tool === "string" &&
+            typeof (entry as Record<string, unknown>).status === "string"),
+        ).slice(0, 16)
+      : [];
     await safeLog(() => patchDebugTurnRecord(recordId, (current) => ({
       ...current,
       completedAt: new Date().toISOString(),
@@ -339,6 +445,16 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
         traces: result.traces ?? [],
         validation: result.validation,
         diagnostics: result.diagnostics,
+        interaction: result.interaction ? { ...result.interaction } : null,
+        styleDiagnostics: result.styleDiagnostics ? { ...result.styleDiagnostics } : undefined,
+        canvasPresentation: result.canvasPresentation
+          ? {
+              status: result.canvasPresentation.status,
+              title: result.canvasPresentation.title,
+              coverage: result.canvasPresentation.coverage,
+            }
+          : undefined,
+        toolArgumentDiagnostics,
       },
       state: {
         ...current.state,
@@ -347,6 +463,10 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
         safetyAfter: afterConversationState.safety,
         relationshipAfter: afterConversationState.relationship,
         canvasAfter: result.canvas ?? input.canvasBefore,
+        worksheetAfter: diagnosticWorksheetSummary(
+          result.diagnostics?.worksheetAfter,
+          worksheetBefore,
+        ),
       },
     })));
     void reviewInBackground(input, result, recordId);

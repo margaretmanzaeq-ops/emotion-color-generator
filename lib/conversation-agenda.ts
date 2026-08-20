@@ -31,6 +31,7 @@ type UpdateAgendaInput = {
   guidedMode: boolean;
   conversationGoal: ConversationAgenda["conversationGoal"];
   hasNewEvidence: boolean;
+  interpretAgreement?: boolean;
   entryCandidates?: AgendaEntryCandidate[];
   control?: AgendaControlInput;
 };
@@ -248,7 +249,7 @@ export function updateConversationAgenda(input: UpdateAgendaInput): Conversation
   }
   if (firstUpdateForTurn) {
     active.turnCount += 1;
-    if (semantic.relation === "agreement") {
+    if (input.interpretAgreement !== false && semantic.relation === "agreement") {
       const resolved = compact(semantic.respondsTo || semantic.anchor);
       active.resolvedPoints = uniqueStrings([...active.resolvedPoints, resolved], 12);
       active.openLoops = active.openLoops.filter((item) => !similar(item, resolved));
@@ -342,32 +343,12 @@ export function decideAgendaTransition(
         : "当前入口已足够，不再制造新问题；整理已有理解，并允许用户结束或继续",
     };
   }
-  if (semanticThread.relation !== "agreement") {
-    return {
-      transition: "stay",
-      threadId: current?.id || "",
-      sourceFocus,
-      targetDirection: adjacent,
-      initiative: agenda.initiative,
-      requiredProgress: "沿当前活跃话题产生一个可辨认的信息增量",
-    };
-  }
-  if (agenda.stagnationCount >= 2) {
-    return {
-      transition: "offer_direction",
-      threadId: current?.id || "",
-      sourceFocus,
-      targetDirection: adjacent,
-      initiative: "assistant",
-      requiredProgress: "停止继续解释已确认观点，主动提出一个相邻视角、可能代价或两个可选择的推进方向",
-    };
-  }
   return {
-    transition: "advance",
+    transition: "stay",
     threadId: current?.id || "",
     sourceFocus,
     targetDirection: adjacent,
-    initiative: "assistant",
-    requiredProgress: "把已确认观点作为起点，推进到一个相关但不同的新焦点，并说明两者为什么相连",
+    initiative: agenda.initiative,
+    requiredProgress: "沿当前活跃话题产生一个可辨认的信息增量",
   };
 }

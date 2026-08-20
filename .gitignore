@@ -46,6 +46,7 @@ next-env.d.ts
 /.user-dev-manual/
 /.workbuddy/
 /site.tar.gz
+/releases/
 /资料/
 
 # Private, full-text literature generated from local MinerU exports.

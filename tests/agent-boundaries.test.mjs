@@ -16,10 +16,10 @@ test("routes product and ordinary practical material away from emotion coding", 
   assert.equal(routeTurnMaterial({ text: "我因为这件事很委屈，也不敢再和他联系", mode: "assessment" }).codingEligible, true);
 });
 
-test("keeps roleplay content separate from the user's emotion canvas", () => {
-  const route = routeTurnMaterial({ text: "我很害怕这个角色接下来会怎么做", mode: "roleplay" });
-  assert.equal(route.primary, "roleplay");
-  assert.equal(route.codingEligible, false);
+test("keeps fictional-role requests in the ordinary consultant route", () => {
+  const route = routeTurnMaterial({ text: "请让 AI 扮演这个角色，我很害怕他接下来会怎么做" });
+  assert.notEqual(route.primary, "roleplay");
+  assert.equal(route.codingEligible, true);
 });
 
 test("prioritizes explicit safety signals and does not diagnose", () => {

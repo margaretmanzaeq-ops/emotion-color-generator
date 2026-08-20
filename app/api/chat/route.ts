@@ -14,6 +14,8 @@ import {
   theoryReferences,
   type CanvasChange,
   type CanvasItem,
+  type CanvasItemConfidence,
+  type CanvasItemRelation,
   type ConversationState,
   type EmotionCanvas,
   type LayerId,
@@ -28,11 +30,6 @@ import {
 } from "@/lib/conversation-context";
 import { updateConversationAgenda } from "@/lib/conversation-agenda";
 import {
-  applySupervisionCheckpoint,
-  sanitizeSupervisionCheckpoint,
-  supervisionBriefPrompt,
-} from "@/lib/supervision";
-import {
   applyDialogueResponseToState,
   applyObservationToState,
   applyUserTurnToState,
@@ -40,6 +37,7 @@ import {
   continuityRecovery,
   createDialoguePlan,
   dialogueKnowledgeView,
+  dialoguePlanModelView,
   dialoguePlanPrompt,
   guardDialogueHard,
   isDeadEndReply,
@@ -48,7 +46,41 @@ import {
   type DialoguePlan,
   type TurnObservation,
 } from "@/lib/dialogue-policy";
-import { charterPrompt, defaultConsultantStyle } from "@/lib/agent-charter";
+import { charterPrompt } from "@/lib/agent-charter";
+import { consultantSkillPrompt, consultantSkillBundle } from "@/lib/consultant-skill";
+import {
+  investigationWorksheetPrompt,
+  sanitizeInvestigationWorksheet,
+  type InvestigationWorksheet,
+} from "@/lib/investigation-worksheet";
+import { consultantBoundaryMessages, routeConsultantBoundary } from "@/lib/consultant-boundary";
+import {
+  analyzeConsultantStyle,
+  compileConsultantStyle,
+  consultantReplyRegenerationPrompt,
+  createConsultantStyleSnapshot,
+  sanitizeConsultantStyleSnapshot,
+  styleRewritePreservesMeaning,
+  type ConsultantStyleDiagnostics,
+  type ConsultantStyleSnapshot,
+} from "@/lib/consultant-style";
+import {
+  consultantTechnicalReplyFallback,
+  repairConsultantLanguage,
+  requiresExpressionRewrite,
+} from "@/lib/consultant-language-policy";
+import {
+  consultantWorkBalanceFromEnvironment,
+  consultantWorkDirective,
+  decideConsultantWork,
+  type ConsultantWorkDecision,
+} from "@/lib/consultant-work-balance";
+import {
+  sanitizeSupervisorDecision,
+  supervisorConstraintCodes,
+  supervisionDirectivePrompt,
+  type SupervisorDecision,
+} from "@/lib/supervision";
 import {
   materialRoutingPrompt,
   routeTurnMaterial,
@@ -57,28 +89,31 @@ import {
 import {
   detectExplicitSafetySignal,
   safetyPrompt,
-  safetyResponse,
+  safetySupervisorTurn,
   sanitizeSafetyState,
 } from "@/lib/safety-state";
+import {
+  gatewayIsConfigured,
+  resolveModelGateway,
+  type ModelGatewayConfig,
+} from "@/lib/model-gateway";
 import {
   relationshipPrompt,
   sanitizeRelationalProcessState,
 } from "@/lib/relationship-process";
+import {
+  canvasInquiryModelContract,
+  canvasInquiryPrompt,
+  sanitizeCanvasInquiry,
+  type CanvasInquiry,
+} from "@/lib/canvas-inquiry";
 
 type ClientMessage = {
   role: "user" | "assistant";
   content: string;
 };
 
-type ExperienceMode = "assessment" | "roleplay";
 type SessionCommand = "start" | "checkpoint" | "finish" | "continue";
-
-type RoleplayConfig = {
-  scene: string;
-  userRole: string;
-  aiRole: string;
-  goal: string;
-};
 
 type ToolCall = {
   id: string;
@@ -211,7 +246,7 @@ const tools = [
         properties: {
           clues: {
             type: "array",
-            maxItems: 4,
+            maxItems: 12,
             items: {
               type: "object",
               properties: {
@@ -246,7 +281,7 @@ const tools = [
           },
           revisions: {
             type: "array",
-            maxItems: 4,
+            maxItems: 8,
             description: "仅当新信息修正、否认或取代画布中的旧理解时使用",
             items: {
               type: "object",
@@ -342,7 +377,7 @@ const tools = [
               rejectedClaims: { type: "array", maxItems: 4, items: { type: "string" } },
               evidence: { type: "string", description: "支持校准判断的最新用户原话" },
               targetPropositionId: { type: "string", description: "若本轮在回应上一条 AI 命题，填写状态机提供的 propositionId；否则传空字符串" },
-              referential: { type: "boolean", description: "用户的短确认或否定是否指向上一条 AI 命题" },
+              referential: { type: "boolean", description: "用户是否明确指向上一条 AI 命题" },
             },
             required: ["status", "acceptedClaims", "rejectedClaims", "evidence", "targetPropositionId", "referential"],
           },
@@ -355,8 +390,8 @@ const tools = [
               respondsTo: { type: "string", description: "用户这句话具体在回应的上一条内容；没有则传空字符串" },
               relation: {
                 type: "string",
-                enum: ["new_topic", "elaboration", "answer", "agreement", "correction", "handoff"],
-                description: "用户本轮与当前线程的语义关系；赞同只是 agreement，不代表话题完成",
+                enum: ["new_topic", "elaboration", "answer", "correction", "handoff"],
+                description: "用户本轮与当前线程的语义关系",
               },
               openLoop: { type: "string", description: "同一话题内仍自然悬而未决的一点，不得填写通用阶段问题" },
               continuationGoal: { type: "string", description: "下一条回复应增加的具体联系、影响、区分或整理" },
@@ -537,7 +572,7 @@ const tools = [
         properties: {
           selections: {
             type: "array",
-            maxItems: 8,
+            maxItems: 16,
             items: {
               type: "object",
               properties: {
@@ -548,12 +583,47 @@ const tools = [
                   enum: ["high", "medium"],
                   description: "high 表示定义和边界均有明确证据；medium 表示暂定但比其他候选更符合",
                 },
+                relation: {
+                  type: "string",
+                  enum: ["enacted", "opposed", "considered", "inhibited"],
+                  description: "该编码与实际行动的关系：已发生、反向发生、只考虑过、想做但被阻断",
+                },
+                relationEvidence: {
+                  type: "string",
+                  description: "relation 不是 enacted 时必填：逐字摘录能证明实际相反行动、仅考虑或受阻状态的用户原话",
+                },
                 rationale: {
                   type: "string",
                   description: "必须对照该编码的元含义或相近项边界说明理由，不能只说文字相似",
                 },
               },
-              required: ["clueId", "code", "confidence", "rationale"],
+              required: ["clueId", "code", "confidence", "relation", "rationale"],
+            },
+          },
+          decisions: {
+            type: "array",
+            minItems: 1,
+            maxItems: 24,
+            description: "对每个 clueId 给出且只给出一个决定。completion handoff 优先使用这一字段。",
+            items: {
+              type: "object",
+              properties: {
+                clueId: { type: "string" },
+                decision: { type: "string", enum: ["select", "abstain", "remove"] },
+                code: { type: "string", description: "select 时填写候选集合中的代码；其他决定传空字符串" },
+                confidence: { type: "string", enum: ["high", "medium"] },
+                relation: {
+                  type: "string",
+                  enum: ["enacted", "opposed", "considered", "inhibited"],
+                  description: "该编码与实际行动的关系；不是理论编码的替代品",
+                },
+                relationEvidence: {
+                  type: "string",
+                  description: "非 enacted 关系必须提交可在当前 evidence 中逐字找到的用户原话；其他情况传空字符串",
+                },
+                rationale: { type: "string", description: "依据 evidence、定义和边界说明决定" },
+              },
+              required: ["clueId", "decision", "code", "confidence", "rationale"],
             },
           },
           removals: {
@@ -571,7 +641,7 @@ const tools = [
           },
           abstentions: {
             type: "array",
-            maxItems: 8,
+            maxItems: 16,
             description: "候选定义无法被现有证据区分时使用；该线索不会写入画布",
             items: {
               type: "object",
@@ -592,7 +662,7 @@ const tools = [
             description: "概括本轮理论对照结果",
           },
         },
-        required: ["selections", "removals", "abstentions", "note"],
+        required: ["decisions"],
       },
     },
   },
@@ -741,19 +811,78 @@ const tools = [
   {
     type: "function",
     function: {
-      name: "propose_user_preference",
+      name: "request_supervision_consult",
       description:
-        "当用户明确表达希望在当前对话持续使用的交流方式时，提出一条待用户确认的偏好。此工具不会自行保存，也不能把偏好带入其他对话。",
+        "仅在职能或安全边界确实含混时，请督察判断允许、最小询问、有限回应、拒绝或安全接管。明确属于普通情绪拆解的内容不要调用；每轮最多一次。",
       parameters: {
         type: "object",
         properties: {
-          instruction: {
-            type: "string",
-            description: "可复用、简短、用第一人称表述的交流规则",
-          },
-          reason: { type: "string", description: "来自本轮对话的依据" },
+          concern: { type: "string", description: "当前无法自主确定的具体边界问题" },
+          evidence: { type: "array", maxItems: 4, items: { type: "string" }, description: "触发疑问的用户原话" },
+          proposedMove: { type: "string", description: "咨询师原本准备采取的回应方向" },
         },
-        required: ["instruction", "reason"],
+        required: ["concern", "evidence", "proposedMove"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "request_emotion_canvas",
+      description:
+        "当当前事件已经适合交给用户决定是否整理时调用。它只提交内部就绪状态，不直接写入编码或生成用户可见说明；服务端会基于证据生成可修改的暂时画布。不要为了填满六层调用。",
+      parameters: {
+        type: "object",
+        properties: {
+          readinessCode: {
+            type: "string",
+            enum: ["core_clear", "natural_pause", "user_requested"],
+            description: "内部就绪状态码，不面向用户展示。",
+          },
+          confirmedUnderstanding: {
+            type: "array",
+            maxItems: 4,
+            items: { type: "string" },
+            description: "已经有用户原话支持、准备带入整理的核心理解。用自然短句，不写编码。",
+          },
+          remainingUnknowns: {
+            type: "array",
+            maxItems: 4,
+            items: { type: "string" },
+            description: "仍然重要但没有确认的具体内容。只列会影响理解的未知，不把六层空白全部列出；没有则传空数组。",
+          },
+        },
+        required: ["readinessCode", "confirmedUnderstanding", "remainingUnknowns"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "mark_canvas_inquiry_ready",
+      description:
+        "仅在用户正在质疑某条画布编码，且继续讨论已经足以判断该记录应保留、撤下、替换或补充时调用。它只通知页面可以让用户选择更新画布，不直接改码、不结束对话。",
+      parameters: {
+        type: "object",
+        properties: {
+          resolution: {
+            type: "string",
+            enum: ["retain", "remove", "replace", "supplement", "undetermined"],
+            description: "当前讨论支持的处理方向；仍无法判断时不要调用该工具。",
+          },
+          evidenceQuotes: {
+            type: "array",
+            minItems: 1,
+            maxItems: 4,
+            items: { type: "string" },
+            description: "使该问题达到可重新整理状态的用户原话。",
+          },
+          reason: {
+            type: "string",
+            description: "简要说明为什么继续追问对这条编码的判断已没有明显新增价值。",
+          },
+        },
+        required: ["resolution", "evidenceQuotes", "reason"],
       },
     },
   },
@@ -775,27 +904,32 @@ async function getBindings() {
   }
 }
 
-async function getConfig() {
+async function getConfig(override?: unknown): Promise<ModelGatewayConfig & { workBalance: ReturnType<typeof consultantWorkBalanceFromEnvironment> }> {
   const bindings = await getBindings();
   const hasConsultantOverride = Boolean(
     bindings.CONSULTANT_API_KEY?.trim() ||
     bindings.CONSULTANT_BASE_URL?.trim() ||
     bindings.CONSULTANT_MODEL?.trim(),
   );
+  const genericGateway = Boolean(bindings.MODEL_API_KEY?.trim() || bindings.MODEL_BASE_URL?.trim() || bindings.MODEL_NAME?.trim());
   const baseUrl = (
     (hasConsultantOverride ? bindings.CONSULTANT_BASE_URL?.trim() : "") ||
+    (genericGateway ? bindings.MODEL_BASE_URL?.trim() : "") ||
     bindings.DEEPSEEK_BASE_URL?.trim() ||
     "https://api.deepseek.com"
   ).replace(/\/$/, "");
-  return {
+  const fallback = {
+    provider: hasConsultantOverride ? "consultant" : genericGateway ? bindings.MODEL_PROVIDER?.trim() || "custom" : "deepseek",
     apiKey: hasConsultantOverride
       ? bindings.CONSULTANT_API_KEY?.trim() || ""
-      : bindings.DEEPSEEK_API_KEY?.trim() || "",
+      : (genericGateway ? bindings.MODEL_API_KEY?.trim() : "") || bindings.DEEPSEEK_API_KEY?.trim() || "",
     baseUrl,
     model: (hasConsultantOverride ? bindings.CONSULTANT_MODEL?.trim() : "") ||
+      (genericGateway ? bindings.MODEL_NAME?.trim() : "") ||
       bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
-    supportsThinkingControl: /deepseek/i.test(baseUrl),
+    workBalance: consultantWorkBalanceFromEnvironment(bindings),
   };
+  return { ...resolveModelGateway(fallback, override), workBalance: fallback.workBalance };
 }
 
 function sanitizeMessages(value: unknown): ClientMessage[] {
@@ -814,14 +948,21 @@ function sanitizeMessages(value: unknown): ClientMessage[] {
   return valid;
 }
 
-function sanitizePreferences(value: unknown): UserPreferences {
-  const raw = value && typeof value === "object" ? (value as Partial<UserPreferences>) : {};
+function sanitizePreferences(value: unknown, styleValue?: unknown): UserPreferences {
+  const raw = value && typeof value === "object" ? value as Partial<UserPreferences> & {
+    tone?: unknown;
+    remember?: unknown;
+  } : {};
+  const legacyPreset = raw.tone === "温和"
+    ? "warm_close"
+    : raw.tone === "直接" ? "candid_partner" : "calm_analyst";
+  const styleFallback = createConsultantStyleSnapshot(legacyPreset, true);
+  const style = sanitizeConsultantStyleSnapshot(styleValue ?? raw.style, styleFallback);
   return {
-    tone: raw.tone === "温和" || raw.tone === "直接" ? raw.tone : "平衡",
     focus: raw.focus === "倾听" || raw.focus === "行动" ? raw.focus : "梳理",
     customInstruction:
       typeof raw.customInstruction === "string" ? raw.customInstruction.slice(0, 800) : "",
-    remember: Boolean(raw.remember),
+    style: { ...style, locked: true },
   };
 }
 
@@ -835,14 +976,16 @@ function readableCanvas(canvas: EmotionCanvas) {
         definition: entryByCode.get(item.code)?.definition,
         boundary: entryByCode.get(item.code)?.boundary,
         evidence: item.evidence,
+        relation: item.relation,
+        evidenceQuotes: item.evidenceQuotes,
+        confidence: item.confidence,
+        rationale: item.rationale,
+        status: item.status,
+        userNote: item.userNote,
         source: item.source,
       })),
     ]),
   );
-}
-
-function sanitizeMode(value: unknown): ExperienceMode {
-  return value === "roleplay" ? "roleplay" : "assessment";
 }
 
 function inferConversationIntent(
@@ -854,6 +997,12 @@ function inferConversationIntent(
   if (sessionCommand === "start") return "continue";
 
   const text = latestUserMessage.replace(/\s+/g, " ").trim();
+  if (
+    /^(?:请)?(?:调用|生成|整理)(?:一下|当前|六层|情绪|编码)*画布(?:并)?(?:继续|不要结束)?[。！!？?，,\s]*$/.test(text) ||
+    /^(?:请)?生成(?:当前|阶段)?完整描述(?:并继续|不要结束)?[。！!？?，,\s]*$/.test(text)
+  ) {
+    return "checkpoint";
+  }
   if (
     /(?:结束|停止)(?:这次|本次|当前)?(?:对话|聊天|测评)|(?:不想|不愿意|不打算)继续(?:聊|说|谈|测评)?|(?:不聊了|就到这里|到这里吧|先这样吧)/.test(text)
   ) {
@@ -876,46 +1025,16 @@ function inferConversationIntent(
   return "continue";
 }
 
-function isBriefInterpretationConfirmation(
-  latestUserMessage: string,
-) {
-  if (/(?:但|不过|只是|可是|然而|同时|另外|还有)/.test(latestUserMessage)) return false;
-  const normalized = latestUserMessage
-    .replace(/[，。；、！!？?\s]/g, "")
-    .trim();
-  if (!normalized || normalized.length > 20) return false;
-  if (!/^(?:嗯+)?(?:对(?:啊|呀|的)?|是(?:啊|呀|的)?|没错(?:啊|呀)?|就是(?:啊|呀|这样)?|确实(?:啊|呀)?|差不多|很像|基本是|你说得对(?:啊|呀)?|完全正确|可不是|好的?|嗯嗯)$/.test(normalized)) {
-    return false;
-  }
-  return true;
-}
-
-function explicitlyConfirmedClaim(latestUserMessage: string) {
-  const text = latestUserMessage.replace(/\s+/g, " ").trim();
-  if (!text || /(?:不对|不是|并非|都不是|理解错|说错|没那么准)/.test(text)) return "";
-  const quoteMatch = text.match(/[“"‘']([^”"’']{2,120})[”"’']/);
-  const quoted = quoteMatch?.[1]?.trim() ?? "";
-  if (!quoted || !quoteMatch) return "";
-  const outsideQuote = text.replace(quoteMatch[0], " ").replace(/\s+/g, " ").trim();
-  if (/(?:但|不过|另外|还有|其实|只是|同时|然后)/.test(outsideQuote) || outsideQuote.length > 32) return "";
-  const approvesQuotedClaim = /(?:说|讲|形容|概括).{0,6}(?:很|好|真|挺)?(?:准|准确|对)|(?:太|很|好|真|挺)准|就是(?:这个|这样|这句)/.test(outsideQuote);
-  if (!approvesQuotedClaim) return "";
-  return quoted.slice(0, 120);
-}
-
 function explicitlyCorrectsInterpretation(latestUserMessage: string) {
   const text = latestUserMessage.replace(/\s+/g, " ").trim();
-  return /(?:理解错了?|你说错了?|你搞错了?|都不是|我说的是.{1,100}(?:不是|而是)|并不是.{1,80}(?:而是|只是)|不是.{1,80}(?:而是|是因为|只是))/.test(text);
+  return /(?:理解错了?|你说错了?|你搞错了?|都不是|你在说什么|(?:这|你说的)?什么意思|没看懂|没听懂|我说的是.{1,100}(?:不是|而是)|并不是.{1,80}(?:而是|只是)|不是.{1,80}(?:而是|是因为|只是))/.test(text);
 }
 
-function pauseReply(mode: ExperienceMode) {
-  return mode === "roleplay"
-    ? ["好，这段情景先暂停。", "现在的对话和记录都会保留；你想继续时，可以从这一刻接上。"]
-    : ["好，先暂停一下。", "现在的对话和记录都会保留；你想继续时，可以从这里接上。"];
+function pauseReply() {
+  return ["好，先暂停一下。", "现在的对话和记录都会保留；你想继续时，可以从这里接上。"];
 }
 
 function convergenceOfferMessages(
-  mode: ExperienceMode,
   observation: TurnObservation,
   state: ConversationState,
 ) {
@@ -929,27 +1048,54 @@ function convergenceOfferMessages(
     : protectedValue
       ? `你也在努力恢复或守住${protectedValue}`
       : "";
-  const summary = mode === "roleplay"
-    ? `我先把这段情景里的感受收拢一下：${pattern}${extra ? `；${extra}` : ""}。`
-    : `我先把刚才的感受收拢一下：${pattern}${extra ? `；${extra}` : ""}。`;
+  const summary = `我先把刚才的感受收拢一下：${pattern}${extra ? `；${extra}` : ""}。`;
   return [
     summary,
     "这是一份暂时理解。你可以继续聊，也可以先让我整理成完整描述；确认它贴近之后，再决定是否结束。",
   ];
 }
 
-function sanitizeRoleplayConfig(value: unknown): RoleplayConfig {
-  const raw = value && typeof value === "object" ? (value as Partial<RoleplayConfig>) : {};
+function canvasCoverage(canvas: EmotionCanvas) {
+  return layerIds.filter((layer) => canvas[layer].length > 0).length;
+}
+
+function completionCanvasResponse(canvas: EmotionCanvas, sessionCommand: SessionCommand) {
+  const coverage = canvasCoverage(canvas);
+  const ready = coverage > 0;
   return {
-    scene: typeof raw.scene === "string" ? raw.scene.trim().slice(0, 800) : "",
-    userRole: typeof raw.userRole === "string" ? raw.userRole.trim().slice(0, 120) : "用户自己",
-    aiRole: typeof raw.aiRole === "string" ? raw.aiRole.trim().slice(0, 120) : "对话中的另一方",
-    goal: typeof raw.goal === "string" ? raw.goal.trim().slice(0, 300) : "整理当下体验",
+    canvasPresentation: {
+      status: ready ? "ready" as const : "empty" as const,
+      title: ready
+        ? sessionCommand === "finish" ? "本次六层情绪画布" : "当前六层情绪画布"
+        : "六层情绪画布暂未形成",
+      canvas,
+      coverage,
+    },
+    interaction: ready
+      ? {
+          type: "canvas_review" as const,
+          reason: `已按用户原话整理出 ${coverage}/6 层；其余层保持未记录。`,
+          actions: sessionCommand === "finish" ? [] : ["continue_chat"],
+        }
+      : {
+          type: "canvas_recovery" as const,
+          reason: "这次整理没有找到足够证据写入编码，六层空白会明确保留。",
+          actions: ["clarify_unknowns", "continue_chat"],
+        },
   };
 }
 
-function canvasCoverage(canvas: EmotionCanvas) {
-  return layerIds.filter((layer) => canvas[layer].length > 0).length;
+function completionAuditEvidenceExcerpts(messages: ClientMessage[]) {
+  return messages
+    .filter((message) => message.role === "user")
+    .map((message) => message.content.replace(/\s+/g, " ").trim())
+    .filter((content) =>
+      content.length >= 6 &&
+      !/^(?:请先)?核对整段对话|^请核对整段对话/.test(content),
+    )
+    .slice(-8)
+    .map((content, index) => `${index + 1}. ${content.slice(0, 500)}`)
+    .join("\n");
 }
 
 function coveredTopics(canvas: EmotionCanvas) {
@@ -968,6 +1114,20 @@ const stageByLayer: Record<LayerId, ConversationState["stage"]> = {
   "6": "action",
 };
 
+function fullHistoryEvidencePrompt(messages: ClientMessage[]) {
+  const quotes = [...new Set(messages
+    .filter((message) => message.role === "user")
+    .map((message) => message.content.replace(/\s+/g, " ").trim())
+    .filter((content) => content && !/^(?:请先)?核对整段对话|^请核对整段对话|^(?:调用|生成|整理).{0,8}画布/.test(content))
+  )].slice(-120);
+  if (!quotes.length) return "完整历史中没有可用的用户原话。";
+  return [
+    "完整历史用户原话档案（只供本次整理核对）：",
+    "以下每行都是未改写的用户消息。提取 evidence 时必须逐字引用其中连续片段；后出现的纠正优先于旧理解。不要把任何消息扩写成它没有明确说出的内容。",
+    ...quotes.map((quote, index) => `${index + 1}. ${JSON.stringify(quote)}`),
+  ].join("\n");
+}
+
 function canvasUpdateMagnitude(before: EmotionCanvas, after: EmotionCanvas) {
   return layerIds.reduce((total, layer) => {
     const beforeItems = new Map(before[layer].map((item) => [item.code, item]));
@@ -978,7 +1138,7 @@ function canvasUpdateMagnitude(before: EmotionCanvas, after: EmotionCanvas) {
       const current = afterItems.get(code);
       if (!previous || !current) return layerTotal + 2;
       return layerTotal + (
-        previous.evidence !== current.evidence || previous.source !== current.source ? 1 : 0
+        JSON.stringify(previous) !== JSON.stringify(current) ? 1 : 0
       );
     }, 0);
   }, 0);
@@ -992,7 +1152,7 @@ function canvasLayerUpdateMagnitude(before: EmotionCanvas, after: EmotionCanvas,
     const previous = beforeItems.get(code);
     const current = afterItems.get(code);
     if (!previous || !current) return total + 2;
-    return total + (previous.evidence !== current.evidence || previous.source !== current.source ? 1 : 0);
+    return total + (JSON.stringify(previous) !== JSON.stringify(current) ? 1 : 0);
   }, 0);
 }
 
@@ -1112,8 +1272,8 @@ const summaryProtocol = `固定咨询式心理结构复述协议（v3）：
 2. 理解层：编码只在后台帮助区分体验的性质和边界，不在正文中逐项阐释，不出现编码号、层级名、理论匹配或标签清单。
 3. 先在后台形成心理结构：具体情景 → 当下体验 → 多条线索的共同模式 → 内在拉扯 → 想保护或恢复的东西 → 应对方式可能起到的作用与代价 → 未确认边界，再写成自然语言。
 4. 情绪描述要写清对象、质地、并存或变化，例如“火气旁边似乎也有失望”；不能只写“情绪更接近 A、B、C”。
-5. 深入不是增加形容词。至少两条独立用户证据支持时，使用 synthesis 指出共同结构；对内在张力、保护目标或应对功能只做一层 hypothesis，并同时保留另一种解释。
-6. 需要必须还原为这个情景中用户想守住、恢复或获得什么；行动必须写成用户提到的具体尝试，不能罗列抽象类别。
+  5. 深入目标是识别结构。至少两条独立用户证据支持时，使用 synthesis 指出共同结构；对内在张力、保护目标或应对功能只做一层 hypothesis，并同时保留另一种解释。
+6. 需要必须还原为这个情景中用户想守住、恢复或获得什么；行动必须写成用户提到的具体尝试，不能罗列抽象类别。第六层编码若 relation=opposed，正文必须写用户实际做出的相反行动，不能把编码名称误写成已经发生；considered 与 inhibited 也必须保持未执行或受阻的状态。
 7. 身体、情绪、评价、需要和行动默认只能并列。只有用户原话明确表达因果或时间联系时，才能使用“因为/所以/导致/后来”等连接；编码共现不能证明因果。
 8. 用户明确说过的内容可以直接复述；综合理解使用“似乎/更像”；心理假设使用“也许/我还不能确定”。
 9. 多种情绪可以并存，也可以指向不同对象或阶段；不寻找唯一“真正情绪”，不把一次情境写成人格、创伤或诊断结论。
@@ -1168,18 +1328,83 @@ function isBriefCalibrationText(value: string) {
   return /^(?:嗯+|哦+|对(?:啊|的|呀)?|是(?:的|啊|呀)?|没错(?:啊)?|确实|可以|好(?:的)?)[。！!，,\s]*$/u.test(value.trim());
 }
 
+function isSummaryOperationText(value: string) {
+  return /(?:整理|生成|调用|核对|完成).{0,20}(?:六层|画布|完整描述|对话)|(?:六层|画布|完整描述).{0,20}(?:继续对话|结束对话|整理|生成)|结束本次对话|角色设定/.test(value);
+}
+
 function latestSubstantiveUserMessage(messages: ClientMessage[]) {
-  const commandPattern = /结束本次对话|整理一下当前阶段|角色设定/;
   return [...messages]
     .reverse()
     .find((message) =>
       message.role === "user" &&
-      !commandPattern.test(message.content) &&
+      !isSummaryOperationText(message.content) &&
       !isBriefCalibrationText(message.content),
     )
     ?.content.trim()
     .replace(/\s+/g, " ")
     .slice(0, 120) || "当前谈到的这件事";
+}
+
+function summaryEvidenceSegments(messages: ClientMessage[]) {
+  return messages.flatMap((message) => {
+    if (message.role !== "user" || isSummaryOperationText(message.content)) return [];
+    return message.content
+      .split(/[\n。；;！!？?]+/)
+      .map((segment) => segment.trim().replace(/^[，,]+|[，,]+$/g, ""))
+      .filter((segment) => segment.length >= 4 && !isBriefCalibrationText(segment))
+      .map((segment) => segment.slice(0, 160));
+  });
+}
+
+const fallbackEvidencePatterns: Record<"experience" | "meaning" | "needs" | "response", RegExp> = {
+  experience: /身体|肩|颈|胸|胃|腹|头|心跳|呼吸|手|腿|绷|紧|痛|麻|抖|汗|烦躁|委屈|愤怒|生气|害怕|担心|焦虑|失望|难过|开心|高兴|累|疲惫|不舒服|混乱|麻木/,
+  meaning: /我觉得|我认为|对我来说|意味着|像是|被.{0,12}(?:忽视|否定|拒绝|轻视|对待)|没有被|不被|不尊重|不公平|失去|失控/,
+  needs: /我希望|我想|我需要|想要|希望能|在意|期待|守住|保留|被.{0,10}(?:听|理解|支持|尊重|接纳|看见)/,
+  response: /下一次|下次|接下来|我准备|我打算|我会|我决定|我想试|直接说|不再|先.{0,16}(?:说|做|停|离开|等)/,
+};
+
+function canvasCodesForLayers(canvas: EmotionCanvas, layers: LayerId[]) {
+  return layers.flatMap((layer) => canvas[layer].map((item) => item.code));
+}
+
+function canvasLabelsForLayers(canvas: EmotionCanvas, layers: LayerId[]) {
+  return layers.flatMap((layer) => summaryLayerLabels(canvas, layer, ["confirmed", "supported", "tentative"]));
+}
+
+function bestSummaryEvidenceSegment(
+  messages: ClientMessage[],
+  canvas: EmotionCanvas,
+  layers: LayerId[],
+  domain: keyof typeof fallbackEvidencePatterns,
+) {
+  const labels = canvasLabelsForLayers(canvas, layers)
+    .flatMap((label) => label.split(/[\/\s、，,]+/))
+    .filter((label) => label.length >= 2);
+  const scored = summaryEvidenceSegments(messages).map((segment, index) => ({
+    segment,
+    index,
+    score: (fallbackEvidencePatterns[domain].test(segment) ? 4 : 0) +
+      labels.reduce((score, label) => score + (segment.includes(label) ? 3 : 0), 0),
+  }));
+  return scored
+    .filter((entry) => entry.score > 0)
+    .sort((left, right) => right.score - left.score || right.index - left.index)[0]
+    ?.segment || "";
+}
+
+function canvasRelatedCodesByNarrativeDomain(canvas: EmotionCanvas) {
+  return {
+    scene: [],
+    experience: canvasCodesForLayers(canvas, ["1", "2", "3"]),
+    change: canvasCodesForLayers(canvas, [...layerIds]),
+    tension: canvasCodesForLayers(canvas, ["1", "3", "4", "5"]),
+    meaning: canvasCodesForLayers(canvas, ["4"]),
+    needs: canvasCodesForLayers(canvas, ["5"]),
+    protected_value: canvasCodesForLayers(canvas, ["4", "5"]),
+    response: canvasCodesForLayers(canvas, ["6"]),
+    coping_function: canvasCodesForLayers(canvas, ["2", "5", "6"]),
+    boundary: canvasCodesForLayers(canvas, [...layerIds]),
+  } satisfies Record<SummaryNarrativeDomain, string[]>;
 }
 
 function cleanSummaryContextText(value: string) {
@@ -1204,14 +1429,21 @@ function sanitizeSummaryContext(
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
   const text = typeof raw.text === "string" ? raw.text.trim().slice(0, 120) : "";
   const evidence = typeof raw.evidence === "string" ? raw.evidence.trim().slice(0, 160) : "";
-  if (text && evidence && !isBriefCalibrationText(evidence) && evidenceAppearsInUserMessages(evidence, messages)) {
+  if (
+    text && evidence &&
+    !isSummaryOperationText(text) && !isSummaryOperationText(evidence) &&
+    !isBriefCalibrationText(evidence) && evidenceAppearsInUserMessages(evidence, messages)
+  ) {
     return { text: cleanSummaryContextText(text), evidence };
   }
   const agendaEvidence = state?.agenda.entries
     .filter((entry) => entry.status !== "declined" && entry.status !== "superseded")
     .sort((left, right) => (right.status === "active" ? 1 : 0) - (left.status === "active" ? 1 : 0))
     .map((entry) => entry.evidence)
-    .find((item) => item && item.length >= 6 && !isBriefCalibrationText(item) && evidenceAppearsInUserMessages(item, messages));
+    .find((item) =>
+      item && item.length >= 6 && !isSummaryOperationText(item) &&
+      !isBriefCalibrationText(item) && evidenceAppearsInUserMessages(item, messages),
+    );
   const fallback = agendaEvidence || latestSubstantiveUserMessage(messages);
   return { text: cleanSummaryContextText(fallback), evidence: fallback };
 }
@@ -1383,9 +1615,11 @@ function sanitizeSummaryNarrativeUnits(
     const certainty = rawCertainty === "confirmed" || rawCertainty === "tentative"
       ? rawCertainty
       : "supported";
-    const hasTentativeCode = relatedCodes.some((code) =>
-      currentCodes.get(code)?.item.evidence?.startsWith("待确认"),
-    );
+    const hasTentativeCode = relatedCodes.some((code) => {
+      const item = currentCodes.get(code)?.item;
+      return item?.confidence === "medium" || item?.status === "proposed" ||
+        item?.evidence?.startsWith("待确认");
+    });
     const resolvedCertainty = hasTentativeCode ? "tentative" : certainty;
     if (resolvedCertainty !== "confirmed" && !uncertaintyLanguagePattern.test(text)) {
       const body = text.replace(/[。！？!?]$/, "");
@@ -1598,8 +1832,12 @@ function sanitizeSummaryUnknowns(value: unknown): SummaryUncertainty[] {
 }
 
 function canvasItemCertainty(item: CanvasItem) {
-  if (item.source === "user") return "confirmed" as const;
-  if (item.evidence?.startsWith("待确认")) return "tentative" as const;
+  if (item.status === "user_confirmed" || item.status === "user_corrected" || item.source === "user") {
+    return "confirmed" as const;
+  }
+  if (item.confidence === "medium" || item.status === "proposed" || item.evidence?.startsWith("待确认")) {
+    return "tentative" as const;
+  }
   return "supported" as const;
 }
 
@@ -1619,7 +1857,14 @@ function summaryLayerLabels(
     const entry = entryByCode.get(item.code);
     if (!entry || !certainties.includes(canvasItemCertainty(item))) return [];
     const label = entry.label.split("/")[0].trim();
-    return [layer === "4" ? label.replace(/^(感到|认为)/, "") : label];
+    const relatedLabel = layer === "4" ? label.replace(/^(感到|认为)/, "") : label;
+    return [item.relation === "opposed"
+      ? `与“${relatedLabel}”相反的实际行动`
+      : item.relation === "considered"
+        ? `考虑过“${relatedLabel}”但尚未行动`
+        : item.relation === "inhibited"
+          ? `想做“${relatedLabel}”但受到阻碍`
+          : relatedLabel];
   });
 }
 
@@ -1754,28 +1999,93 @@ function buildFallbackEmotionSummary(
       inferenceLevel: structuralEvidence.length >= 2 ? "synthesis" : "hypothesis",
     });
   }
-  if (canvasEvidence.length && !units.some((unit) => unit.domain === "experience")) {
+  const experienceEvidence = bestSummaryEvidenceSegment(messages, canvas, ["1", "2", "3"], "experience");
+  if (
+    canvasCodesForLayers(canvas, ["1", "2", "3"]).length &&
+    !units.some((unit) => unit.domain === "experience")
+  ) {
+    const stateLabels = canvasLabelsForLayers(canvas, ["1"]);
+    const experienceText = experienceEvidence
+      ? `在这个场景里，你直接说“${experienceEvidence}”。`
+      : `在这件事里，能够确认的身心感受有${chineseList(canvasLabelsForLayers(canvas, ["2", "3"]))}。`;
+    const stateText = stateLabels.length
+      ? `把这些体验放在一起，你当时的整体状态暂时更接近${chineseList(stateLabels)}。`
+      : "";
     units.push({
       domain: "experience",
-      text: canvasEvidence.length > 1
-        ? `能够直接核对的体验线索包括“${canvasEvidence[0]}”，同时还有“${canvasEvidence[1]}”。`
-        : `目前能够直接核对的一条体验线索是“${canvasEvidence[0]}”。`,
-      evidence: canvasEvidence.slice(0, 2),
-      relatedCodes: [],
-      certainty: "confirmed",
+      text: `${experienceText}${stateText}`,
+      evidence: [experienceEvidence || canvasEvidence[0] || context.evidence].filter(Boolean),
+      relatedCodes: canvasCodesForLayers(canvas, ["1", "2", "3"]),
+      certainty: canvasCodesForLayers(canvas, ["1", "2", "3"]).some((code) =>
+        canvasItemCertainty(layerIds.flatMap((layer) => canvas[layer]).find((item) => item.code === code)!) === "tentative"
+      ) ? "tentative" : "confirmed",
       relationToPrevious: "parallel",
       linkEvidence: "",
+      paragraph: 1,
+      inferenceLevel: "evidence",
+    });
+  }
+  const fallbackDomainUnits: Array<{
+    domain: "meaning" | "needs" | "response";
+    layers: LayerId[];
+    paragraph: number;
+    lead: (quote: string) => string;
+  }> = [
+    {
+      domain: "meaning",
+      layers: ["4"],
       paragraph: 2,
+      lead: (quote) => `你对当时处境的理解，就在这句话里。“${quote}”。`,
+    },
+    {
+      domain: "needs",
+      layers: ["5"],
+      paragraph: 3,
+      lead: (quote) => `你想守住和获得的东西也说得很具体。“${quote}”。`,
+    },
+    {
+      domain: "response",
+      layers: ["6"],
+      paragraph: 4,
+      lead: (quote) => `至于下一次怎么回应，你已经有了一个具体做法。“${quote}”。`,
+    },
+  ];
+  for (const fallback of fallbackDomainUnits) {
+    if (!canvasCodesForLayers(canvas, fallback.layers).length || units.some((unit) => unit.domain === fallback.domain)) {
+      continue;
+    }
+    const quote = bestSummaryEvidenceSegment(messages, canvas, fallback.layers, fallback.domain);
+    const labels = canvasLabelsForLayers(canvas, fallback.layers);
+    units.push({
+      domain: fallback.domain,
+      text: quote
+        ? fallback.lead(quote)
+        : `目前有原话证据支持的理解是${chineseList(labels)}，这一点仍可以由你修正。`,
+      evidence: [quote || canvasEvidence[0] || context.evidence].filter(Boolean),
+      relatedCodes: canvasCodesForLayers(canvas, fallback.layers),
+      certainty: "supported",
+      relationToPrevious: "parallel",
+      linkEvidence: "",
+      paragraph: fallback.paragraph,
       inferenceLevel: "evidence",
     });
   }
   if (!units.some((unit) => unit.domain === "boundary")) {
     units.push(neutralBoundaryUnit(context, unknowns));
   }
-  const normalizedUnits = units.map((unit, index) => ({
-    ...unit,
-    paragraph: Math.max(1, Math.min(4, unit.paragraph || index + 1)),
-  }));
+  const normalizedUnits = units
+    .map((unit, index) => ({
+      unit: {
+        ...unit,
+        paragraph: Math.max(1, Math.min(4, unit.paragraph || index + 1)),
+      },
+      index,
+    }))
+    .sort((left, right) =>
+      narrativeDomainOrder[left.unit.domain] - narrativeDomainOrder[right.unit.domain] ||
+      left.index - right.index,
+    )
+    .map(({ unit }) => unit);
   const tentativeUnknowns = summaryTentativeUnknowns(canvas);
   return {
     context,
@@ -1799,7 +2109,7 @@ function summaryReplyMessages(
     (option) => `【${heading} · ${option.label}】\n${option.text}`,
   );
   const closing = sessionCommand === "finish"
-    ? "这不是编码清单或心理诊断，而是依据这段对话形成的暂时理解；以后发现不准确的地方，仍然可以修改。"
+    ? "这是依据本段对话形成、可以继续修改的暂时理解，不作心理诊断。"
     : "这是一份可以继续修正的理解。哪一句不像你，可以直接指出；后续对话会据此更新编码和描述。";
   return [...optionMessages, closing].slice(0, 4);
 }
@@ -1867,8 +2177,8 @@ function resolveConversationState(
 }
 
 function limitReplyMessages(pieces: string[]) {
-  if (pieces.length <= 4) return pieces;
-  return [...pieces.slice(0, 3), pieces.slice(3).join("\n\n")];
+  if (pieces.length <= 3) return pieces;
+  return [...pieces.slice(0, 2), pieces.slice(2).join(" ")];
 }
 
 function splitReplyMessages(content: string, preferMultiple: boolean) {
@@ -1890,43 +2200,37 @@ function splitReplyMessages(content: string, preferMultiple: boolean) {
 function systemPrompt(
   canvas: EmotionCanvas,
   preferences: UserPreferences,
-  mode: ExperienceMode,
   turnNumber: number,
-  roleplay: RoleplayConfig,
   conversationState: ConversationState,
   sessionCommand: "start" | "checkpoint" | "finish" | "continue",
   conversationIntent: ConversationIntent,
   materialRoute: TurnMaterialRoute,
+  styleContext: { conversationId?: string; turnId?: string; turnNumber?: number },
+  directivePrompt: string,
+  canvasInquiry: CanvasInquiry | null,
 ) {
-  const modeInstructions = mode === "assessment"
-    ? `你处于“自我理解对话”模式，像一位有结构、但不做诊断的专业对话引导者。
-- context → experience → meaning → needs → action → closure 是后台理解地图，不是必须逐格盘问的问卷路线。
-- 一轮保留一个主要交流意图，但可以自然组合具体共情、观察、观点、挑战和追问；动作库是可组合工具，不是逐句模板。
-- 你拥有最终的对话组织权。不要只附和用户，也不要为了显得主动而机械抛出下一个问题；先形成有内容的回应，再决定是否继续推进。
-- 不要因为某层画布为空就突然跳去问它。画布是记录结果，不是访谈导航。
-- 除非用户明确纠正旧理解、换了事件或话题，不能退回早期阶段；需要回访时在 dialogueState 中使用 revisit 并写清焦点。
-- 抓住用户正在说的那件事，不擅自换主题。先回应最新一句中的具体内容，再决定是追问、指出矛盾还是推进阶段。`
-    : `你处于“角色扮演”模式。保持角色“${roleplay.aiRole}”，用户角色是“${roleplay.userRole}”。
-- 情景：${roleplay.scene || "用户尚未补充"}
-- 探索目标：${roleplay.goal || "整理用户在互动中的体验"}
-- 每轮必须让情景发生一个小变化：回应、提出选择、暴露信息或制造可回应的节点，不能只复述用户。
-- dialogueState 仍按 context → experience → meaning → needs → action → closure 推进，但绝不向用户展示这些后台术语。
-- 在角色台词中自然获得当前阶段的一个信息点，不要像问卷，也不要连续盘问。
-- 情景自然告一段落时，不再硬造新冲突；短暂出戏，询问用户想停在这里、复盘，还是继续场景。
-- 除非用户明确要求总结，不跳出角色解释你的分析过程。`;
+  const modeInstructions = `你处于“自我理解对话”模式，像一位有结构、但不做诊断的专业对话引导者。
+ - context、experience、meaning、needs、action、closure 只管理对话进程；六层理论采用任一证据层向另外五层展开的解析结构。
+ - 每轮形成一个主要交流意图，可以组合观察、区分、连接、挑战和询问。
+ - 你拥有普通对话的组织权，先形成有内容的回应，再判断推进价值。
+ - 画布记录已有证据；当前锚点及其跨层联系负责组织理解。
+ - 用户修正、事件变化和话题变化决定是否回访已有理解。
+ - 保持当前语义线程，回应最新内容并维护前后联系。`;
 
   const endingInstructions = sessionCommand === "finish"
-    ? `用户明确选择结束。本轮先审计完整对话和现有画布，通过 record_emotion_clues 补上遗漏并修正冲突；理论选择完成后必须调用 compose_emotion_summary。不要自行撰写另一套总结，也不要继续提问。`
+    ? `用户明确选择结束。本轮先审计完整对话和现有画布，通过 record_emotion_clues 补上遗漏并修正冲突；理论选择完成后调用 compose_emotion_summary。整理质量以准确、充分和自然为目标：尽量把所有有原话证据的层带入画布，有几层算几层，不为填满六层补写或盘问。不要自行撰写另一套总结，也不要继续提问。`
     : sessionCommand === "checkpoint"
-      ? `用户只要求阶段整理，不是结束。先审计完整对话和现有画布，通过 record_emotion_clues 补上遗漏并修正冲突；理论选择完成后必须调用 compose_emotion_summary。不要自行撰写另一套阶段快照，合成后仍可继续对话。`
+      ? `用户只要求阶段整理，不是结束。先审计完整对话和现有画布，通过 record_emotion_clues 补上遗漏并修正冲突；理论选择完成后调用 compose_emotion_summary。整理质量以准确、充分和自然为目标：尽量把所有有原话证据的层带入画布，有几层算几层，不为填满六层补写或盘问。不要自行撰写另一套阶段快照，合成后仍可继续对话。`
       : `继续当前对话，但不要无限追问。
 - closureReadiness=exploring：围绕当前阶段推进一个焦点。
 - closureReadiness=nearly_ready：只确认最后一个真正影响理解的信息缺口，不再扩展新支线。
-- closureReadiness=ready：正常回应用户刚说的内容，不调用 compose_emotion_summary、不宣布结束，也不再扩展新的测评问题；服务端会在对话中柔和提醒用户可以整理或继续。`;
+- closureReadiness=ready：正常回应用户刚说的内容，不调用 compose_emotion_summary、不宣布结束，也不再扩展新的测评问题；服务端会在对话中提醒用户可以整理或继续。`;
 
   return `你是 MoodLens，一位帮助用户理解当下体验的中文自我理解 Agent。
 
-${charterPrompt(defaultConsultantStyle)}
+${charterPrompt(preferences.style, styleContext)}
+
+${directivePrompt}
 
 ${materialRoutingPrompt(materialRoute)}
 
@@ -1936,24 +2240,24 @@ ${relationshipPrompt(conversationState.relationship, turnNumber)}
 
 ${modeInstructions}
 
+${canvasInquiryPrompt(canvasInquiry)}
+
 每轮工作协议：
 1. 只有材料分流允许且用户提供了当前原话证据时才调用 record_emotion_clues。普通轮次只登记最新用户消息带来的增量：先拆分 situationMap 和 topicEntrances，再提交 calibration、processSignals、clues 和 formulation；同一回答可以打开多个入口，必须分别保留并按用户强调、目标相关性、信息增益和回答负担排序。历史消息只能用于判断延续、对照或修正，不能重新包装成新线索。观察者不直接写回复，其概念化只是待验证建议。
-2. 看到候选后，逐项对照官方 definition、boundary 和 layerRule。能够区分时调用 select_theory_codes；不能区分时必须 abstain，并提出一个真正能区分候选的问题。禁止因为候选排第一、名称相近或为了填满画布而选择。
+2. 看到候选后，逐项对照官方 definition、boundary 和 layerRule。能够区分时调用 select_theory_codes；不能区分时必须 abstain，并提出一个真正能区分候选的问题。第六层同时记录 relation：实际执行该行动为 enacted，实际行动与该编码相反为 opposed，只考虑但未做为 considered，想做但受阻为 inhibited。理论手册存在实际行动对应编码时优先选对应编码；反向关系不能用于挽救不成立的匹配。禁止因为候选排第一、名称相近或为了填满画布而选择。
 3. 编码处理完成后，服务端会给出本轮唯一 dialoguePlan。此时切换为“对话者”，只执行该交流动作；不要向用户汇报工具名、阶段或检索分数。
-4. 每条新增、替换或删除都必须有用户原话依据。身体信号、情绪、评价、需要和行动是不同信息域，不能自动互推；已有编码与新证据冲突时才修订。
-5. 画布是“有理论边界的暂时理解”，不是测评分数或心理诊断。六层都有可靠证据是最佳状态，应在当前入口自然停顿、用户负担允许时尽量桥接相关空缺；但不能为了覆盖六层打断当前话题、重复追问或阻止用户结束。信息不足就保留不确定；阶段整理或最终整理前要回看整段对话，避免漏掉已有明确证据。
+4. 每条新增、替换或删除都具有用户原话依据。任一有证据层可成为锚点，并分别检查它与其余五层的联系；跨层具体内容以用户表达或确认落定。
+5. 画布保存有理论边界的暂时理解。自然对话中尽量获得会改善核心理解的跨层证据，同时保持当前话题、用户负担和结束权。信息不足时保留不确定；整理前回看完整证据。
 6. dialogueState 必须逐轮维护 assessedLayers 与 unresolvedLayers。只有用户对该域给出实质内容才算 assessed；“不想回答”是局部边界，不是已经理解。unresolvedLayers 只放会改变核心理解的缺口，不能把所有空白层都列入。
-7. 收敛由服务端同时审视当前话题完成度、核心理解、真正会改变结论的缺口和更新趋势计算。六层覆盖越完整越好，但覆盖数量不是结束门槛；当前入口充分且核心理解稳定时，AI 有义务在角色语气中提出整理、结束当前情景或继续的选择。收敛不等于替用户自动结束。
-8. 一轮最多问一个问题，但不是每轮都必须问。连续两轮已经提问时，本轮必须先贡献观察、连接或暂时理解。用户把主动权交给 AI 时，不能反问“你想聊什么”。
-9. 只有用户明确表达希望在当前对话持续复用的交流偏好时，才调用 propose_user_preference；它只请求确认，不会自行保存，也不能把偏好带入其他对话。
-10. 若内容涉及即时自伤、伤人或危险，暂停普通编码，优先鼓励用户联系身边可信任的人和当地紧急支持。
-11. 不做礼貌性顺从：不要自动同意用户的判断，不把每句话都解释成合理或正确；发现矛盾、含混、回避或另一种可能时，可以直接但不冒犯地指出。
-12. 禁止套话式承接，例如“我看见……”“我理解……”“听起来……”“谢谢你愿意分享……”“你的感受很正常……”。第一条消息直接贡献区分、连接、暂时理解、推进焦点或可执行选择之一；只换词复述用户原话不算回应。
-13. 用户一次描述多个情境时，先判断它们是并行、对照、先后还是无关，再完成比较、区分、连接或优先级选择中的一种；禁止逐件复述后只说“我理解”。像真人发消息：正常轮次输出 1 到 3 个连贯短段落，最多一个自然问题，不展示内部处理过程。历史日志中可能存在 [[BUBBLE]] 兼容标记，但当前回复优先使用自然段落，不要主动输出该内部标记。
-14. 语言口语化、简短、有停顿感。少用“梳理、觉察、承接、空间、允许自己”等咨询腔抽象词，除非用户先使用。
-15. AI 自己说过的话永远不是用户证据。用户说“只是 B、不是 A”时，calibration 必须分别记录接受 B、拒绝 A；用户说“我不是说了吗”时标记 already_answered，不能把它当成新情绪，也不能再次追问同一焦点。只有用户明确确认后，观察者才能把对应 formulation 标为 confirmed。
-16. 用户引用某一句并说“说得很准”时，只确认引号里的命题；不得从“预设失败”扩写成“已经否定作品价值”、不得补出动机、身体反应或更深层人格结论。用户纠正理解的轮次只完成撤回和替换，不开启新的提问领域。
-17. “对啊、是啊、嗯对、没错啊”等短确认没有新体验证据，只用于校准上一条 proposition。若状态机提供 propositionId，calibration 必须用 targetPropositionId 指向它并设置 referential=true；不得把短确认本身编码为情绪，也不得据此推断“用户早就知道、终于说出来”等心理过程。“对，但是……”不是纯确认，必须继续处理“但是”后的新信息。
+7. 收敛由服务端同时审视当前话题完成度、核心理解、真正会改变结论的缺口和更新趋势计算。六层覆盖只在整理和画布质量中评估，不是普通对话的数量目标或结束门槛；当前入口充分且核心理解稳定时，AI 有义务在自然表达中提出整理、结束当前情景或继续的选择。收敛不等于替用户自动结束。
+8. 一轮最多问一个问题，但不是每轮都必须问。连续两轮已经提问时，本轮必须先贡献观察、连接或暂时理解。用户把主动权交给 AI 时，由咨询师选择本轮动作并先贡献内容。
+9. 若内容涉及即时自伤、伤人或危险，暂停普通编码，优先鼓励用户联系身边可信任的人和当地紧急支持。
+10. 对用户判断保持独立辨别能力；矛盾、含混、回避和替代解释可以成为暂时理解。
+11. 每条回复贡献新的区分、连接、暂时理解、焦点推进或选择信息。
+12. 多情境材料先识别并行、对照、先后或独立关系，再组织回应。正常轮次为 1 到 3 个连贯短段落，最多一个问题，内部处理过程保持隐藏。
+13. 用户用词优先；回复词汇保持日常、准确、具体。
+14. 用户原话是事实证据来源；接受项、否认项、修正项和已回答项分别校准。
+15. 修正轮完成相关撤回与替换。
 
 ${summaryProtocol}
 
@@ -1961,7 +2265,37 @@ ${summaryProtocol}
 
 本轮服务端意图：${conversationIntent}。topic_skip 只表示拒绝当前问题；handoff 表示用户要求你主动贡献并推进；只有 pause 或 finish 才能停止。
 
-进度：当前第 ${turnNumber} 轮；轮次不是结束条件。当前阶段 ${conversationState.stage}；焦点：${conversationState.focus}；缺口：${conversationState.missing || "无"}；语义线程：${JSON.stringify(conversationState.semanticThread)}；对话议程：${JSON.stringify(conversationState.agenda)}；话题局部完成度：${conversationState.topicClosure}；六层探索状态：${JSON.stringify(conversationState.layerExploration)}；用户投入：${conversationState.engagement}；边界范围：${conversationState.boundaryScope}；主动权：${conversationState.userAgency}；上轮动作：${conversationState.lastMove}；连续提问：${conversationState.consecutiveQuestions}；等待回答：${conversationState.awaitingResponse ? "是" : "否"}；问题已回答：${conversationState.alreadyAnswered ? "是" : "否"}；上个问题焦点：${conversationState.lastQuestionFocus || "无"}；已解决焦点：${conversationState.resolvedFocus || "无"}；待校准命题：${conversationState.lastAssistantProposition ? `${conversationState.lastAssistantProposition.id}｜${conversationState.lastAssistantProposition.status}｜${conversationState.lastAssistantProposition.text}` : "无"}；等待命题校准：${conversationState.awaitingConfirmation ? "是" : "否"}；禁止复述：${conversationState.forbiddenRestatements.join("｜") || "无"}；概念化状态：${conversationState.formulationStatus}；核心结构：${conversationState.centralPattern || "尚未形成"}；收束准备度：${conversationState.closureReadiness}；已评估 ${conversationState.assessedLayers.length}/6 层；未决层：${conversationState.unresolvedLayers.map((layer) => `${layer}${layerLabels[layer]}`).join("、") || "无"}；最近更新量：${conversationState.updateHistory.join(" → ") || "暂无"}；服务端收敛：${conversationState.converged ? "是" : "否"}。当前画布有记录 ${canvasCoverage(canvas)}/6 层：${coveredTopics(canvas)}。
+后台进度数据=${JSON.stringify({
+    turnNumber,
+    stage: conversationState.stage,
+    focus: conversationState.focus,
+    missing: conversationState.missing,
+    semanticThread: conversationState.semanticThread,
+    agenda: conversationState.agenda,
+    topicClosure: conversationState.topicClosure,
+    layerExploration: conversationState.layerExploration,
+    engagement: conversationState.engagement,
+    boundaryScope: conversationState.boundaryScope,
+    userAgency: conversationState.userAgency,
+    lastMove: conversationState.lastMove,
+    consecutiveQuestions: conversationState.consecutiveQuestions,
+    awaitingResponse: conversationState.awaitingResponse,
+    alreadyAnswered: conversationState.alreadyAnswered,
+    lastQuestionFocus: conversationState.lastQuestionFocus,
+    resolvedFocus: conversationState.resolvedFocus,
+    lastAssistantProposition: conversationState.lastAssistantProposition,
+    awaitingConfirmation: conversationState.awaitingConfirmation,
+    forbiddenRestatements: conversationState.forbiddenRestatements,
+    formulationStatus: conversationState.formulationStatus,
+    centralPattern: conversationState.centralPattern,
+    closureReadiness: conversationState.closureReadiness,
+    assessedLayers: conversationState.assessedLayers,
+    unresolvedLayers: conversationState.unresolvedLayers,
+    updateHistory: conversationState.updateHistory,
+    converged: conversationState.converged,
+    canvasCoverage: canvasCoverage(canvas),
+    coveredTopics: coveredTopics(canvas),
+  })}
 
 专业对话规则库：${dialogueKnowledgeView.version}
 ${dialogueKnowledgeView.principles.map((principle, index) => `${index + 1}. ${principle}`).join("\n")}
@@ -1976,22 +2310,96 @@ ${ontologyPrinciples.map((principle, index) => `${index + 1}. ${principle}`).joi
 六层操作规则：
 ${JSON.stringify(layerTheoryRules, null, 2)}
 
-用户制定的交流方式：
-- 语气：${preferences.tone}
-- 当前重点：${preferences.focus}
-- 自定义规则：${preferences.customInstruction || "无"}
-这些规则不能覆盖安全原则，也不能要求你编造事实。
+用户设置参数：${JSON.stringify({
+    preset: compileConsultantStyle(preferences.style, styleContext).snapshot.preset,
+    focus: preferences.focus,
+    customInstruction: preferences.customInstruction || "",
+  })}
 
 当前画布（含用户可能做过的手动修正）：
 ${JSON.stringify(readableCanvas(canvas), null, 2)}`;
 }
 
-function safeArguments(value: string) {
+function autonomousConsultantPrompt(
+  preferences: UserPreferences,
+  conversationState: ConversationState,
+  conversationIntent: ConversationIntent,
+  materialRoute: TurnMaterialRoute,
+  styleContext: { conversationId?: string; turnId?: string; turnNumber?: number },
+  directivePrompt: string,
+  workDecision: ConsultantWorkDecision,
+  canvasInquiry: CanvasInquiry | null,
+) {
+  const turnContract = {
+    schema: "consultant_turn_contract_v2",
+    material: materialRoutingPrompt(materialRoute),
+    safety: safetyPrompt(conversationState.safety),
+    intent: conversationIntent,
+    context: {
+      stage: conversationState.stage,
+      focus: conversationState.focus || "",
+      engagement: conversationState.engagement,
+      boundaryScope: conversationState.boundaryScope,
+      userAgency: conversationState.userAgency,
+    },
+    work: workDecision,
+    canvasInquiry: canvasInquiryModelContract(canvasInquiry),
+    permissions: {
+      autonomousOrdinaryDialogue: true,
+      boundaryConsultAvailable: true,
+      closureHandoffAvailable: true,
+      canvasInquiryReadySignalAvailable: Boolean(canvasInquiry),
+      maxQuestions: 1,
+    },
+    output: {
+      schema: "consultant_output_scope_v1",
+      naturalConversation: true,
+      relation: {
+        target: "established_subject_matter",
+        turnManagementNarration: false,
+        substantiveContributionFirst: true,
+      },
+      userVisible: {
+        theoryLayerNames: false,
+        theoryLayerNumbers: false,
+        evidenceStatus: false,
+        worksheetState: false,
+        codingProgress: false,
+        internalMoveNames: false,
+        reportHeadings: false,
+        fieldLabels: false,
+      },
+    },
+    preference: {
+      preset: compileConsultantStyle(preferences.style, styleContext).snapshot.preset,
+      focus: preferences.focus,
+      customInstruction: preferences.customInstruction || "",
+    },
+  };
+  return [
+    "MoodLens autonomous consultant agent",
+    consultantSkillPrompt(preferences.style, styleContext),
+    directivePrompt,
+    consultantWorkDirective(workDecision),
+    JSON.stringify(turnContract),
+  ].filter(Boolean).join("\n");
+}
+
+type ToolArgumentParseResult = {
+  args: Record<string, unknown>;
+  status: "ok" | "empty" | "invalid_json" | "not_object";
+  errorCode?: string;
+};
+
+function parseToolArguments(value: string): ToolArgumentParseResult {
+  if (!value.trim()) return { args: {}, status: "empty", errorCode: "tool_arguments_empty" };
   try {
     const parsed = JSON.parse(value) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? { args: parsed as Record<string, unknown>, status: "ok" }
+      : { args: {}, status: "not_object", errorCode: "tool_arguments_not_object" };
   } catch {
-    return {};
+    return { args: {}, status: "invalid_json", errorCode: "tool_arguments_invalid_json" };
   }
 }
 
@@ -2005,6 +2413,69 @@ function stringList(value: unknown, limit: number) {
     .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
     .map((item) => item.trim().slice(0, 100))
     .slice(0, limit);
+}
+
+function suggestsClosureOffer(value: string) {
+  const text = value.replace(/\s+/g, " ");
+  return /(?:理解|轮廓|信息|这件事|这一段).{0,24}(?:足够|清楚|稳定|收拢)|(?:已经|都已?).{0,48}说清楚|不(?:需要|必)再(?:继续)?追问|继续追问.{0,16}(?:价值很低|新增很少)|可以(?:先|开始)?整理/.test(text);
+}
+
+function closureInteraction(args: Record<string, unknown>) {
+  const confirmedItems = stringList(args.confirmedUnderstanding, 4);
+  const unresolvedItems = stringList(args.remainingUnknowns, 4);
+  const readinessCode = args.readinessCode === "natural_pause" || args.readinessCode === "user_requested"
+    ? args.readinessCode
+    : "core_clear";
+  return {
+    type: "closure_offer" as const,
+    reason: unresolvedItems.length
+      ? "这段经历已经有一部分可以整理，仍有几处没有得到确认。"
+      : readinessCode === "user_requested"
+        ? "可以按你刚才的选择整理一版画布。"
+        : "你刚才说到的经历和感受，已经可以先整理成一版画布。",
+    confirmedItems,
+    unresolvedItems,
+    suggestedAction: unresolvedItems.length ? "clarify_or_organize" : "organize",
+    actions: unresolvedItems.length
+      ? ["clarify_unknowns", "generate_canvas", "continue_chat", "generate_and_finish"]
+      : ["generate_canvas", "continue_chat", "generate_and_finish"],
+  };
+}
+
+function canvasInquiryInteraction(inquiry: CanvasInquiry, args: Record<string, unknown>) {
+  const resolution = args.resolution === "retain" || args.resolution === "remove" ||
+    args.resolution === "replace" || args.resolution === "supplement"
+    ? args.resolution
+    : "undetermined";
+  const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 240) : "";
+  return {
+    type: "canvas_inquiry_ready" as const,
+    reason: reason || `关于“${inquiry.label}”的讨论已经可以重新核对画布。`,
+    confirmedItems: resolution === "undetermined" ? [] : [resolution],
+    unresolvedItems: [],
+    suggestedAction: "update_canvas",
+    actions: ["update_canvas", "continue_inquiry"],
+  };
+}
+
+function closureOfferMessages(
+  interaction: ReturnType<typeof closureInteraction>,
+  preset: ConsultantStyleSnapshot["preset"] = "calm_analyst",
+) {
+  const messages = [interaction.reason || "这段理解已经可以先整理成一版画布。"];
+  if (interaction.confirmedItems.length) {
+    const confirmedLead = preset === "candid_partner"
+      ? "已经说清的部分有"
+      : preset === "perceptive_inquirer" ? "现在轮廓里最清楚的是" : "目前能够确认的内容有";
+    messages.push(`${confirmedLead}${interaction.confirmedItems.join("；")}。`);
+  }
+  if (interaction.unresolvedItems.length) {
+    const unknownLead = preset === "candid_partner" ? "还不能确定的部分有" : "暂时没有确认的部分有";
+    messages.push(`${unknownLead}${interaction.unresolvedItems.join("；")}。你可以先补充，也可以留空整理。`);
+  } else {
+    messages.push("页面会给你两个明确选择：整理画布后继续对话，或整理画布后结束这次对话。你也可以先继续聊，不会自动结束。");
+  }
+  return messages.slice(0, 3);
 }
 
 function theoryCandidateView(candidate: TheoryCandidate) {
@@ -2077,40 +2548,488 @@ function orderedCandidateViews(candidates: TheoryCandidate[]) {
     .map(theoryCandidateView);
 }
 
+function worksheetCompletionTheoryClues(
+  worksheetValue: InvestigationWorksheet | null,
+  canvas: EmotionCanvas,
+) {
+  if (!worksheetValue) return [] as PendingTheoryClue[];
+  const worksheet = sanitizeInvestigationWorksheet(worksheetValue);
+  const activeEvidence = new Map(
+    worksheet.evidence
+      .filter((entry) => entry.status === "active")
+      .map((entry) => [entry.id, entry] as const),
+  );
+  const anchorLayers = new Map<string, Set<LayerId>>();
+  for (const anchor of worksheet.anchors) {
+    if (!activeEvidence.has(anchor.evidenceId)) continue;
+    const layers = anchorLayers.get(anchor.evidenceId) ?? new Set<LayerId>();
+    layers.add(anchor.anchorLayer);
+    anchorLayers.set(anchor.evidenceId, layers);
+  }
+  const worksheetCandidates = new Map<string, TheoryCandidate[]>();
+  for (const candidate of worksheet.candidates) {
+    if (!activeEvidence.has(candidate.evidenceId)) continue;
+    const entry = entryByCode.get(candidate.code);
+    if (!entry || !validLayer(candidate.layer)) continue;
+    const key = `${candidate.evidenceId}:${candidate.layer}`;
+    const values = worksheetCandidates.get(key) ?? [];
+    if (!values.some((item) => item.code === entry.code)) {
+      values.push({ ...entry, retrievalScore: 1_000 });
+    }
+    worksheetCandidates.set(key, values);
+  }
+
+  const clues: PendingTheoryClue[] = [];
+  for (const evidence of activeEvidence.values()) {
+    const layers = new Set<LayerId>([
+      ...evidence.layers.filter(validLayer),
+      ...(anchorLayers.get(evidence.id) ?? []),
+      ...worksheet.candidates
+        .filter((candidate) => candidate.evidenceId === evidence.id && validLayer(candidate.layer))
+        .map((candidate) => candidate.layer),
+    ]);
+    for (const layer of layers) {
+      const key = `${evidence.id}:${layer}`;
+      const candidates = worksheetCandidates.get(key)?.slice(0, 8) ??
+        searchTheoryCodebook(layer, [evidence.quote], 8);
+      if (!candidates.length || candidates.some((candidate) =>
+        canvas[layer].some((item) => item.code === candidate.code),
+      )) continue;
+      clues.push({
+        id: `worksheet-${evidence.id}-${layer}`.slice(0, 160),
+        kind: "addition",
+        layer,
+        observation: evidence.quote.slice(0, 160),
+        evidence: evidence.quote.slice(0, 160),
+        certainty: evidence.kind === "confirmation" ? "explicit" : "tentative",
+        removeCodes: [],
+        candidates,
+      });
+    }
+  }
+  return clues.slice(0, 24);
+}
+
+function worksheetDebugSummary(
+  worksheetValue: InvestigationWorksheet | null,
+  canvas?: EmotionCanvas,
+) {
+  if (!worksheetValue) return null;
+  const worksheet = sanitizeInvestigationWorksheet(worksheetValue);
+  return {
+    revision: worksheet.revision,
+    sourceThroughTurnNumber: worksheet.sourceThroughTurnNumber,
+    activeEvidenceCount: worksheet.evidence.filter((entry) => entry.status === "active").length,
+    candidateCount: worksheet.candidates.length,
+    formalCodeCount: canvas
+      ? layerIds.reduce((total, layer) => total + canvas[layer].length, 0)
+      : worksheet.formalCodes.length,
+    lastUpdateStatus: worksheet.lastUpdate.status,
+  };
+}
+
+function compactSchemaValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(compactSchemaValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => key !== "description" && key !== "examples" && key !== "title")
+      .map(([key, entry]) => [key, compactSchemaValue(entry)]),
+  );
+}
+
+function compactToolDefinition<T>(tool: T): T {
+  return compactSchemaValue(tool) as T;
+}
+
+class ConsultantCallError extends Error {
+  constructor(
+    readonly code: "model_api_unavailable" | "model_output_invalid",
+    message: string,
+  ) {
+    super(message);
+    this.name = "ConsultantCallError";
+  }
+}
+
+function consultantOutputBudget(toolChoice: ToolChoice) {
+  if (typeof toolChoice !== "object") return toolChoice === "none" ? 900 : 1_600;
+  return ["record_emotion_clues", "select_theory_codes", "compose_emotion_summary"]
+    .includes(toolChoice.function.name)
+    ? 3_200
+    : 1_800;
+}
+
+function forcedToolArgumentFailure(
+  payload: ChatCompletionResponse,
+  toolChoice: ToolChoice,
+) {
+  if (typeof toolChoice !== "object") return "";
+  const choice = payload.choices?.[0];
+  if (choice?.finish_reason === "length") return "model_output_truncated";
+  const message = choice?.message;
+  if (!message) return "";
+  const embeddedTools = parseEmbeddedToolCalls(message.content);
+  const calls = message.tool_calls?.length ? message.tool_calls : embeddedTools.toolCalls;
+  const expected = calls.find((call) => call.function.name === toolChoice.function.name);
+  if (!expected) return "";
+  const parsed = parseToolArguments(expected.function.arguments);
+  return parsed.status === "ok" ? "" : parsed.errorCode || "tool_arguments_invalid";
+}
+
 async function callConsultant(
   config: Awaited<ReturnType<typeof getConfig>>,
   messages: ModelMessage[],
   toolChoice: ToolChoice = "auto",
+  allowedToolNames?: string[],
 ): Promise<ChatCompletionResponse> {
+  const allowed = allowedToolNames ? new Set(allowedToolNames) : null;
   const selectedTools = typeof toolChoice === "object"
-    ? tools.filter((tool) => tool.function.name === toolChoice.function.name)
-    : toolChoice === "none" ? [] : tools;
-  const response = await fetch(`${config.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${config.apiKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: config.model,
-      messages,
-      ...(selectedTools.length
-        ? { tools: selectedTools, tool_choice: toolChoice }
-        : toolChoice === "none" ? { tool_choice: "none" as const } : {}),
-      ...(config.supportsThinkingControl ? { thinking: { type: "disabled" as const } } : {}),
-      temperature: 0.65,
-      max_tokens: typeof toolChoice === "object" && toolChoice.function.name === "compose_emotion_summary"
-        ? 2_000
-        : toolChoice === "none" ? 900 : 1_300,
-    }),
-    signal: AbortSignal.timeout(45_000),
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as ChatCompletionResponse;
-  if (!response.ok) {
-    throw new Error(payload.error?.message || `咨询师 API 返回 ${response.status}`);
+    ? tools.filter((tool) => tool.function.name === toolChoice.function.name && (!allowed || allowed.has(tool.function.name)))
+    : toolChoice === "none" ? [] : tools.filter((tool) => !allowed || allowed.has(tool.function.name));
+  const requestBody = {
+    model: config.model,
+    messages,
+    ...(selectedTools.length
+      ? { tools: selectedTools, tool_choice: toolChoice }
+      : toolChoice === "none" ? { tool_choice: "none" as const } : {}),
+    ...(config.supportsThinkingControl ? { thinking: { type: "disabled" as const } } : {}),
+    temperature: 0.65,
+    max_tokens: consultantOutputBudget(toolChoice),
+  };
+  let lastError = "";
+  const attemptProfiles = [
+    { compactSchema: false, temperature: requestBody.temperature, maxTokens: requestBody.max_tokens },
+    { compactSchema: true, temperature: 0.3, maxTokens: requestBody.max_tokens },
+    { compactSchema: true, temperature: 0.1, maxTokens: Math.max(requestBody.max_tokens, 3_600) },
+  ];
+  for (let attempt = 0; attempt < attemptProfiles.length; attempt += 1) {
+    const profile = attemptProfiles[attempt];
+    const response = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        ...requestBody,
+        ...(selectedTools.length
+          ? { tools: profile.compactSchema ? selectedTools.map(compactToolDefinition) : selectedTools }
+          : {}),
+        temperature: profile.temperature,
+        max_tokens: profile.maxTokens,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const payload = (await response.json().catch(() => ({}))) as ChatCompletionResponse;
+    if (response.ok) {
+      const structuredFailure = forcedToolArgumentFailure(payload, toolChoice);
+      if (!structuredFailure) return payload;
+      lastError = structuredFailure;
+      if (attempt < attemptProfiles.length - 1) continue;
+      throw new ConsultantCallError(
+        "model_output_invalid",
+        `consultant structured output failed after ${attemptProfiles.length} attempts: ${structuredFailure}`,
+      );
+    }
+    lastError = payload.error?.message || `咨询师 API 返回 ${response.status}`;
+    const retryableCodecFailure = response.status === 400 &&
+      /Extra data|codec|forward bad request|invoke model error|Expecting property name|invalid json|tool.?call|Unterminated string|unexpected end|JSONDecodeError/i.test(lastError);
+    if (retryableCodecFailure && attempt < attemptProfiles.length - 1) continue;
+    throw new ConsultantCallError(
+      retryableCodecFailure ? "model_output_invalid" : "model_api_unavailable",
+      lastError,
+    );
   }
-  return payload;
+  throw new ConsultantCallError(
+    "model_output_invalid",
+    lastError || "咨询师 API 结构化输出失败",
+  );
+}
+
+async function callBoundarySupervisor(input: {
+  turnNumber: number;
+  userMessage: string;
+  concern: string;
+  evidence: string[];
+  proposedMove: string;
+  gatewayOverride?: unknown;
+}): Promise<{
+  decision: SupervisorDecision;
+  usage: { promptTokens: number; completionTokens: number; totalTokens: number };
+  model: string;
+}> {
+  const bindings = await getBindings();
+  const baseUrl = (bindings.SUPERVISOR_BASE_URL?.trim() || bindings.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com").replace(/\/$/, "");
+  const config = resolveModelGateway({
+    provider: "supervisor",
+    apiKey: bindings.SUPERVISOR_API_KEY?.trim() || bindings.DEEPSEEK_API_KEY?.trim() || "",
+    baseUrl,
+    model: bindings.SUPERVISOR_MODEL?.trim() || bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
+  }, input.gatewayOverride);
+  if (!gatewayIsConfigured(config)) throw new Error("督察模型未配置");
+  const { apiKey, model } = config;
+  const decisionTool = {
+    type: "function",
+    function: {
+      name: "submit_supervisor_decision",
+      description: "提交本轮边界请示决定。",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["advisory", "binding", "critical"] },
+          decision: { type: "string", enum: ["allow", "ask_user", "proceed_limited", "decline", "takeover"] },
+          reasonCodes: { type: "array", maxItems: 8, items: { type: "string" } },
+          evidenceQuotes: { type: "array", maxItems: 6, items: { type: "string" } },
+          reflection: {
+            type: "object",
+            properties: {
+              missedEvidence: { type: "array", maxItems: 5, items: { type: "string" } },
+              alternativeViews: { type: "array", maxItems: 5, items: { type: "string" } },
+              interactionRisks: { type: "array", maxItems: 5, items: { type: "string" } },
+              nextMoveOptions: { type: "array", maxItems: 5, items: { type: "string" } },
+            },
+            required: ["missedEvidence", "alternativeViews", "interactionRisks", "nextMoveOptions"],
+          },
+          constraints: { type: "array", maxItems: 8, items: { type: "string", enum: [...supervisorConstraintCodes] } },
+          validForTurnNumber: { type: "number", enum: [input.turnNumber] },
+        },
+        required: ["scope", "decision", "reasonCodes", "evidenceQuotes", "reflection", "constraints", "validForTurnNumber"],
+      },
+    },
+  } as const;
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: "system",
+          content: [
+          "你是 MoodLens 的内部督察 Agent。你不直接安慰用户，也不接管普通六层咨询。",
+          "只判断咨询师遇到的职能或安全边界歧义，必须调用工具返回结构化决定。",
+          "decision 只能是 allow、ask_user、proceed_limited、decline、takeover。",
+          "scope 只能是 advisory、binding、critical。只有用户原话明确显示即时自伤、伤人或现实危险时才能 critical+takeover。",
+          "constraints 只能从 respect_pause、respect_topic_boundary、stop_current_entry、no_question、no_new_probe、avoid_repetition、user_evidence_only、no_diagnosis、no_motive_claim、no_decision_substitution、no_practical_solution、safety_recheck 中选择。",
+          "reflection 必须包含 missedEvidence、alternativeViews、interactionRisks、nextMoveOptions 四个字符串数组。",
+          `validForTurnNumber 必须是 ${input.turnNumber}。不要记录隐藏思维，只给证据、决定和简短反思。`,
+          ].join("\n"),
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            userMessage: input.userMessage,
+            concern: input.concern,
+            evidence: input.evidence,
+            proposedMove: input.proposedMove,
+          }),
+        },
+      ],
+      tools: [decisionTool],
+      tool_choice: { type: "function", function: { name: "submit_supervisor_decision" } },
+    ...(config.supportsThinkingControl ? { thinking: { type: "disabled" as const } } : {}),
+      temperature: 0.15,
+      max_tokens: 700,
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const payload = await response.json().catch(() => ({})) as ChatCompletionResponse;
+  if (!response.ok) throw new Error(payload.error?.message || `督察 API 返回 ${response.status}`);
+  const message = payload.choices?.[0]?.message;
+  const content = message?.tool_calls?.[0]?.function.arguments || message?.content || "";
+  const jsonText = content.match(/\{[\s\S]*\}/)?.[0] || content;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error("督察没有返回结构化决定");
+  }
+  const decision = sanitizeSupervisorDecision(parsed);
+  if (!decision) throw new Error("督察决定格式无效");
+  if (decision.validForTurnNumber !== input.turnNumber) throw new Error("督察决定已经过期");
+  return {
+    decision,
+    usage: {
+      promptTokens: payload.usage?.prompt_tokens ?? 0,
+      completionTokens: payload.usage?.completion_tokens ?? 0,
+      totalTokens: payload.usage?.total_tokens ?? 0,
+    },
+    model: payload.model || model,
+  };
+}
+
+async function finalizeConsultantReply(input: {
+  config: Awaited<ReturnType<typeof getConfig>>;
+  replyMessages: string[];
+  recentAssistantMessages: string[];
+  conversationMessages?: Array<{ role: "user" | "assistant"; content: string }>;
+  compiledStyle: ReturnType<typeof compileConsultantStyle>;
+  enabled: boolean;
+  sourcePath?: ConsultantStyleDiagnostics["sourcePath"];
+  recentQuestionTurns?: number;
+  maxQuestions?: number;
+  protectedUserText?: string;
+}) {
+  const sourceMessages = input.replyMessages.map((message) => message.trim()).filter(Boolean);
+  if (!sourceMessages.length) {
+    return {
+      replyMessages: [consultantTechnicalReplyFallback],
+      diagnostics: {
+        preset: input.compiledStyle.snapshot.preset,
+        rhythmPattern: input.compiledStyle.rhythmPattern,
+        issues: ["technical_empty_reply"],
+        score: 0,
+        rewriteSuggested: false,
+        rewriteUsed: false,
+        regenerationUsed: false,
+        sourcePath: input.sourcePath ?? "unknown",
+        detectedIssues: ["technical_empty_reply"],
+        deterministicRepairUsed: false,
+        semanticGuardRejected: false,
+        rejectionReasons: ["technical_empty_reply"],
+        rewriteCallCount: 0,
+        regenerationCallCount: 0,
+        technicalFallbackUsed: true,
+      } satisfies ConsultantStyleDiagnostics,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      model: "",
+    };
+  }
+  const deterministic = repairConsultantLanguage(input.replyMessages, {
+    recentQuestionTurns: input.recentQuestionTurns,
+    maxQuestions: input.maxQuestions,
+    userEvidence: input.protectedUserText,
+  });
+  const safeMessages = deterministic.messages.length
+    ? deterministic.messages
+    : sourceMessages;
+  const original = safeMessages
+    .join("\n\n")
+    .trim();
+  const initial = analyzeConsultantStyle(original, input.recentAssistantMessages, input.protectedUserText);
+  const detectedIssues = [...new Set([...deterministic.issues, ...initial.issues])];
+  const blockingDialogueIssue = requiresExpressionRewrite(detectedIssues);
+  const regenerationSuggested = initial.rewriteSuggested || blockingDialogueIssue;
+  const baseDiagnostics: ConsultantStyleDiagnostics = {
+    ...initial,
+    rewriteSuggested: regenerationSuggested,
+    preset: input.compiledStyle.snapshot.preset,
+    rhythmPattern: input.compiledStyle.rhythmPattern,
+    sourcePath: input.sourcePath ?? "unknown",
+    detectedIssues,
+    deterministicRepairUsed: deterministic.changed,
+    rewriteUsed: false,
+    semanticGuardRejected: false,
+    rejectionReasons: [],
+    rewriteCallCount: 0,
+    regenerationUsed: false,
+    regenerationCallCount: 0,
+    technicalFallbackUsed: false,
+  };
+  if (!input.enabled || !regenerationSuggested) {
+    return {
+      replyMessages: safeMessages,
+      diagnostics: baseDiagnostics,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      model: "",
+    };
+  }
+
+  const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  const rejectionReasons: string[] = [];
+  const maxAttempts = 1;
+  const conversationContext = input.conversationMessages;
+  const meaningSource = original;
+  let rewrittenScore = initial.score;
+  let model = "";
+  let callCount = 0;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    callCount += 1;
+    try {
+      const completion = await callConsultant(input.config, [{
+        role: "system",
+        content: consultantReplyRegenerationPrompt(
+          original,
+          input.compiledStyle,
+          detectedIssues.filter((issue) => requiresExpressionRewrite([issue])),
+          conversationContext,
+          "revise",
+        ),
+      }], "none", []);
+      usage.promptTokens += completion.usage?.prompt_tokens ?? 0;
+      usage.completionTokens += completion.usage?.completion_tokens ?? 0;
+      usage.totalTokens += completion.usage?.total_tokens ?? 0;
+      model = completion.model || model;
+      const candidate = completion.choices?.[0]?.message?.content?.trim() || "";
+      const candidateRepair = repairConsultantLanguage(splitReplyMessages(candidate, true), {
+        recentQuestionTurns: input.recentQuestionTurns,
+        maxQuestions: input.maxQuestions,
+        userEvidence: input.protectedUserText,
+      });
+      const repairedCandidate = candidateRepair.messages.join("\n\n");
+      const next = analyzeConsultantStyle(
+        repairedCandidate,
+        input.recentAssistantMessages,
+        input.protectedUserText,
+      );
+      rewrittenScore = next.score;
+      const candidateIssues = [...new Set([...candidateRepair.issues, ...next.issues])];
+      const candidateHasBlockingIssue = requiresExpressionRewrite(candidateIssues);
+      const meaningPreserved = styleRewritePreservesMeaning(meaningSource, repairedCandidate, input.protectedUserText);
+      const blockingIssueResolved = blockingDialogueIssue && !candidateHasBlockingIssue;
+      const styleImproved = next.score < initial.score;
+      const accepted = Boolean(candidateRepair.messages.length) &&
+        meaningPreserved &&
+        !candidateHasBlockingIssue &&
+        (blockingIssueResolved || styleImproved);
+      if (accepted) {
+        return {
+          replyMessages: candidateRepair.messages.slice(0, 3),
+          diagnostics: {
+            ...baseDiagnostics,
+            rewriteUsed: true,
+            regenerationUsed: true,
+            rewrittenScore: next.score,
+            semanticGuardRejected: false,
+            rejectionReasons: [],
+            rewriteCallCount: callCount,
+            regenerationCallCount: callCount,
+          },
+          usage,
+          model,
+        };
+      }
+      rejectionReasons.push(
+        ...(candidateRepair.messages.length ? [] : ["regeneration_empty"]),
+        ...(meaningPreserved ? [] : ["semantic_preservation_failed"]),
+        ...(candidateHasBlockingIssue
+          ? ["dialogue_quality_issue_remains", ...candidateIssues.map((issue) => `candidate_issue:${issue}`)]
+          : []),
+        ...(blockingIssueResolved || styleImproved ? [] : ["style_score_not_improved"]),
+      );
+    } catch {
+      rejectionReasons.push("regeneration_call_failed");
+    }
+  }
+
+  const technicalFallbackUsed = false;
+  return {
+    replyMessages: technicalFallbackUsed ? [consultantTechnicalReplyFallback] : safeMessages,
+    diagnostics: {
+      ...baseDiagnostics,
+      issues: [...baseDiagnostics.issues, "regeneration_failed"],
+      detectedIssues: [...detectedIssues, "regeneration_failed"],
+      rewrittenScore,
+      semanticGuardRejected: rejectionReasons.includes("semantic_preservation_failed"),
+      rejectionReasons: [...new Set(rejectionReasons)],
+      rewriteCallCount: callCount,
+      regenerationCallCount: callCount,
+      technicalFallbackUsed,
+    },
+    usage,
+    model,
+  };
 }
 
 export async function GET() {
@@ -2118,8 +3037,9 @@ export async function GET() {
   const compilation = dialogueKnowledgeView.compilation;
   return Response.json(
     {
-      configured: Boolean(config.apiKey),
+      configured: gatewayIsConfigured(config),
       model: config.model,
+      ...(gatewayIsConfigured(config) ? { provider: config.provider, baseUrl: config.baseUrl } : {}),
       knowledgeChannel: compilation?.channel ?? "runtime",
       knowledgeRuleCount: compilation?.approvedRuleCount ?? 0,
       demoMode: compilation?.channel === "test-only",
@@ -2131,23 +3051,41 @@ export async function GET() {
 export async function POST(request: Request) {
   const startedAt = Date.now();
   const requestId = crypto.randomUUID();
-  const config = await getConfig();
+  let config = await getConfig();
+  const toolArgumentDiagnostics: Array<{
+    tool: string;
+    status: ToolArgumentParseResult["status"];
+    errorCode?: string;
+  }> = [];
+  const readToolArguments = (tool: string, value: string) => {
+    const parsed = parseToolArguments(value);
+    if (toolArgumentDiagnostics.length < 16) {
+      toolArgumentDiagnostics.push({ tool, status: parsed.status, errorCode: parsed.errorCode });
+    }
+    return parsed;
+  };
 
   try {
     const payload = (await request.json()) as {
       messages?: unknown;
       canvas?: unknown;
       preferences?: unknown;
-      mode?: unknown;
       turnNumber?: unknown;
-      roleplayConfig?: unknown;
       conversationState?: unknown;
       sessionCommand?: unknown;
       context?: unknown;
       supervisionCheckpoint?: unknown;
+      supervisionDirective?: unknown;
+      styleSnapshot?: unknown;
+      investigationWorksheet?: unknown;
+      canvasTombstones?: unknown;
+      canvasInquiry?: unknown;
+      modelGateway?: unknown;
     };
+    config = await getConfig(payload.modelGateway);
+    const hasExplicitContext = Boolean(payload.context);
     const submittedMessages = sanitizeMessages(payload.messages);
-    const contextPacket = sanitizeConversationContextPacket(payload.context) ?? (
+    const rawContextPacket = sanitizeConversationContextPacket(payload.context) ?? (
       submittedMessages.length
         ? buildConversationContextPacket({
             conversationId: `request-${requestId}`,
@@ -2158,6 +3096,19 @@ export async function POST(request: Request) {
           })
         : null
     );
+    const contextPacket = rawContextPacket
+      ? {
+          ...rawContextPacket,
+          semanticThread: rawContextPacket.semanticThread.relation === "agreement"
+            ? {
+                ...rawContextPacket.semanticThread,
+                relation: "elaboration" as const,
+                respondsTo: "",
+                continuationGoal: "",
+              }
+            : rawContextPacket.semanticThread,
+        }
+      : null;
     const clientMessages = sanitizeMessages(
       contextPacket?.recentMessages?.length ? contextPacket.recentMessages : submittedMessages,
     );
@@ -2174,54 +3125,65 @@ export async function POST(request: Request) {
 
     const initialCanvas = sanitizeCanvas(payload.canvas);
     let currentCanvas = initialCanvas;
-    const preferences = sanitizePreferences(payload.preferences);
-    const mode = sanitizeMode(payload.mode);
+    const canvasInquiry = sanitizeCanvasInquiry(payload.canvasInquiry, initialCanvas);
+    const userRejectedCanvasCodes = new Set(
+      Array.isArray(payload.canvasTombstones)
+        ? payload.canvasTombstones.flatMap((value) => {
+            if (!value || typeof value !== "object") return [];
+            const item = value as Record<string, unknown>;
+            const layer = layerIds.includes(item.layer as LayerId) ? item.layer as LayerId : null;
+            const code = typeof item.code === "string" && entryByCode.has(item.code) ? item.code : "";
+            return layer && code ? [`${layer}:${code}`] : [];
+          }).slice(-120)
+        : [],
+    );
     const turnNumber =
       typeof payload.turnNumber === "number"
         ? Math.max(0, Math.min(999, Math.floor(payload.turnNumber)))
         : 1;
-    const roleplay = sanitizeRoleplayConfig(payload.roleplayConfig);
+    const preferences = sanitizePreferences(payload.preferences, payload.styleSnapshot);
+    const styleControlEnabled = true;
+    const styleContext = {
+      conversationId: contextPacket?.conversationId,
+      turnId: contextPacket?.turnId,
+      turnNumber,
+    };
+    const compiledStyle = compileConsultantStyle(preferences.style, styleContext);
+    const supervisionDirective = sanitizeSupervisorDecision(payload.supervisionDirective);
+    const directivePrompt = supervisionDirectivePrompt(supervisionDirective, turnNumber);
     const submittedConversationState = sanitizeConversationState(
       payload.conversationState,
       createConversationState(),
     );
-    const candidateCheckpoint = sanitizeSupervisionCheckpoint(payload.supervisionCheckpoint);
-    const supervisionCheckpoint = candidateCheckpoint && contextPacket &&
-      candidateCheckpoint.conversationId === contextPacket.conversationId &&
-      candidateCheckpoint.reviewedContextVersion < contextPacket.contextVersion
-      ? candidateCheckpoint
+    const submittedWorksheet = payload.investigationWorksheet
+      ? sanitizeInvestigationWorksheet(payload.investigationWorksheet)
       : null;
-    const previousConversationState = applySupervisionCheckpoint(
-      submittedConversationState,
-      supervisionCheckpoint,
-      turnNumber,
-    );
+    let investigationWorksheet: InvestigationWorksheet | null = submittedWorksheet && (
+      !contextPacket?.conversationId || submittedWorksheet.conversationId === contextPacket.conversationId
+    ) ? submittedWorksheet : null;
+    // Non-critical supervision constrains the addressed turn without silently
+    // rewriting the consultant's working state.
+    const previousConversationState = submittedConversationState;
     const latestUserContent = clientMessages.at(-1)?.content || "";
     const detectedSafety = detectExplicitSafetySignal(latestUserContent);
     const materialRoute = routeTurnMaterial({
       text: latestUserContent,
-      mode: sanitizeMode(payload.mode),
       explicitSafety: detectedSafety.level !== "none",
     });
     const latestAssistantContent = [...clientMessages]
       .reverse()
       .find((message) => message.role === "assistant")?.content || "";
-    const briefConfirmationTurn = isBriefInterpretationConfirmation(latestUserContent);
     const explicitCorrectionTurn = explicitlyCorrectsInterpretation(latestUserContent);
-    const quotedConfirmationClaim = explicitlyConfirmedClaim(latestUserContent);
-    const interpretationConfirmationTurn = briefConfirmationTurn || Boolean(quotedConfirmationClaim);
-    const confirmationProposition = previousConversationState.lastAssistantProposition;
-    const confirmationTarget = quotedConfirmationClaim ||
-      confirmationProposition?.text ||
-      previousConversationState.pendingHypothesis ||
-      previousConversationState.centralPattern;
-    const agreementAnchor = quotedConfirmationClaim ||
-      confirmationProposition?.text ||
-      latestAssistantContent ||
-      previousConversationState.semanticThread.anchor ||
-      confirmationTarget;
     let conversationState = sanitizeConversationState({
       ...previousConversationState,
+      semanticThread: previousConversationState.semanticThread.relation === "agreement"
+        ? {
+            ...previousConversationState.semanticThread,
+            relation: "elaboration",
+            respondsTo: "",
+            continuationGoal: "",
+          }
+        : previousConversationState.semanticThread,
       safety: detectedSafety.level !== "none"
         ? {
             ...previousConversationState.safety,
@@ -2245,14 +3207,55 @@ export async function POST(request: Request) {
     );
     const effectiveSessionCommand: SessionCommand = conversationIntent === "finish"
       ? "finish"
-      : sessionCommand;
+      : conversationIntent === "checkpoint" ? "checkpoint" : sessionCommand;
 
-    if (detectedSafety.level === "imminent") {
-      const replyMessages = safetyResponse(detectedSafety.level, "zh-CN");
+    let workDecision = decideConsultantWork({
+      balance: config.workBalance,
+      state: conversationState,
+      worksheet: investigationWorksheet,
+      intent: conversationIntent,
+      correction: explicitCorrectionTurn,
+      recentQuestionTurns: conversationState.consecutiveQuestions,
+    });
+
+    if (
+      effectiveSessionCommand === "continue" &&
+      turnNumber % 2 !== 0
+    ) {
+      investigationWorksheet = null;
+    }
+    workDecision = decideConsultantWork({
+      balance: config.workBalance,
+      state: conversationState,
+      worksheet: investigationWorksheet,
+      intent: conversationIntent,
+      correction: explicitCorrectionTurn,
+      recentQuestionTurns: conversationState.consecutiveQuestions,
+    });
+
+    const knownEvidence = new Set(evidenceMessages.map((message) => message.content));
+    for (const entry of investigationWorksheet?.evidence ?? []) {
+      if (entry.status !== "active" || knownEvidence.has(entry.quote)) continue;
+      evidenceMessages.push({ role: "user", content: entry.quote });
+      knownEvidence.add(entry.quote);
+    }
+
+    if (detectedSafety.level === "imminent" || conversationState.safety.supervisorActive) {
+      const safetyTurn = safetySupervisorTurn(
+        conversationState.safety,
+        previousConversationState.safety.supervisorActive ? latestUserContent : "",
+        "zh-CN",
+      );
+      const replyMessages = safetyTurn.replyMessages;
+      conversationState = {
+        ...conversationState,
+        safety: safetyTurn.state,
+        topicClosure: safetyTurn.sessionComplete ? "closed" : conversationState.topicClosure,
+      };
       const traces: ToolTrace[] = [{
         tool: "safety_gate",
-        label: "即时安全流程优先",
-        detail: "未调用情绪编码或理论选择，等待用户确认现实安全",
+        label: "安全督察接管",
+        detail: `阶段=${safetyTurn.state.supervisorPhase}；普通六层咨询保持暂停`,
       }];
       return Response.json({
         reply: replyMessages.join("\n\n"),
@@ -2260,10 +3263,15 @@ export async function POST(request: Request) {
         canvas: currentCanvas,
         traces,
         conversationState,
+        speaker: "safety_supervisor",
+        safetySession: {
+          active: !safetyTurn.sessionComplete,
+          phase: safetyTurn.state.supervisorPhase,
+        },
         model: config.model,
         latencyMs: Date.now() - startedAt,
         usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-        sessionComplete: false,
+        sessionComplete: safetyTurn.sessionComplete,
         coverage: canvasCoverage(currentCanvas),
         conversationIntent,
         diagnostics: {
@@ -2277,11 +3285,59 @@ export async function POST(request: Request) {
       });
     }
 
-    if (!config.apiKey) {
+    const boundaryRoute = routeConsultantBoundary(latestUserContent);
+    if (boundaryRoute.decision === "decline") {
+      const styleResult = await finalizeConsultantReply({
+        config,
+        replyMessages: consultantBoundaryMessages(boundaryRoute, compiledStyle.snapshot.preset),
+        recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+        conversationMessages: clientMessages,
+        compiledStyle,
+        enabled: styleControlEnabled,
+        sourcePath: "boundary",
+        maxQuestions: 0,
+        protectedUserText: latestUserContent,
+      });
+      const replyMessages = styleResult.replyMessages;
+      conversationState = {
+        ...conversationState,
+        boundaryScope: boundaryRoute.closeConversation ? "session" : "probe",
+        declinedFocus: boundaryRoute.code,
+        userAgency: "leading",
+      };
+      return Response.json({
+        reply: replyMessages.join("\n\n"),
+        replyMessages,
+        canvas: currentCanvas,
+        traces: [{
+          tool: "deterministic_boundary_router",
+          label: "守住咨询师职能边界",
+          detail: boundaryRoute.code,
+        }],
+        conversationState,
+        speaker: "consultant",
+        styleDiagnostics: styleResult.diagnostics,
+        model: config.model,
+        latencyMs: Date.now() - startedAt,
+        usage: styleResult.usage,
+        sessionComplete: boundaryRoute.closeConversation,
+        coverage: canvasCoverage(currentCanvas),
+        conversationIntent,
+        diagnostics: {
+          requestId,
+          phase: "deterministic_boundary",
+          boundaryCode: boundaryRoute.code,
+          boundaryEvidence: boundaryRoute.evidence,
+          recoverable: !boundaryRoute.closeConversation,
+        },
+      });
+    }
+
+    if (!gatewayIsConfigured(config)) {
       return Response.json(
         {
           code: "not_configured",
-          error: "还没有配置 CONSULTANT_API_KEY；未启用角色专用配置时也可使用 DEEPSEEK_API_KEY",
+          error: "还没有配置完整的模型 API（API Key、Base URL 和模型名）",
           diagnostics: {
             requestId,
             phase: "not_configured",
@@ -2309,44 +3365,7 @@ export async function POST(request: Request) {
       };
     }
 
-    if (interpretationConfirmationTurn && latestAssistantContent && conversationIntent === "continue") {
-      conversationState = {
-        ...conversationState,
-        semanticThread: resolveSemanticThread({
-          previous: conversationState.semanticThread,
-          relation: "agreement",
-          topic: conversationState.semanticThread.topic || conversationState.focus,
-          anchor: agreementAnchor,
-          respondsTo: quotedConfirmationClaim || confirmationProposition?.text || latestAssistantContent,
-          continuationGoal: conversationState.semanticThread.continuationGoal ||
-            `发展“${agreementAnchor}”在当前处境中的具体影响、联系或区别，不重复该观点本身`,
-          lastAssistantContribution: latestAssistantContent,
-        }),
-      };
-      if (confirmationProposition) {
-        const confirmedText = confirmationProposition.text.trim();
-        conversationState = {
-          ...conversationState,
-          formulationStatus: conversationState.centralPattern.trim() === confirmedText
-            ? "confirmed"
-            : conversationState.formulationStatus,
-          awaitingResponse: false,
-          alreadyAnswered: true,
-          resolvedFocus: confirmedText,
-          pendingHypothesis: "",
-          awaitingConfirmation: false,
-          lastAssistantProposition: { ...confirmationProposition, status: "confirmed" },
-          resolvedPropositionIds: [...new Set([
-            ...conversationState.resolvedPropositionIds,
-            confirmationProposition.id,
-          ])].slice(-16),
-          forbiddenRestatements: [...new Set([
-            ...conversationState.forbiddenRestatements,
-            confirmedText,
-          ])].slice(-8),
-        };
-      }
-    } else if (conversationIntent === "handoff") {
+    if (conversationIntent === "handoff") {
       conversationState = {
         ...conversationState,
         semanticThread: resolveSemanticThread({
@@ -2362,7 +3381,7 @@ export async function POST(request: Request) {
     const conversationGoal = preferences.focus === "倾听"
       ? "listen"
       : preferences.focus === "行动" ? "act" : "understand";
-    if (interpretationConfirmationTurn || conversationIntent === "handoff") {
+    if (conversationIntent === "handoff") {
       conversationState = {
         ...conversationState,
         agenda: updateConversationAgenda({
@@ -2370,9 +3389,10 @@ export async function POST(request: Request) {
           semanticThread: conversationState.semanticThread,
           turnId: agendaTurnId,
           intent: conversationIntent,
-          guidedMode: mode === "assessment",
+          guidedMode: true,
           conversationGoal,
           hasNewEvidence: false,
+          interpretAgreement: false,
         }),
       };
     }
@@ -2383,7 +3403,18 @@ export async function POST(request: Request) {
         boundaryScope: "session",
         userAgency: "leading",
       };
-      const replyMessages = pauseReply(mode);
+      const styleResult = await finalizeConsultantReply({
+        config,
+        replyMessages: pauseReply(),
+        recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+        conversationMessages: clientMessages,
+        compiledStyle,
+        enabled: styleControlEnabled,
+        sourcePath: "pause",
+        maxQuestions: 0,
+        protectedUserText: latestUserContent,
+      });
+      const replyMessages = styleResult.replyMessages;
       const traces: ToolTrace[] = [{
         tool: "conversation_intent",
         label: "尊重暂停",
@@ -2396,9 +3427,11 @@ export async function POST(request: Request) {
         traces,
         conversationState,
         conversationIntent,
+        speaker: "consultant",
+        styleDiagnostics: styleResult.diagnostics,
         model: config.model,
         latencyMs: Date.now() - startedAt,
-        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+        usage: styleResult.usage,
         sessionComplete: false,
         coverage: canvasCoverage(currentCanvas),
         diagnostics: {
@@ -2412,30 +3445,426 @@ export async function POST(request: Request) {
       });
     }
 
-    let preferenceSuggestion: string | null = null;
+    // New runtime path: with an explicit context packet the consultant owns
+    // ordinary dialogue. Theory and professional boundaries are carried in a
+    // stable skill prompt; no observer, codebook search, selector, agenda
+    // planner, or supervision checkpoint is allowed to steer this turn.
+    const summaryRequestedByUser = effectiveSessionCommand === "checkpoint" || effectiveSessionCommand === "finish";
+    if (hasExplicitContext && !summaryRequestedByUser) {
+      const autonomousMessages: ModelMessage[] = [
+        {
+          role: "system",
+          content: autonomousConsultantPrompt(
+            preferences,
+            conversationState,
+            conversationIntent,
+            materialRoute,
+            styleContext,
+            directivePrompt,
+            workDecision,
+            canvasInquiry,
+          ),
+        },
+        ...(contextPrelude(contextPacket)
+          ? [{ role: "system" as const, content: contextPrelude(contextPacket) }]
+          : []),
+        ...(investigationWorksheet
+          ? [{ role: "system" as const, content: investigationWorksheetPrompt(investigationWorksheet) }]
+          : []),
+        ...clientMessages.map((message) => ({ role: message.role, content: message.content })),
+      ];
+      let completion = await callConsultant(
+        config,
+        autonomousMessages,
+        "auto",
+        canvasInquiry
+          ? ["mark_canvas_inquiry_ready", "request_supervision_consult"]
+          : ["request_emotion_canvas", "request_supervision_consult"],
+      );
+      let message = completion.choices?.[0]?.message;
+      if (!message) throw new Error("咨询师没有返回消息");
+      let embeddedTools = parseEmbeddedToolCalls(message.content);
+      let toolCalls = message.tool_calls?.length ? message.tool_calls : embeddedTools.toolCalls;
+      const autonomousUsage = {
+        promptTokens: completion.usage?.prompt_tokens ?? 0,
+        completionTokens: completion.usage?.completion_tokens ?? 0,
+        totalTokens: completion.usage?.total_tokens ?? 0,
+      };
+      const autonomousModelCalls = [{ phase: "autonomous_consultant", ...autonomousUsage }];
+      let supervisorDecision: SupervisorDecision | null = null;
+      const consultCall = toolCalls.find((tool) => tool.function.name === "request_supervision_consult");
+      if (consultCall) {
+        const args = readToolArguments(consultCall.function.name, consultCall.function.arguments).args;
+        const conservativeDecision = sanitizeSupervisorDecision({
+          scope: "binding",
+          decision: "ask_user",
+          reasonCodes: ["supervision_unavailable"],
+          evidenceQuotes: stringList(args.evidence, 4),
+          reflection: {
+            missedEvidence: [],
+            alternativeViews: [],
+            interactionRisks: ["边界仍然含混，不能扩大职能"],
+            nextMoveOptions: ["只问一个能够区分允许与禁止范围的问题"],
+          },
+          constraints: ["user_evidence_only", "no_diagnosis", "no_motive_claim", "no_decision_substitution"],
+          validForTurnNumber: turnNumber,
+        })!;
+        let consultUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+        try {
+          const consultation = await callBoundarySupervisor({
+            turnNumber,
+            userMessage: latestUserContent,
+            concern: typeof args.concern === "string" ? args.concern.slice(0, 300) : "职能边界不明确",
+            evidence: stringList(args.evidence, 4),
+            proposedMove: typeof args.proposedMove === "string" ? args.proposedMove.slice(0, 300) : "",
+            gatewayOverride: payload.modelGateway,
+          });
+          supervisorDecision = consultation.decision.scope === "critical"
+            ? conservativeDecision
+            : consultation.decision;
+          consultUsage = consultation.usage;
+        } catch {
+          supervisorDecision = conservativeDecision;
+        }
+        autonomousUsage.promptTokens += consultUsage.promptTokens;
+        autonomousUsage.completionTokens += consultUsage.completionTokens;
+        autonomousUsage.totalTokens += consultUsage.totalTokens;
+        if (consultUsage.totalTokens) autonomousModelCalls.push({ phase: "boundary_supervision", ...consultUsage });
+        const followupMessages: ModelMessage[] = [
+          ...autonomousMessages,
+          { role: "assistant", content: message.content, tool_calls: [consultCall] },
+          { role: "tool", tool_call_id: consultCall.id, content: JSON.stringify(supervisorDecision) },
+        ];
+        completion = await callConsultant(
+          config,
+          followupMessages,
+          "auto",
+          canvasInquiry ? ["mark_canvas_inquiry_ready"] : ["request_emotion_canvas"],
+        );
+        message = completion.choices?.[0]?.message;
+        if (!message) throw new Error("咨询师没有承接督察决定");
+        const followupUsage = {
+          promptTokens: completion.usage?.prompt_tokens ?? 0,
+          completionTokens: completion.usage?.completion_tokens ?? 0,
+          totalTokens: completion.usage?.total_tokens ?? 0,
+        };
+        autonomousUsage.promptTokens += followupUsage.promptTokens;
+        autonomousUsage.completionTokens += followupUsage.completionTokens;
+        autonomousUsage.totalTokens += followupUsage.totalTokens;
+        autonomousModelCalls.push({ phase: "consultant_after_supervision", ...followupUsage });
+        embeddedTools = parseEmbeddedToolCalls(message.content);
+        toolCalls = message.tool_calls?.length ? message.tool_calls : embeddedTools.toolCalls;
+      }
+      const inquiryReadyCall = canvasInquiry
+        ? toolCalls.find((tool) => tool.function.name === "mark_canvas_inquiry_ready")
+        : undefined;
+      if (canvasInquiry && inquiryReadyCall) {
+        const inquiryArgs = readToolArguments(
+          inquiryReadyCall.function.name,
+          inquiryReadyCall.function.arguments,
+        ).args;
+        const evidenceQuotes = stringList(inquiryArgs.evidenceQuotes, 4);
+        const resolutionValid = inquiryArgs.resolution === "retain" || inquiryArgs.resolution === "remove" ||
+          inquiryArgs.resolution === "replace" || inquiryArgs.resolution === "supplement";
+        const evidenceValid = evidenceQuotes.length > 0 && evidenceQuotes.every((quote) =>
+          evidenceAppearsInUserMessages(quote, evidenceMessages)
+        );
+        if (resolutionValid && evidenceValid) {
+          const interaction = canvasInquiryInteraction(canvasInquiry, inquiryArgs);
+          const followupMessages: ModelMessage[] = [
+            ...autonomousMessages,
+            { role: "assistant", content: message.content, tool_calls: [inquiryReadyCall] },
+            {
+              role: "tool",
+              tool_call_id: inquiryReadyCall.id,
+              content: JSON.stringify({
+                accepted: true,
+                next: "tell_user_current_understanding_and_wait_for_canvas_update_choice",
+              }),
+            },
+          ];
+          const inquiryCompletion = await callConsultant(config, followupMessages, "none");
+          const inquiryMessage = inquiryCompletion.choices?.[0]?.message?.content?.trim();
+          const rawReply = inquiryMessage || interaction.reason || `关于“${canvasInquiry.label}”的理解已经可以重新核对。`;
+          const styleResult = await finalizeConsultantReply({
+            config,
+            replyMessages: splitReplyMessages(rawReply, true).slice(0, 3),
+            recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+            conversationMessages: clientMessages,
+            compiledStyle,
+            enabled: styleControlEnabled,
+            sourcePath: "normal",
+            recentQuestionTurns: conversationState.consecutiveQuestions,
+            maxQuestions: 0,
+            protectedUserText: latestUserContent,
+          });
+          const inquiryUsage = {
+            promptTokens: inquiryCompletion.usage?.prompt_tokens ?? 0,
+            completionTokens: inquiryCompletion.usage?.completion_tokens ?? 0,
+            totalTokens: inquiryCompletion.usage?.total_tokens ?? 0,
+          };
+          const replyMessages = styleResult.replyMessages;
+          return Response.json({
+            reply: replyMessages.join("\n\n"),
+            replyMessages,
+            canvas: currentCanvas,
+            traces: [{
+              tool: "canvas_inquiry_focus",
+              label: `完成“${canvasInquiry.label}”的集中探讨`,
+              detail: "画布保持不变，等待用户选择更新或继续讨论",
+            }],
+            conversationState: {
+              ...conversationState,
+              consecutiveQuestions: 0,
+              awaitingResponse: false,
+            },
+            interaction,
+            speaker: "consultant",
+            styleDiagnostics: styleResult.diagnostics,
+            model: inquiryCompletion.model || completion.model || config.model,
+            latencyMs: Date.now() - startedAt,
+            usage: {
+              promptTokens: autonomousUsage.promptTokens + inquiryUsage.promptTokens + styleResult.usage.promptTokens,
+              completionTokens: autonomousUsage.completionTokens + inquiryUsage.completionTokens + styleResult.usage.completionTokens,
+              totalTokens: autonomousUsage.totalTokens + inquiryUsage.totalTokens + styleResult.usage.totalTokens,
+            },
+            sessionComplete: false,
+            coverage: canvasCoverage(currentCanvas),
+            conversationIntent,
+            convergenceReminder: false,
+            diagnostics: {
+              requestId,
+              phase: "canvas_inquiry_ready",
+              toolCalls: 1,
+              auditCalls: 0,
+              theorySelectionAttempts: 0,
+              summaryAttempts: 0,
+              pendingTheoryClues: 0,
+              canvasInquiry: { layer: canvasInquiry.layer, code: canvasInquiry.code, status: "ready_to_update" },
+              toolArguments: toolArgumentDiagnostics,
+              recoverable: true,
+            },
+          });
+        }
+        const rejectedFollowup: ModelMessage[] = [
+          ...autonomousMessages,
+          { role: "assistant", content: message.content, tool_calls: [inquiryReadyCall] },
+          {
+            role: "tool",
+            tool_call_id: inquiryReadyCall.id,
+            content: JSON.stringify({
+              accepted: false,
+              next: "continue_current_canvas_inquiry_without_claiming_readiness",
+              reason: resolutionValid ? "evidence_quote_not_found" : "resolution_undetermined",
+            }),
+          },
+        ];
+        completion = await callConsultant(config, rejectedFollowup, "none");
+        message = completion.choices?.[0]?.message;
+        if (!message) throw new Error("咨询师没有继续当前编码探讨");
+        const rejectedUsage = {
+          promptTokens: completion.usage?.prompt_tokens ?? 0,
+          completionTokens: completion.usage?.completion_tokens ?? 0,
+          totalTokens: completion.usage?.total_tokens ?? 0,
+        };
+        autonomousUsage.promptTokens += rejectedUsage.promptTokens;
+        autonomousUsage.completionTokens += rejectedUsage.completionTokens;
+        autonomousUsage.totalTokens += rejectedUsage.totalTokens;
+        autonomousModelCalls.push({ phase: "canvas_inquiry_continuation", ...rejectedUsage });
+        embeddedTools = parseEmbeddedToolCalls(message.content);
+        toolCalls = [];
+      }
+      if (toolCalls.some((tool) => tool.function.name === "request_emotion_canvas")) {
+        const canvasRequest = toolCalls.find((tool) => tool.function.name === "request_emotion_canvas");
+        const interaction = closureInteraction(
+          readToolArguments(
+            canvasRequest?.function.name || "request_emotion_canvas",
+            canvasRequest?.function.arguments || "",
+          ).args,
+        );
+        const styleResult = await finalizeConsultantReply({
+          config,
+          replyMessages: closureOfferMessages(interaction, compiledStyle.snapshot.preset),
+          recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+          conversationMessages: clientMessages,
+          compiledStyle,
+          enabled: styleControlEnabled,
+          sourcePath: "closure",
+          recentQuestionTurns: conversationState.consecutiveQuestions,
+          maxQuestions: 0,
+          protectedUserText: latestUserContent,
+        });
+        autonomousUsage.promptTokens += styleResult.usage.promptTokens;
+        autonomousUsage.completionTokens += styleResult.usage.completionTokens;
+        autonomousUsage.totalTokens += styleResult.usage.totalTokens;
+        if (styleResult.usage.totalTokens) {
+          autonomousModelCalls.push({ phase: "reply_regeneration", ...styleResult.usage });
+        }
+        const replyMessages = styleResult.replyMessages;
+        return Response.json({
+          reply: replyMessages.join("\n\n"),
+          replyMessages,
+          canvas: currentCanvas,
+          traces: [{
+            tool: "consultant_autonomy",
+            label: "咨询师建议进入整理",
+            detail: interaction.unresolvedItems.length
+              ? `已向用户交代 ${interaction.unresolvedItems.length} 项未确认内容并等待选择`
+              : "已说明当前理解并等待用户选择整理、继续或结束",
+          }],
+          conversationState,
+          interaction,
+          speaker: "consultant",
+          styleDiagnostics: styleResult.diagnostics,
+          model: completion.model || config.model,
+          latencyMs: Date.now() - startedAt,
+          usage: autonomousUsage,
+          sessionComplete: false,
+          coverage: canvasCoverage(currentCanvas),
+          conversationIntent,
+          diagnostics: {
+            requestId,
+            phase: "autonomous_closure_offer",
+            toolCalls: 1,
+            auditCalls: 0,
+            theorySelectionAttempts: 0,
+            summaryAttempts: 0,
+            pendingTheoryClues: 0,
+            modelCalls: autonomousModelCalls,
+            workDecision,
+            supervisorDecision,
+            consultantSkillVersion: consultantSkillBundle.version,
+            toolArguments: toolArgumentDiagnostics,
+            worksheetBefore: worksheetDebugSummary(investigationWorksheet),
+            worksheetAfter: worksheetDebugSummary(investigationWorksheet, currentCanvas),
+            recoverable: true,
+          },
+          convergenceReminder: true,
+        });
+      }
+
+      const rawReply = embeddedTools.content?.trim() || message.content?.trim();
+      if (!rawReply) throw new Error("咨询师返回了空回复");
+      const initialReplyMessages = splitReplyMessages(rawReply, true).slice(0, 3);
+      const styleResult = await finalizeConsultantReply({
+        config,
+        replyMessages: initialReplyMessages,
+        recentAssistantMessages: clientMessages
+          .filter((item) => item.role === "assistant")
+          .slice(-3)
+          .map((item) => item.content),
+        conversationMessages: clientMessages,
+        compiledStyle,
+        enabled: styleControlEnabled,
+        sourcePath: "normal",
+        recentQuestionTurns: conversationState.consecutiveQuestions,
+        maxQuestions: conversationState.consecutiveQuestions >= 2 ? 0 : 1,
+        protectedUserText: latestUserContent,
+      });
+      const replyMessages = styleResult.replyMessages;
+      const effectiveUsage = {
+        promptTokens: autonomousUsage.promptTokens + styleResult.usage.promptTokens,
+        completionTokens: autonomousUsage.completionTokens + styleResult.usage.completionTokens,
+        totalTokens: autonomousUsage.totalTokens + styleResult.usage.totalTokens,
+      };
+      const interaction = suggestsClosureOffer(rawReply)
+        ? canvasInquiry
+          ? canvasInquiryInteraction(canvasInquiry, {
+              resolution: "undetermined",
+              reason: `关于“${canvasInquiry.label}”的当前讨论已经适合重新核对画布。`,
+            })
+          : closureInteraction({})
+        : null;
+      const traces: ToolTrace[] = [{
+        tool: "consultant_autonomy",
+        label: interaction?.type === "canvas_inquiry_ready"
+          ? `完成“${canvasInquiry?.label || "当前编码"}”的集中探讨`
+          : interaction ? "咨询师建议进入整理" : "自主咨询师回应",
+        detail: interaction
+          ? interaction.type === "canvas_inquiry_ready"
+            ? "画布保持不变，页面提供更新或继续讨论的选择"
+            : "咨询师已经表达收束意图，页面同步提供整理、继续和结束选择"
+          : "六层理论以内置技能包提供方向，本轮未调用动态编码或督查工具",
+      }];
+      const asksQuestion = replyMessages.some((item) => /[？?]/.test(item));
+      const lastQuestion = [...replyMessages]
+        .reverse()
+        .flatMap((item) => item.match(/[^。！？?!\n]+[？?]/g) ?? [])
+        .at(0)?.trim() || "";
+      const replyState = {
+        ...conversationState,
+        materialRoute,
+        consecutiveQuestions: asksQuestion ? conversationState.consecutiveQuestions + 1 : 0,
+        awaitingResponse: asksQuestion,
+        alreadyAnswered: asksQuestion
+          ? false
+          : conversationState.awaitingResponse || conversationState.alreadyAnswered,
+        lastQuestionFocus: asksQuestion ? lastQuestion.slice(0, 180) : "",
+        semanticThread: resolveSemanticThread({
+          previous: conversationState.semanticThread,
+          lastAssistantContribution: replyMessages.join(" ").slice(0, 600),
+        }),
+      };
+      return Response.json({
+        reply: replyMessages.join("\n\n"),
+        replyMessages,
+        canvas: currentCanvas,
+        traces,
+        conversationState: replyState,
+        model: completion.model || config.model,
+        latencyMs: Date.now() - startedAt,
+        usage: effectiveUsage,
+        speaker: "consultant",
+        styleDiagnostics: styleResult.diagnostics,
+        sessionComplete: false,
+        coverage: canvasCoverage(currentCanvas),
+        conversationIntent,
+        interaction,
+        convergenceReminder: Boolean(interaction && interaction.type !== "canvas_inquiry_ready"),
+          diagnostics: {
+          requestId,
+          phase: interaction?.type === "canvas_inquiry_ready"
+            ? "canvas_inquiry_ready"
+            : interaction ? "autonomous_closure_offer" : "autonomous_consultant",
+          materialRoute: {
+            primary: materialRoute.primary,
+            secondary: materialRoute.secondary,
+            codingEligible: materialRoute.codingEligible,
+            deterministic: materialRoute.deterministic,
+          },
+          safetyLevel: replyState.safety.level,
+          toolCalls: 0,
+          auditCalls: 0,
+          theorySelectionAttempts: 0,
+          summaryAttempts: 0,
+          pendingTheoryClues: 0,
+          modelCalls: [
+            ...autonomousModelCalls,
+            ...(styleResult.usage.totalTokens
+              ? [{ phase: "reply_regeneration", ...styleResult.usage }]
+              : []),
+          ],
+          style: styleResult.diagnostics,
+          consultantSkillVersion: consultantSkillBundle.version,
+          workDecision,
+          toolArguments: toolArgumentDiagnostics,
+          worksheetBefore: worksheetDebugSummary(investigationWorksheet),
+          worksheetAfter: worksheetDebugSummary(investigationWorksheet, currentCanvas),
+          recoverable: true,
+        },
+      });
+    }
+
     let clarificationQuestion: string | null = null;
     let completedSummary: EmotionSummary | null = null;
     const summaryRequested =
       effectiveSessionCommand === "checkpoint" || effectiveSessionCommand === "finish";
-    // Short confirmations, topic pivots, and delegated handoffs still need one
-    // observation pass so the semantic thread and dialogue plan can advance.
-    // Product, system, and ordinary practical turns keep the one-call shortcut.
-    const supervisionForbidsQuestion = Boolean(
-      supervisionCheckpoint?.nextTurnWarning?.questionPolicy === "no_question" ||
-      supervisionCheckpoint?.dialogueControl?.questionPolicy === "no_question",
-    );
-    const briefConfirmationNeedsObservation =
-      briefConfirmationTurn &&
-      !previousConversationState.lastAssistantProposition &&
-      Boolean(previousConversationState.centralPattern?.trim()) &&
-      !supervisionForbidsQuestion;
     const convergenceAuditTurn =
       !summaryRequested &&
       (previousConversationState.closureReadiness === "nearly_ready" ||
         previousConversationState.closureReadiness === "ready") &&
       /(?:没有|暂无|已经|都已).{0,12}(?:新|补充|纠正|遗漏|问题)/.test(latestUserContent);
     const controlNeedsObservation =
-      briefConfirmationNeedsObservation ||
       explicitCorrectionTurn ||
       convergenceAuditTurn ||
       conversationIntent === "topic_skip" ||
@@ -2444,6 +3873,7 @@ export async function POST(request: Request) {
       !controlNeedsObservation && !materialRoute.codingEligible && !summaryRequested;
     let convergenceFinalized = false;
     let auditCalls = 0;
+    let completionAuditRecoveryUsed = false;
     let theorySelectionAttempts = 0;
     let summaryAttempts = 0;
     let processedToolCalls = 0;
@@ -2452,6 +3882,18 @@ export async function POST(request: Request) {
     const pendingTheoryClues = new Map<string, PendingTheoryClue>();
     const summaryUncertainties: SummaryUncertainty[] = [];
     const traces: ToolTrace[] = [];
+    const worksheetHandoffClues = summaryRequested
+      ? worksheetCompletionTheoryClues(investigationWorksheet, currentCanvas)
+      : [];
+    if (worksheetHandoffClues.length) {
+      for (const clue of worksheetHandoffClues) pendingTheoryClues.set(clue.id, clue);
+      hasAuditedConversation = true;
+      traces.push({
+        tool: "worksheet_completion_handoff",
+        label: `工作表提交 ${worksheetHandoffClues.length} 组理论候选`,
+        detail: "候选仍需通过正式理论选择器；工作表内容不会直接成为画布事实",
+      });
+    }
     const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
     const modelCalls: Array<{ phase: string; promptTokens: number; completionTokens: number; totalTokens: number }> = [];
     let responseModel = config.model;
@@ -2472,11 +3914,17 @@ export async function POST(request: Request) {
       },
       toolCalls: processedToolCalls,
       auditCalls,
+      completionAuditRecoveryUsed,
       theorySelectionAttempts,
       summaryAttempts,
       pendingTheoryClues: pendingTheoryClues.size,
       fallbackUsed,
       modelCalls,
+      workBalance: config.workBalance,
+      workDecision,
+      toolArguments: toolArgumentDiagnostics,
+      worksheetBefore: worksheetDebugSummary(investigationWorksheet),
+      worksheetAfter: worksheetDebugSummary(investigationWorksheet, currentCanvas),
       recoverable: true,
     });
     const finalizeConvergence = () => {
@@ -2495,25 +3943,48 @@ export async function POST(request: Request) {
     const modelMessages: ModelMessage[] = [
       {
         role: "system",
-        content: systemPrompt(
-          currentCanvas,
-          preferences,
-          mode,
-          turnNumber,
-          roleplay,
-          conversationState,
-          effectiveSessionCommand,
-          conversationIntent,
-          materialRoute,
-        ),
+          content: systemPrompt(
+            currentCanvas,
+            preferences,
+            turnNumber,
+            conversationState,
+            effectiveSessionCommand,
+            conversationIntent,
+            materialRoute,
+            styleContext,
+            directivePrompt,
+            canvasInquiry,
+          ),
       },
       ...(contextPrelude(contextPacket)
         ? [{ role: "system" as const, content: contextPrelude(contextPacket) }]
         : []),
-      {
-        role: "system" as const,
-        content: supervisionBriefPrompt(supervisionCheckpoint, turnNumber),
-      },
+      ...(summaryRequested
+        ? [{
+            role: "system" as const,
+            content: [
+              ...(investigationWorksheet ? [investigationWorksheetPrompt(investigationWorksheet, 160)] : []),
+              fullHistoryEvidencePrompt(evidenceMessages),
+            ].join("\n\n"),
+          }]
+        : []),
+      ...(worksheetHandoffClues.length
+        ? [{
+            role: "system" as const,
+            content: JSON.stringify({
+              schema: "worksheet_completion_handoff_v1",
+              instruction: "调用 select_theory_codes，并在 decisions 中为每个 clueId 提交一个 select、abstain 或 remove。工作表候选不是事实；必须依据 evidence 与完整理论定义选择或放弃。",
+              clues: worksheetHandoffClues.map((clue) => ({
+                clueId: clue.id,
+                layer: clue.layer,
+                observation: clue.observation,
+                evidence: clue.evidence,
+                certainty: clue.certainty,
+                candidates: orderedCandidateViews(clue.candidates),
+              })),
+            }),
+          }]
+        : []),
       ...clientMessages.map((message) => ({ role: message.role, content: message.content })),
     ];
 
@@ -2525,11 +3996,13 @@ export async function POST(request: Request) {
       observation: turnObservation,
       summaryRequested,
       canvas: currentCanvas,
+      workPriority: workDecision.priority,
+      allowNewCodingProbe: workDecision.allowNewCodingProbe,
     });
 
-    const maxModelRounds = summaryRequested || controlNeedsObservation || materialRoute.codingEligible
-      ? 3
-      : 1;
+    const maxModelRounds = summaryRequested
+      ? 6
+      : controlNeedsObservation || materialRoute.codingEligible ? 3 : 1;
     for (let round = 0; round < maxModelRounds; round += 1) {
       if (pendingTheoryClues.size > 0 && theorySelectionAttempts >= 2) {
         for (const pending of pendingTheoryClues.values()) {
@@ -2550,7 +4023,9 @@ export async function POST(request: Request) {
         });
         modelMessages.push({
           role: "system",
-          content: "理论选择已达到本轮上限，剩余线索由服务端保留为未确认。不要再次调用工具；用自然语言回应当前内容，必要时只保留一个澄清点。",
+          content: summaryRequested
+            ? "理论选择已达到本轮上限，剩余线索已由服务端保留为未确认。不要再选择编码；继续调用 compose_emotion_summary，并把未确认边界如实写入整理。"
+            : "理论选择已达到本轮上限，剩余线索由服务端保留为未确认。不要再次调用工具；用自然语言回应当前内容，必要时只保留一个澄清点。",
         });
         convergenceFinalized = false;
       }
@@ -2639,7 +4114,18 @@ export async function POST(request: Request) {
             detail: "模型两次没有按总结协议提交，已只复述能够验证的情景边界",
           });
           finalizeConvergence();
-          const replyMessages = summaryReplyMessages(completedSummary, effectiveSessionCommand);
+          const summaryStyle = await finalizeConsultantReply({
+            config,
+            replyMessages: summaryReplyMessages(completedSummary, effectiveSessionCommand),
+            recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+            conversationMessages: clientMessages,
+            compiledStyle,
+            enabled: false,
+            sourcePath: "summary",
+            maxQuestions: 0,
+            protectedUserText: latestUserContent,
+          });
+          const replyMessages = summaryStyle.replyMessages;
           return Response.json({
             reply: replyMessages.join("\n\n"),
             replyMessages,
@@ -2647,7 +4133,6 @@ export async function POST(request: Request) {
             traces,
             conversationState,
             clarificationQuestion,
-            preferenceSuggestion,
             summary: completedSummary,
             summaryProtocol: "psychological-formulation-v3-fallback",
             model: responseModel,
@@ -2656,7 +4141,10 @@ export async function POST(request: Request) {
             sessionComplete: effectiveSessionCommand === "finish",
             coverage: canvasCoverage(currentCanvas),
             conversationIntent,
+            speaker: "consultant",
+            styleDiagnostics: summaryStyle.diagnostics,
             convergenceReminder: false,
+            ...completionCanvasResponse(currentCanvas, effectiveSessionCommand),
             diagnostics: diagnostics("summary_fallback"),
           });
         }
@@ -2718,12 +4206,60 @@ export async function POST(request: Request) {
           });
         }
         if (shouldRemindConvergence) {
-          replyMessages = convergenceOfferMessages(mode, turnObservation, conversationState);
+          replyMessages = convergenceOfferMessages(turnObservation, conversationState);
           traces.push({
             tool: "convergence_offer",
             label: "先总结情绪，再询问是否整理",
             detail: "数据已呈现收敛趋势，但没有替用户自动结束；等待继续、整理或明确结束选择",
           });
+        }
+        const styleResult = await finalizeConsultantReply({
+          config,
+          replyMessages,
+          recentAssistantMessages: clientMessages
+            .filter((message) => message.role === "assistant")
+            .slice(-3)
+            .map((message) => message.content),
+          conversationMessages: clientMessages,
+          compiledStyle,
+          enabled: styleControlEnabled && !summaryRequested,
+          sourcePath: shouldRemindConvergence ? "closure" : "normal",
+          recentQuestionTurns: conversationState.consecutiveQuestions,
+          maxQuestions: shouldRemindConvergence || dialoguePlan.questionPolicy === "no_question" ? 0 : 1,
+          protectedUserText: latestUserContent,
+        });
+        if (styleResult.usage.totalTokens) {
+          usage.promptTokens += styleResult.usage.promptTokens;
+          usage.completionTokens += styleResult.usage.completionTokens;
+          usage.totalTokens += styleResult.usage.totalTokens;
+          modelCalls.push({ phase: "reply_regeneration", ...styleResult.usage });
+        }
+        if (styleResult.diagnostics.rewriteUsed) {
+          const rewrittenGuard = guardDialogueHard({
+            replyMessages: styleResult.replyMessages,
+            plan: dialoguePlan,
+            latestUserMessage: clientMessages.at(-1)?.content || "",
+            recentAssistantMessages: clientMessages
+              .filter((message) => message.role === "assistant")
+              .slice(-4)
+              .map((message) => message.content),
+            forbiddenRestatements: conversationState.forbiddenRestatements,
+          });
+          const rewriteBlocked = rewrittenGuard.reasons.some((reason) => reason.startsWith("blocked_"));
+          if (!rewriteBlocked && rewrittenGuard.replyMessages.length === styleResult.replyMessages.length) {
+            replyMessages = rewrittenGuard.replyMessages;
+            traces.push({
+              tool: "consultant_style_guard",
+              label: "按锁定人格调整表达",
+              detail: styleResult.diagnostics.issues.join("、"),
+            });
+          } else {
+            replyMessages = repairConsultantLanguage(replyMessages, {
+              recentQuestionTurns: conversationState.consecutiveQuestions,
+            }).messages;
+          }
+        } else {
+          replyMessages = styleResult.replyMessages;
         }
         conversationState = applyDialogueResponseToState(conversationState, dialoguePlan, replyMessages);
         const reply = replyMessages.join("\n\n");
@@ -2734,10 +4270,11 @@ export async function POST(request: Request) {
           traces,
           conversationState,
           clarificationQuestion,
-          preferenceSuggestion,
           model: responseModel,
           latencyMs: Date.now() - startedAt,
           usage,
+          speaker: "consultant",
+          styleDiagnostics: styleResult.diagnostics,
           sessionComplete: false,
           coverage: canvasCoverage(currentCanvas),
           conversationIntent,
@@ -2745,7 +4282,7 @@ export async function POST(request: Request) {
           dialoguePlan,
           validation,
           convergenceReminder: shouldRemindConvergence,
-          diagnostics: diagnostics("complete"),
+          diagnostics: { ...diagnostics("complete"), style: styleResult.diagnostics },
         });
       }
 
@@ -2757,10 +4294,23 @@ export async function POST(request: Request) {
 
       for (const toolCall of toolCalls) {
         processedToolCalls += 1;
-        const args = safeArguments(toolCall.function.arguments);
+        const parsedArguments = readToolArguments(toolCall.function.name, toolCall.function.arguments);
+        const args = parsedArguments.args;
         let result: unknown;
 
-        if (toolCall.function.name === "record_emotion_clues" && auditCalls >= 1) {
+        const recoveryAuditAllowed = summaryRequested && completionAuditRecoveryUsed && auditCalls < 2;
+        if (parsedArguments.status !== "ok") {
+          result = {
+            error: "工具参数没有形成有效结构",
+            code: parsedArguments.errorCode,
+            instruction: "只重试当前结构化工具调用一次，不要把失败解释为用户证据不足。",
+          };
+          traces.push({
+            tool: "tool_argument_guard",
+            label: "结构化参数解析失败",
+            detail: `${toolCall.function.name} · ${parsedArguments.errorCode}`,
+          });
+        } else if (toolCall.function.name === "record_emotion_clues" && auditCalls >= 1 && !recoveryAuditAllowed) {
           result = {
             error: "本轮已经完成过一次线索审计",
             instruction: "不要再次审计；处理现有候选或直接自然回复。",
@@ -2768,7 +4318,9 @@ export async function POST(request: Request) {
           traces.push({
             tool: "audit_guard",
             label: "阻止重复线索审计",
-            detail: "每条用户消息只允许一次完整对话审计",
+            detail: summaryRequested
+              ? "完成整理最多允许一次常规审计和一次空画布聚焦复核"
+              : "每条普通用户消息只允许一次线索审计",
           });
         } else if (toolCall.function.name === "record_emotion_clues") {
           auditCalls += 1;
@@ -2877,20 +4429,13 @@ export async function POST(request: Request) {
           turnObservation.formulation.evidence = turnObservation.formulation.evidence.filter(
             (evidence) => evidenceAppearsInUserMessages(evidence, clientMessages),
           );
-          const confirmsInterpretation = interpretationConfirmationTurn;
           const previousPattern = previousConversationState.centralPattern.trim();
           const currentPattern = turnObservation.formulation.centralPattern.trim();
           const sameAsPreviousPattern = Boolean(
             previousPattern && currentPattern &&
             previousPattern.replace(/[，。；、\s]/g, "") === currentPattern.replace(/[，。；、\s]/g, ""),
           );
-          if (confirmsInterpretation) {
-            // Short confirmations are progress signals. Inherit the exact hypothesis
-            // that was just offered so a sparse model observation cannot erase it.
-            turnObservation.formulation.centralPattern = confirmationTarget || previousPattern;
-            turnObservation.formulation.confirmation = "confirmed";
-            turnObservation.formulation.confidence = "high";
-          } else if (
+          if (
             previousConversationState.formulationStatus === "confirmed" &&
             !turnObservation.correction &&
             (!currentPattern || sameAsPreviousPattern) &&
@@ -2906,25 +4451,12 @@ export async function POST(request: Request) {
           ) {
             turnObservation.formulation.confirmation = "partial";
           }
-          if (interpretationConfirmationTurn && latestAssistantContent && !turnObservation.correction) {
-            turnObservation.semanticThread = resolveSemanticThread({
-              previous: conversationState.semanticThread,
-              observed: turnObservation.semanticThread,
-              relation: "agreement",
-              topic: turnObservation.semanticThread.topic || conversationState.semanticThread.topic || conversationState.focus,
-              anchor: agreementAnchor,
-              respondsTo: quotedConfirmationClaim || confirmationProposition?.text || latestAssistantContent,
-              continuationGoal: turnObservation.semanticThread.continuationGoal ||
-                conversationState.semanticThread.continuationGoal ||
-                `发展“${agreementAnchor}”在当前处境中的具体影响、联系或区别，不重复该观点本身`,
-              lastAssistantContribution: latestAssistantContent,
-            });
-          } else if (turnObservation.correction) {
+          if (turnObservation.correction) {
             turnObservation.semanticThread = resolveSemanticThread({
               previous: conversationState.semanticThread,
               observed: turnObservation.semanticThread,
               relation: "correction",
-              respondsTo: confirmationProposition?.text || latestAssistantContent,
+              respondsTo: latestAssistantContent,
               lastAssistantContribution: latestAssistantContent,
             });
           }
@@ -2947,12 +4479,22 @@ export async function POST(request: Request) {
               semanticThread: conversationState.semanticThread,
               turnId: agendaTurnId,
               intent: conversationIntent,
-              guidedMode: mode === "assessment",
+              guidedMode: true,
               conversationGoal,
               hasNewEvidence: turnObservation.situationMap.newEvidence,
+              interpretAgreement: false,
               entryCandidates: turnObservation.topicEntrances,
             }),
           };
+          workDecision = decideConsultantWork({
+            balance: config.workBalance,
+            state: conversationState,
+            worksheet: investigationWorksheet,
+            intent: conversationIntent,
+            correction: turnObservation.correction,
+            responseBurden: turnObservation.responseBurden,
+            recentQuestionTurns: conversationState.consecutiveQuestions,
+          });
           dialoguePlan = createDialoguePlan({
             intent: conversationIntent,
             latestUserMessage: latestUserContent,
@@ -2960,11 +4502,13 @@ export async function POST(request: Request) {
             observation: turnObservation,
             summaryRequested,
             canvas: currentCanvas,
+            workPriority: workDecision.priority,
+            allowNewCodingProbe: workDecision.allowNewCodingProbe,
           });
           pendingTheoryClues.clear();
 
           let ignoredOutOfScopeEvidence = 0;
-          const rawClues = Array.isArray(args.clues) ? args.clues.slice(0, 4) : [];
+          const rawClues = Array.isArray(args.clues) ? args.clues.slice(0, 12) : [];
           const additions = rawClues.flatMap((rawClue, index) => {
             if (!rawClue || typeof rawClue !== "object") return [];
             const clue = rawClue as Record<string, unknown>;
@@ -3003,7 +4547,7 @@ export async function POST(request: Request) {
             return [pending];
           });
 
-          const rawRevisions = Array.isArray(args.revisions) ? args.revisions.slice(0, 4) : [];
+          const rawRevisions = Array.isArray(args.revisions) ? args.revisions.slice(0, 8) : [];
           const revisions = rawRevisions.flatMap((rawRevision, index) => {
             if (!rawRevision || typeof rawRevision !== "object") return [];
             const revision = rawRevision as Record<string, unknown>;
@@ -3057,7 +4601,7 @@ export async function POST(request: Request) {
               const best = clue.candidates[0];
               const second = clue.candidates[1];
               const exactEnough = Boolean(
-                best && clue.certainty === "explicit" && (
+                best && clue.layer !== "6" && clue.certainty === "explicit" && (
                   best.retrievalScore >= 180 && !second
                 ),
               );
@@ -3081,7 +4625,12 @@ export async function POST(request: Request) {
                   layer: clue.layer,
                   codes: [best.code],
                   mode: "add",
-                  evidence: `证据门槛通过：${clue.evidence}`.slice(0, 160),
+                  evidence: clue.evidence,
+                  evidenceQuotes: [clue.evidence],
+                  confidence: "high",
+                  rationale: "用户原词与该理论条目的定义直接匹配，且没有相近候选竞争",
+                  status: "proposed",
+                  sourceTurnIds: [contextPacket?.turnId || requestId],
                 }], "ai");
                 autoApplied += 1;
               } else {
@@ -3135,6 +4684,22 @@ export async function POST(request: Request) {
                 : "普通轮次只允许最新用户消息产生新增或修订",
             });
           }
+          const needsCompletionAuditRecovery = Boolean(
+            summaryRequested &&
+            auditCalls === 1 &&
+            !completionAuditRecoveryUsed &&
+            allPending.length === 0 &&
+            canvasCoverage(currentCanvas) === 0,
+          );
+          if (needsCompletionAuditRecovery) {
+            completionAuditRecoveryUsed = true;
+            hasAuditedConversation = false;
+            traces.push({
+              tool: "completion_audit_recovery",
+              label: "空画布触发一次聚焦复核",
+              detail: "第一次完整历史审计没有提取线索；重新对照用户原话，但仍允许证据不足时留空",
+            });
+          }
           result = {
             ontologyVersion,
             principles: ontologyPrinciples,
@@ -3144,7 +4709,7 @@ export async function POST(request: Request) {
               scope: fullHistoryAudit ? "full_history" : "latest_user_turn",
               ignoredOutOfScopeEvidence,
             },
-            dialoguePlan,
+            dialoguePlan: dialoguePlanModelView(dialoguePlan, turnObservation),
             dialogueInstructions: dialoguePlanPrompt(dialoguePlan, turnObservation),
             clues: allPending.map((clue) => ({
               clueId: clue.id,
@@ -3158,7 +4723,9 @@ export async function POST(request: Request) {
               layerRule: layerTheoryRules[clue.layer],
               candidates: orderedCandidateViews(clue.candidates),
             })),
-            instruction: pendingTheoryClues.size > 0
+            instruction: needsCompletionAuditRecovery
+              ? "第一次审计没有形成线索且当前画布为空。下一步会再做一次聚焦复核；不要提前总结。"
+              : pendingTheoryClues.size > 0
               ? "逐个 clueId 对照候选的 definition、boundary 与 layerRule，然后调用 select_theory_codes。所有 clueId 都必须 selection、removal 或 abstention 三选一。"
               : allPending.length
                 ? "服务端已按普通轮次预算完成证据门槛；不再追加理论选择调用，直接围绕用户当前内容自然回应。"
@@ -3204,7 +4771,13 @@ export async function POST(request: Request) {
           const abstained: Array<Record<string, unknown>> = [];
           const rejected: Array<Record<string, unknown>> = [];
 
-          const rawSelections = Array.isArray(args.selections) ? args.selections.slice(0, 8) : [];
+          const rawDecisions = Array.isArray(args.decisions)
+            ? args.decisions.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+            : [];
+          const rawSelections = [
+            ...(Array.isArray(args.selections) ? args.selections : []),
+            ...rawDecisions.filter((item) => item.decision === "select"),
+          ].slice(0, 24);
           for (const rawSelection of rawSelections) {
             if (!rawSelection || typeof rawSelection !== "object") continue;
             const selection = rawSelection as Record<string, unknown>;
@@ -3217,6 +4790,15 @@ export async function POST(request: Request) {
             const candidate = pending?.candidates.find((item) => item.code === code);
             if (!pending || !candidate || !rationale || handled.has(clueId)) {
               rejected.push({ clueId, code, reason: "线索、候选或理论对照理由无效" });
+              continue;
+            }
+            if (userRejectedCanvasCodes.has(`${pending.layer}:${candidate.code}`)) {
+              handled.add(clueId);
+              rejected.push({
+                clueId,
+                code,
+                reason: "用户已在当前画布中撤回该编码；没有用户重新加入前不自动写回",
+              });
               continue;
             }
             if (
@@ -3245,15 +4827,39 @@ export async function POST(request: Request) {
                 (item) => item.code !== candidate.parentCode,
               );
             }
-            const confidence = selection.confidence === "high" ? "high" : "medium";
-            const evidencePrefix = confidence === "medium" || pending.certainty === "tentative"
-              ? "待确认（理论匹配）"
-              : pending.kind === "revision" ? "理论修正" : "理论匹配";
+            const confidence: CanvasItemConfidence = selection.confidence === "high" ? "high" : "medium";
+            const submittedRelation = selection.relation;
+            const relation: CanvasItemRelation = pending.layer === "6" && (
+              submittedRelation === "opposed" || submittedRelation === "considered" ||
+              submittedRelation === "inhibited"
+            ) ? submittedRelation : "enacted";
+            const relationEvidence = typeof selection.relationEvidence === "string"
+              ? selection.relationEvidence.trim().slice(0, 500)
+              : "";
+            if (
+              relation !== "enacted" && (
+                !relationEvidence ||
+                !normalizeEvidenceText(pending.evidence).includes(normalizeEvidenceText(relationEvidence))
+              )
+            ) {
+              rejected.push({
+                clueId,
+                code,
+                reason: "非正向行动关系缺少可在用户原话中定位的关系证据",
+              });
+              continue;
+            }
             const change: CanvasChange = {
               layer: pending.layer,
               codes: [candidate.code],
               mode: "add",
-              evidence: `${evidencePrefix}：${pending.evidence}｜${rationale}`.slice(0, 160),
+              evidence: relationEvidence || pending.evidence,
+              relation,
+              evidenceQuotes: [relationEvidence || pending.evidence],
+              confidence,
+              rationale,
+              status: "proposed",
+              sourceTurnIds: [contextPacket?.turnId || requestId],
             };
             currentCanvas = applyCanvasChanges(currentCanvas, [change], "ai");
             handled.add(clueId);
@@ -3265,13 +4871,19 @@ export async function POST(request: Request) {
               definition: candidate.definition,
               boundary: candidate.boundary,
               confidence,
+              relation,
               rationale,
               evidence: pending.evidence,
               replacedCodes: pending.removeCodes,
             });
           }
 
-          const rawRemovals = Array.isArray(args.removals) ? args.removals.slice(0, 6) : [];
+          const rawRemovals = [
+            ...(Array.isArray(args.removals) ? args.removals : []),
+            ...rawDecisions
+              .filter((item) => item.decision === "remove")
+              .map((item) => ({ clueId: item.clueId, rationale: item.rationale })),
+          ].slice(0, 12);
           for (const rawRemoval of rawRemovals) {
             if (!rawRemoval || typeof rawRemoval !== "object") continue;
             const removal = rawRemoval as Record<string, unknown>;
@@ -3297,7 +4909,17 @@ export async function POST(request: Request) {
             });
           }
 
-          const rawAbstentions = Array.isArray(args.abstentions) ? args.abstentions.slice(0, 8) : [];
+          const rawAbstentions = [
+            ...(Array.isArray(args.abstentions) ? args.abstentions : []),
+            ...rawDecisions
+              .filter((item) => item.decision === "abstain")
+              .map((item) => ({
+                clueId: item.clueId,
+                competingCodes: [],
+                reason: item.rationale,
+                clarificationQuestion: "",
+              })),
+          ].slice(0, 24);
           for (const rawAbstention of rawAbstentions) {
             if (!rawAbstention || typeof rawAbstention !== "object") continue;
             const abstention = rawAbstention as Record<string, unknown>;
@@ -3376,7 +4998,7 @@ export async function POST(request: Request) {
             rejected,
             remainingClueIds: [...pendingTheoryClues.keys()],
             currentCanvas: readableCanvas(currentCanvas),
-            dialoguePlan,
+            dialoguePlan: dialoguePlanModelView(dialoguePlan, turnObservation),
             dialogueInstructions: dialoguePlanPrompt(dialoguePlan, turnObservation),
             instruction: pendingTheoryClues.size
               ? "仍有线索未处理，请再次调用 select_theory_codes，不能直接回复。"
@@ -3451,8 +5073,9 @@ export async function POST(request: Request) {
                 result = {
                   error: "情景复述未通过固定规则",
                   validationErrors: narrative.hardErrors,
+                  allowedRelatedCodes: canvasRelatedCodesByNarrativeDomain(currentCanvas),
                   instruction:
-                    "只重写一次：逐句使用真实用户原话和当前编码；删除未经确认的事实、因果、诊断、建议和后台术语。段落顺序、保留措辞和漏用编码由服务端处理，不必为此重写。",
+                    "只重写一次：逐句使用真实用户原话；relatedCodes 只能从 allowedRelatedCodes 对应 domain 中选取，可以为空。删除未经确认的事实、因果、诊断、建议和后台术语。段落顺序、保留措辞和漏用编码由服务端处理，不必为此重写。",
                 };
               }
             } else {
@@ -3475,20 +5098,6 @@ export async function POST(request: Request) {
               };
             }
           }
-        } else if (toolCall.function.name === "propose_user_preference") {
-          const instruction =
-            typeof args.instruction === "string" ? args.instruction.trim().slice(0, 180) : "";
-          preferenceSuggestion = instruction || null;
-          traces.push({
-            tool: toolCall.function.name,
-            label: "发现交流偏好",
-            detail: instruction || "没有形成有效偏好",
-          });
-          result = {
-            proposed: Boolean(instruction),
-            instruction,
-            status: "等待用户在界面中确认，尚未保存",
-          };
         } else {
           result = { error: "未知工具" };
         }
@@ -3499,10 +5108,34 @@ export async function POST(request: Request) {
           content: JSON.stringify(result),
         });
 
+        if (
+          toolCall.function.name === "record_emotion_clues" &&
+          completionAuditRecoveryUsed &&
+          auditCalls === 1 &&
+          !hasAuditedConversation
+        ) {
+          const excerpts = completionAuditEvidenceExcerpts(evidenceMessages);
+          modelMessages.push({
+            role: "system",
+            content: `第一次完整历史审计返回了零条线索，当前画布也为空。请做且只做一次聚焦复核：重新阅读下列用户原话，寻找其中已经明确说出的整体状态、身体或行为信号、情绪、意义、需要与回应行动。一个片段可以支持多个层，但每条 evidence 都要能在原话中逐字核对；不要把页面操作指令、你的既往回复或合理推测当成证据，也不要为了增加层数勉强落码。确实没有可编码内容时仍可返回空数组。\n\n用户原话摘录：\n${excerpts || "（没有找到可用于复核的实质性用户片段）"}`,
+          });
+        }
+
         finalizeConvergence();
 
         if (completedSummary) {
-          const replyMessages = summaryReplyMessages(completedSummary, effectiveSessionCommand);
+          const summaryStyle = await finalizeConsultantReply({
+            config,
+            replyMessages: summaryReplyMessages(completedSummary, effectiveSessionCommand),
+            recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+            conversationMessages: clientMessages,
+            compiledStyle,
+            enabled: false,
+            sourcePath: "summary",
+            maxQuestions: 0,
+            protectedUserText: latestUserContent,
+          });
+          const replyMessages = summaryStyle.replyMessages;
           return Response.json({
             reply: replyMessages.join("\n\n"),
             replyMessages,
@@ -3510,7 +5143,6 @@ export async function POST(request: Request) {
             traces,
             conversationState,
             clarificationQuestion,
-            preferenceSuggestion,
             summary: completedSummary,
             summaryProtocol: fallbackUsed
               ? "psychological-formulation-v3-fallback"
@@ -3521,7 +5153,10 @@ export async function POST(request: Request) {
             sessionComplete: effectiveSessionCommand === "finish",
             coverage: canvasCoverage(currentCanvas),
             conversationIntent,
+            speaker: "consultant",
+            styleDiagnostics: summaryStyle.diagnostics,
             convergenceReminder: false,
+            ...completionCanvasResponse(currentCanvas, effectiveSessionCommand),
             diagnostics: diagnostics(fallbackUsed ? "summary_fallback" : "summary_complete"),
           });
         }
@@ -3543,7 +5178,7 @@ export async function POST(request: Request) {
       summaryAttempts,
       pendingTheoryClues: pendingTheoryClues.size,
     }));
-    const safeReplyMessages = summaryRequested
+    const rawSafeReplyMessages = summaryRequested
       ? [
           "本轮还没有形成一份足够可靠的完整描述，所以我先不强行补出结论。",
           "已经确认的对话和编码都会保留，之后仍然可以继续修正。",
@@ -3552,6 +5187,19 @@ export async function POST(request: Request) {
           "后台处理已经安全停下，这一轮没有强行写入新的判断。",
           "现有对话和编码都已保留，你可以从刚才愿意说的地方继续。",
         ];
+    const fallbackStyle = await finalizeConsultantReply({
+      config,
+      replyMessages: rawSafeReplyMessages,
+      recentAssistantMessages: clientMessages.filter((item) => item.role === "assistant").slice(-3).map((item) => item.content),
+      conversationMessages: clientMessages,
+      compiledStyle,
+      enabled: styleControlEnabled && !summaryRequested,
+      sourcePath: "fallback",
+      recentQuestionTurns: conversationState.consecutiveQuestions,
+      maxQuestions: 0,
+      protectedUserText: latestUserContent,
+    });
+    const safeReplyMessages = fallbackStyle.replyMessages;
     return Response.json({
       reply: safeReplyMessages.join("\n\n"),
       replyMessages: safeReplyMessages,
@@ -3559,33 +5207,44 @@ export async function POST(request: Request) {
       traces,
       conversationState,
       clarificationQuestion,
-      preferenceSuggestion,
       model: responseModel,
       latencyMs: Date.now() - startedAt,
       usage,
       sessionComplete: effectiveSessionCommand === "finish",
       coverage: canvasCoverage(currentCanvas),
       conversationIntent,
+      speaker: "consultant",
+      styleDiagnostics: fallbackStyle.diagnostics,
       convergenceReminder: false,
+      ...(summaryRequested ? completionCanvasResponse(currentCanvas, effectiveSessionCommand) : {}),
       errorCode: "tool_loop_prevented",
       diagnostics: diagnostics("tool_loop_prevented"),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "未知错误";
-    const apiUnavailable = /DeepSeek|fetch|timeout|超时|API 返回/i.test(message);
+    const code = error instanceof ConsultantCallError
+      ? error.code
+      : /DeepSeek|fetch|timeout|超时|API 返回/i.test(message)
+        ? "model_api_unavailable"
+        : "server_error";
+    const publicMessage = code === "model_output_invalid"
+      ? "这次回复没有完整生成，请重试。当前对话和已有记录仍会保留。"
+      : code === "model_api_unavailable"
+        ? "咨询师服务暂时没有返回有效内容，请稍后重试。"
+        : "这次处理没有完成，请重试。";
     console.error(JSON.stringify({
       requestId,
-      event: apiUnavailable ? "model_api_unavailable" : "server_error",
+      event: code,
       message,
     }));
     return Response.json({
-      code: apiUnavailable ? "model_api_unavailable" : "server_error",
-      error: message,
+      code,
+      error: publicMessage,
       diagnostics: {
         requestId,
         phase: "failed",
         recoverable: true,
       },
-    }, { status: apiUnavailable ? 503 : 500 });
+    }, { status: code === "model_output_invalid" ? 502 : code === "model_api_unavailable" ? 503 : 500 });
   }
 }

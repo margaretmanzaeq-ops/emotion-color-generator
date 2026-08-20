@@ -26,54 +26,73 @@ export async function generateMetadata(): Promise<Metadata> {
 const pipeline = [
   {
     index: "01",
-    role: "运行时",
-    title: "统一接收与记账",
-    items: ["按 conversationId 隔离", "构建单对话上下文", "写入 pending 调试记录", "生成稳定 turnId"],
-    output: "Runtime Turn",
+    role: "Runtime Harness",
+    title: "统一接收、隔离与记账",
+    items: ["conversationId 隔离", "上下文预算与检查点", "turnId 幂等", "失败恢复与有限循环"],
+    output: "Turn Envelope + Trace",
   },
   {
     index: "02",
-    role: "前置门",
-    title: "安全与材料分流",
-    items: ["同步预检即时危险", "区分情绪、关系与事务", "角色内容独立处理", "决定是否允许编码"],
-    output: "Route + Safety State",
+    role: "Deterministic Gates",
+    title: "安全、职能与证据门",
+    items: ["同步预检即时危险", "咨询师职能边界", "情绪、关系与事务分流", "暂停、拒绝和结束语义"],
+    output: "Route + Boundary Decision",
   },
   {
     index: "03",
-    role: "咨询师",
-    title: "自主对话与证据编码",
-    items: ["确认体验但不站队", "组合观察、观点和推进", "仅使用用户当前证据", "按轮次预算调用工具"],
-    output: "Consultant Response",
+    role: "Autonomous Consultant",
+    title: "唯一面向用户的自主咨询师",
+    items: ["确认体验但不站队", "自主组合观察、观点和推进", "六层理论作为稳定技能", "信息足够时请求画布整理"],
+    output: "Consultant Response + Canvas Handoff",
   },
   {
     index: "04",
-    role: "响应层",
-    title: "先显示并保存",
-    items: ["默认一至三个短段落", "保存消息与状态", "完成咨询师日志", "不等待后台督查"],
-    output: "Visible Reply",
+    role: "Worksheet Agent",
+    title: "调查工作表每轮更新",
+    items: ["只保存结构化证据", "不生成建议与用户话术", "共享同版六层手册", "咨询师按既定频率读取"],
+    output: "Investigation Worksheet",
   },
   {
     index: "05",
-    role: "调度层",
-    title: "督查频率判断",
-    items: ["默认每轮一次", "支持 1–20 轮间隔", "阶段与最终总结强制审阅", "失败轮次不计数"],
-    output: "Schedule Decision",
+    role: "Completion Toolchain",
+    title: "整理与画布交接",
+    items: ["record_emotion_clues", "search_emotion_codebook", "select_theory_codes", "compose_emotion_summary"],
+    output: "Evidence-bound Canvas",
   },
   {
     index: "06",
-    role: "督查",
-    title: "后台审阅实际交流",
-    items: ["维护语义线程与多话题议程", "检查目标偏离与关系共谋", "检查安全遗漏和编码越界", "给出下一轮可选建议"],
-    output: "Supervision Checkpoint",
+    role: "Independent Supervisor",
+    title: "独立反思、边界与安全兜底",
+    items: ["含混边界同轮请示", "已发生交流事后反思", "白名单约束只对紧接下一轮有效", "即时现实危险公开接管"],
+    output: "Supervisor Decision",
   },
   {
     index: "07",
-    role: "检查点",
-    title: "只在下一轮生效",
-    items: ["按对话和轮次单调合并", "迟到旧结果标记 stale", "同步同一条调试记录", "不撤回已发送回复"],
-    output: "Next-turn Brief",
+    role: "Observability",
+    title: "可观测账本与检查点",
+    items: ["IndexedDB 调试日志", "工具调用轨迹", "质量诊断", "迟到 checkpoint 标记 stale"],
+    output: "Debug Ledger + Metrics",
   },
 ];
+
+const harnessContracts = [
+  ["输入信封", "conversationId、turnId、上下文版本、锁定人格和当前用户消息"],
+  ["状态所有权", "浏览器工作区拥有消息、画布与检查点；Agent 只返回版本化更新"],
+  ["工具权限", "普通咨询师只用对话工具；完整编码工具链仅在整理或交接时开放"],
+  ["调用预算", "普通轮保持有限模型调用；工具、重写与恢复均有单轮上限"],
+  ["证据校验", "编码与总结必须能回到当前 conversationId 内的用户原话"],
+  ["检查点时效", "异步督察只约束紧接且未开始的一轮；迟到结果丢弃为 stale"],
+  ["安全接管", "明确即时现实危险公开切换安全督察，结束后不自动恢复咨询师"],
+  ["可观测 Trace", "阶段、工具、用量、错误和降级写入 IndexedDB，不回流模型上下文"],
+] as const;
+
+const toolPaths = [
+  ["咨询师普通轮", "request_emotion_canvas / canvas inquiry", "咨询师自主选择；不把工作表空白变成议程"],
+  ["画布整理", "record_emotion_clues → search_emotion_codebook → select_theory_codes → compose_emotion_summary", "只读候选检索，写入前经过证据白名单"],
+  ["调查工作表", "/api/worksheet evidence_upsert", "每轮更新；只输出数据表"],
+  ["独立督察", "request_supervision_consult / scheduled review", "含混边界同步；三轮或风险事件事后审阅"],
+  ["确定性服务", "安全预检、材料路由、上下文预算、stale 丢弃", "不调用模型也可执行"],
+] as const;
 
 const moves = Object.entries(dialogueKnowledge.moves);
 
@@ -95,11 +114,21 @@ export default function ArchitecturePage() {
 
       <ArchitectureWorkbench />
 
+      <section className="architectureBand harnessContractBand">
+        <div className="architectureSectionTitle"><span>Harness Contract</span><h2>运行时合同</h2><p>把状态、权限、预算和失败语义放在 Agent 外部，使自主咨询师可以自由组织对话，同时不能越过产品边界。</p></div>
+        <div className="harnessContractGrid">{harnessContracts.map(([title, detail]) => <article key={title}><strong>{title}</strong><p>{detail}</p></article>)}</div>
+      </section>
+
+      <section className="architectureBand currentToolPaths">
+        <div className="architectureSectionTitle"><span>Active Tools</span><h2>当前实际调用路径</h2><p>只展示当前源码中能运行的工具和确定性服务；不再陈列失效偏好工具或空数据库能力。</p></div>
+        <div className="toolPathTable">{toolPaths.map(([owner, tools, boundary]) => <article key={owner}><strong>{owner}</strong><code>{tools}</code><p>{boundary}</p></article>)}</div>
+      </section>
+
       <section className="architectureBand architectureOverview">
         <div className="architectureSectionTitle">
           <span>System Flow</span>
           <h2>从用户原话到下一轮回应</h2>
-          <p>运行时先做同步安全与材料分流；咨询师再依据当前单对话上下文自主回应，用户先看到结果，督查随后在后台审阅已发生的交流，检查点只影响下一轮。</p>
+          <p>运行时先做同步安全与职能分流；咨询师按单对话锁定人格和内化六层理论自主回应。工作表独立记录，整理工具链按需运行；边界含混时同轮请示，普通质量事后反思。</p>
         </div>
         <div className="pipeline" aria-label="对话系统主流程">
           {pipeline.map((node, index) => (
@@ -130,7 +159,7 @@ export default function ArchitecturePage() {
         <div className="architectureSectionTitle">
           <span>Turn Simulation</span>
           <h2>“是的”之后如何继续</h2>
-          <p>“是的”仍由咨询师结合上文自然理解；它可以承接、补充观点并继续推进，不触发专用模板或机械收尾。</p>
+          <p>“是的”只作为正常用户消息进入相邻对话；路由器不预设它确认了什么，也不据此关闭焦点、切换议程或要求推进。</p>
         </div>
         <div className="simulationGrid">
           <article className="simulationUser">
@@ -141,16 +170,16 @@ export default function ArchitecturePage() {
             <span>单对话上下文</span>
             <dl>
               <div><dt>当前话题</dt><dd>反复检查与掌控感</dd></div>
-              <div><dt>用户关系</dt><dd>赞同上一条具体观察</dd></div>
+              <div><dt>用户关系</dt><dd>由咨询师结合相邻对话理解</dd></div>
               <div><dt>新增事实</dt><dd>无</dd></div>
-              <div><dt>开放线索</dt><dd>检查带来的实际代价</dd></div>
+              <div><dt>开放线索</dt><dd>不由肯定词自动建立</dd></div>
               <div><dt>结束请求</dt><dd>无</dd></div>
             </dl>
           </article>
           <article>
             <span>自主咨询师</span>
-            <strong>承接赞同，同时带来新的观察</strong>
-            <p>可在一轮中组合具体共情、观点和自然问题，不必被压缩成一个固定动作。</p>
+            <strong>结合既有上下文自主续接</strong>
+            <p>低信息回复不建立新的事实任务；咨询师可以停留、连接、澄清或自然提问，不被压缩成固定动作。</p>
           </article>
           <article>
             <span>即时硬护栏</span>
@@ -165,7 +194,7 @@ export default function ArchitecturePage() {
           <article className="simulationOutcome">
             <span>后台督查</span>
             <strong>审阅主动性，但不改写本轮</strong>
-            <p>若连续赞同后咨询师仍只复述，督查把停滞和可选方向写入下一轮检查点。</p>
+            <p>若连续赞同后咨询师仍只复述，督查把停滞记录为质量问题，供绩效与人工复核使用。</p>
           </article>
         </div>
       </section>

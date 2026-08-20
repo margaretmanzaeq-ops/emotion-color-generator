@@ -64,14 +64,16 @@ const normalLimits = {
   recentCharacters: 12_000,
   recentMessages: 12,
   archivedUserEvidence: 8,
+  archivedEvidenceCharacters: 7_200,
   summaryCharacters: 3_000,
 };
 
 const fullHistoryLimits = {
   recentCharacters: 24_000,
   recentMessages: 24,
-  archivedUserEvidence: 12,
-  summaryCharacters: 6_000,
+  archivedUserEvidence: 120,
+  archivedEvidenceCharacters: 30_000,
+  summaryCharacters: 12_000,
 };
 
 export const contextTokenBudgets = {
@@ -146,14 +148,20 @@ function representativeIndexes(length: number, limit: number) {
 function buildArchivedContext(
   messages: ConversationContextMessage[],
   evidenceLimit: number,
+  evidenceCharacterLimit: number,
   summaryCharacterLimit: number,
 ) {
   const userMessages = messages.filter((message) => message.role === "user");
-  const selectedUserIndexes = representativeIndexes(userMessages.length, evidenceLimit);
-  const archivedUserEvidence = selectedUserIndexes.map((index) => ({
-    turnId: `archived-user-${index + 1}`,
-    content: compactText(userMessages[index]?.content, 900),
-  })).filter((item) => Boolean(item.content));
+  const archivedUserEvidence: ArchivedUserEvidence[] = [];
+  let remainingEvidenceCharacters = evidenceCharacterLimit;
+  for (let index = userMessages.length - 1; index >= 0; index -= 1) {
+    if (archivedUserEvidence.length >= evidenceLimit || remainingEvidenceCharacters <= 0) break;
+    const content = compactText(userMessages[index]?.content, Math.min(900, remainingEvidenceCharacters));
+    if (!content) continue;
+    archivedUserEvidence.push({ turnId: `archived-user-${index + 1}`, content });
+    remainingEvidenceCharacters -= content.length;
+  }
+  archivedUserEvidence.reverse();
 
   const selectedMessageIndexes = representativeIndexes(messages.length, Math.min(20, evidenceLimit));
   const lines = selectedMessageIndexes.map((index) => {
@@ -182,6 +190,7 @@ export function buildConversationContextPacket(input: BuildContextInput): Conver
   const archived = buildArchivedContext(
     archivedMessages,
     limits.archivedUserEvidence,
+    limits.archivedEvidenceCharacters,
     limits.summaryCharacters,
   );
 
@@ -221,7 +230,7 @@ export function sanitizeConversationContextPacket(value: unknown): ConversationC
           turnId: compactText(evidence.turnId, 120) || `archived-user-${index + 1}`,
           content,
         }];
-      }).slice(0, 30)
+      }).slice(0, 120)
     : [];
 
   const packet = {
@@ -285,11 +294,26 @@ export function contextPrelude(packet: ConversationContextPacket | null) {
   if (!packet) return "";
   const thread = packet.semanticThread;
   const threadPrelude = thread.topic || thread.anchor || thread.openLoop
-    ? `当前语义线程：主题=${thread.topic || "未命名"}；锚点=${thread.anchor || "无"}；用户本轮承接=${thread.respondsTo || "无"}；关系=${thread.relation}；开放线索=${thread.openLoop || "无"}；推进目标=${thread.continuationGoal || "无"}。`
+    ? JSON.stringify({
+        schema: "semantic_context_v2",
+        topic: thread.topic || "",
+        anchor: thread.anchor || "",
+        respondsTo: thread.respondsTo || "",
+        relation: thread.relation,
+        openLoop: thread.openLoop || "",
+        continuationGoal: thread.continuationGoal || "",
+        instruction: "语义线程只用于保持连续性；它不要求新增问题，也不替代用户本轮内容。",
+      })
     : "";
   return [
-    `单对话上下文检查点：conversationId=${packet.conversationId}，contextVersion=${packet.contextVersion}。`,
-    `上下文预算：约 ${packet.estimatedTokens ?? estimateContextTokens(packet)} tokens；已压缩 ${packet.compactedMessageCount} 条消息。调试日志不属于上下文。`,
+    JSON.stringify({
+      schema: "conversation_context_checkpoint_v2",
+      conversationId: packet.conversationId,
+      contextVersion: packet.contextVersion,
+      estimatedTokens: packet.estimatedTokens ?? estimateContextTokens(packet),
+      compactedMessageCount: packet.compactedMessageCount,
+      instruction: "上下文只用于恢复事实和连续性；调试日志不属于上下文。",
+    }),
     threadPrelude,
     packet.compactedSummary,
   ].filter(Boolean).join("\n");

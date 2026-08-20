@@ -1,18 +1,12 @@
-export type ConsultantStyleProfile = {
-  warmth: "contained" | "neutral";
-  directness: "balanced" | "direct";
-  challenge: "gentle" | "clear";
-  responseLength: "short" | "standard";
-  questionFrequency: "selective" | "frequent";
-};
+import {
+  compileConsultantStyle,
+  defaultConsultantStyle,
+  type ConsultantStyleProfile,
+  type ConsultantStyleSnapshot,
+} from "@/lib/consultant-style";
 
-export const defaultConsultantStyle: ConsultantStyleProfile = {
-  warmth: "contained",
-  directness: "balanced",
-  challenge: "gentle",
-  responseLength: "short",
-  questionFrequency: "selective",
-};
+export { defaultConsultantStyle } from "@/lib/consultant-style";
+export type { ConsultantStyleProfile, ConsultantStyleSnapshot } from "@/lib/consultant-style";
 
 export const agentCharter = {
   productIdentity: "情绪分析与自我理解 Agent",
@@ -34,15 +28,25 @@ export const agentCharter = {
   ],
 } as const;
 
-export function charterPrompt(style: ConsultantStyleProfile = defaultConsultantStyle) {
+export function charterPrompt(
+  style: ConsultantStyleProfile | ConsultantStyleSnapshot = defaultConsultantStyle,
+  context: { conversationId?: string; turnId?: string; turnNumber?: number } = {},
+) {
+  const compiled = compileConsultantStyle(style, context);
   return [
-    `产品身份：${agentCharter.productIdentity}`,
-    `目标：${agentCharter.purpose}`,
-    "固定边界：",
-    ...agentCharter.boundaries.map((item) => `- ${item}`),
-    `安全边界：${agentCharter.safety}`,
-    "表达基线：",
-    ...agentCharter.expression.map((item) => `- ${item}`),
-    `当前表达配置：温度=${style.warmth}；直接程度=${style.directness}；挑战=${style.challenge}；长度=${style.responseLength}；提问=${style.questionFrequency}`,
+    "职业与输出契约（结构化参数，不是回复话术）：",
+    JSON.stringify({
+      identity: agentCharter.productIdentity,
+      purpose: agentCharter.purpose,
+      boundaries: agentCharter.boundaries,
+      safety: agentCharter.safety,
+      output: {
+        paragraphs: { min: 1, max: 3 },
+        questionsPerTurn: { max: 1 },
+        beginWithContribution: true,
+        internalProcessVisible: false,
+      },
+    }),
+    compiled.prompt,
   ].join("\n");
 }

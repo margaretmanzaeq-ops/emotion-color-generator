@@ -1,4 +1,9 @@
-import emotionOntology from "@/app/emotion-ontology.json";
+import {
+  emotionTheoryEntryByCode,
+  emotionTheoryManual,
+  type TheoryEntry,
+  type TheoryLayerRule,
+} from "@/lib/emotion-theory";
 import { createSafetyState, sanitizeSafetyState, type SafetyState } from "@/lib/safety-state";
 import {
   createRelationalProcessState,
@@ -6,42 +11,45 @@ import {
   type RelationalProcessState,
 } from "@/lib/relationship-process";
 import type { TurnMaterialRoute } from "@/lib/material-routing";
+import type { ConsultantStyleSnapshot } from "@/lib/consultant-style";
 
 export const layerIds = ["1", "2", "3", "4", "5", "6"] as const;
 export type LayerId = (typeof layerIds)[number];
 
-export type ColorEntry = {
-  code: string;
-  label: string;
-  layer: string;
-  groupCode: string;
-  parentCode: string | null;
-  coreMeaning: string;
-  boundary: string;
-  definition: string;
-  hex: string;
-  metaphor: string;
-  source: string;
-  references: string[];
-};
+export type ColorEntry = TheoryEntry;
 
 export type TheoryCandidate = ColorEntry & {
   retrievalScore: number;
 };
 
-export type LayerTheoryRule = {
-  label: string;
-  question: string;
-  inclusion: string;
-  exclusion: string;
-  selectionRule: string;
-  references: string[];
-};
+export type LayerTheoryRule = TheoryLayerRule;
+
+export const canvasItemRelations = ["enacted", "opposed", "considered", "inhibited"] as const;
+export type CanvasItemRelation = (typeof canvasItemRelations)[number];
+
+export const canvasItemStatuses = [
+  "proposed",
+  "user_confirmed",
+  "user_corrected",
+  "user_rejected",
+] as const;
+export type CanvasItemStatus = (typeof canvasItemStatuses)[number];
+
+export type CanvasItemConfidence = "high" | "medium" | "unassessed";
 
 export type CanvasItem = {
+  id: string;
   code: string;
   evidence?: string;
   source?: "ai" | "user";
+  relation: CanvasItemRelation;
+  evidenceQuotes: string[];
+  confidence: CanvasItemConfidence;
+  rationale: string;
+  status: CanvasItemStatus;
+  sourceTurnIds: string[];
+  userNote?: string;
+  updatedAt?: string;
 };
 
 export type EmotionCanvas = Record<LayerId, CanvasItem[]>;
@@ -51,13 +59,18 @@ export type CanvasChange = {
   codes: string[];
   mode: "add" | "replace";
   evidence?: string;
+  relation?: CanvasItemRelation;
+  evidenceQuotes?: string[];
+  confidence?: CanvasItemConfidence;
+  rationale?: string;
+  status?: CanvasItemStatus;
+  sourceTurnIds?: string[];
 };
 
 export type UserPreferences = {
-  tone: "温和" | "直接" | "平衡";
   focus: "倾听" | "梳理" | "行动";
   customInstruction: string;
-  remember: boolean;
+  style: ConsultantStyleSnapshot;
 };
 
 export const conversationStageIds = [
@@ -615,7 +628,7 @@ export function sanitizeConversationState(
 
 function sanitizeMaterialRoute(value: unknown, fallback: TurnMaterialRoute | null): TurnMaterialRoute | null {
   const raw = value && typeof value === "object" ? value as Partial<TurnMaterialRoute> : {};
-  const kinds = new Set(["emotion", "relationship", "practical", "product_meta", "system_error", "roleplay", "safety"]);
+  const kinds = new Set(["emotion", "relationship", "practical", "product_meta", "system_error", "safety"]);
   const primary = typeof raw.primary === "string" && kinds.has(raw.primary) ? raw.primary as TurnMaterialRoute["primary"] : null;
   if (!primary) return fallback;
   return {
@@ -650,15 +663,47 @@ export const layerShortLabels: Record<LayerId, string> = {
   "6": "行动",
 };
 
-export const ontologyVersion = emotionOntology.version;
-export const ontologyPrinciples = emotionOntology.principles;
-export const theoryReferences = emotionOntology.references as Record<string, string>;
-export const layerTheoryRules = emotionOntology.layerRules as Record<LayerId, LayerTheoryRule>;
-export const entries = emotionOntology.entries as ColorEntry[];
-export const entryByCode = new Map(entries.map((entry) => [entry.code, entry]));
+export const ontologyVersion = emotionTheoryManual.version;
+export const ontologyPrinciples = emotionTheoryManual.principles;
+export const theoryReferences = emotionTheoryManual.references;
+export const layerTheoryRules = emotionTheoryManual.layerRules as Record<LayerId, LayerTheoryRule>;
+export const entries = emotionTheoryManual.entries as ColorEntry[];
+export const entryByCode = emotionTheoryEntryByCode;
 
 export function createEmptyCanvas(): EmotionCanvas {
   return { "1": [], "2": [], "3": [], "4": [], "5": [], "6": [] };
+}
+
+function compactCanvasText(value: unknown, limit: number) {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, limit) : "";
+}
+
+function canvasStringList(value: unknown, limit: number, itemLimit: number) {
+  return Array.isArray(value)
+    ? [...new Set(value
+        .map((item) => compactCanvasText(item, limit))
+        .filter(Boolean))]
+        .slice(0, itemLimit)
+    : [];
+}
+
+function legacyCanvasEvidence(evidence: string) {
+  const withoutPrefix = evidence.replace(/^(?:待确认（理论匹配）|理论修正|理论匹配)[:：]\s*/, "");
+  const [quote, ...rationale] = withoutPrefix.split("｜");
+  return {
+    quote: quote.trim(),
+    rationale: rationale.join("｜").trim(),
+  };
+}
+
+function legacyCanvasRelation(layer: LayerId, evidence: string): CanvasItemRelation {
+  if (layer !== "6") return "enacted";
+  if (/(?:反向证据|反向发生|实际回应).{0,80}(?:相反|而非|不是)|(?:相反|而非).{0,40}(?:该行动|此行动|编码)/.test(evidence)) {
+    return "opposed";
+  }
+  if (/(?:考虑过|想过).{0,30}(?:没做|未行动|没有行动)/.test(evidence)) return "considered";
+  if (/(?:想要|打算|准备).{0,50}(?:受阻|被阻止|没能|无法实施)/.test(evidence)) return "inhibited";
+  return "enacted";
 }
 
 export function layerOfCode(code: string): LayerId | null {
@@ -686,10 +731,33 @@ export function sanitizeCanvas(value: unknown): EmotionCanvas {
         continue;
       }
       seen.add(item.code);
+      const evidence = compactCanvasText(item.evidence, 480);
+      const legacy = legacyCanvasEvidence(evidence);
+      const relation = canvasItemRelations.includes(item.relation as CanvasItemRelation)
+        ? item.relation as CanvasItemRelation
+        : legacyCanvasRelation(layer, evidence);
+      const source = item.source === "user" ? "user" : "ai";
+      const confidence: CanvasItemConfidence = item.confidence === "high" || item.confidence === "medium"
+        ? item.confidence
+        : source === "user" ? "unassessed" : evidence.startsWith("待确认") ? "medium" : "high";
+      const status: CanvasItemStatus = canvasItemStatuses.includes(item.status as CanvasItemStatus)
+        ? item.status as CanvasItemStatus
+        : source === "user" ? "user_confirmed" : "proposed";
       next[layer].push({
+        id: compactCanvasText(item.id, 120) || `canvas-${item.code}`,
         code: item.code,
-        evidence: typeof item.evidence === "string" ? item.evidence.slice(0, 160) : undefined,
-        source: item.source === "user" ? "user" : "ai",
+        evidence: evidence || undefined,
+        source,
+        relation,
+        evidenceQuotes: canvasStringList(item.evidenceQuotes, 500, 8).length
+          ? canvasStringList(item.evidenceQuotes, 500, 8)
+          : legacy.quote ? [legacy.quote] : [],
+        confidence,
+        rationale: compactCanvasText(item.rationale, 500) || legacy.rationale,
+        status,
+        sourceTurnIds: canvasStringList(item.sourceTurnIds, 120, 12),
+        userNote: compactCanvasText(item.userNote, 800) || undefined,
+        updatedAt: typeof item.updatedAt === "string" ? item.updatedAt.slice(0, 40) : undefined,
       });
     }
   }
@@ -709,9 +777,23 @@ export function applyCanvasChanges(
       (code) => layerOfCode(code) === change.layer && entryByCode.has(code),
     );
     const incoming = validCodes.map((code) => ({
+      id: `canvas-${code}`,
       code,
-      evidence: change.evidence?.slice(0, 160),
+      evidence: change.evidence?.slice(0, 480),
       source,
+      relation: canvasItemRelations.includes(change.relation as CanvasItemRelation)
+        ? change.relation as CanvasItemRelation
+        : "enacted" as const,
+      evidenceQuotes: canvasStringList(change.evidenceQuotes, 500, 8),
+      confidence: change.confidence === "high" || change.confidence === "medium"
+        ? change.confidence
+        : "unassessed" as const,
+      rationale: compactCanvasText(change.rationale, 500),
+      status: canvasItemStatuses.includes(change.status as CanvasItemStatus)
+        ? change.status as CanvasItemStatus
+        : source === "user" ? "user_confirmed" as const : "proposed" as const,
+      sourceTurnIds: canvasStringList(change.sourceTurnIds, 120, 12),
+      updatedAt: new Date().toISOString(),
     }));
 
     if (change.mode === "replace") {
@@ -720,7 +802,16 @@ export function applyCanvasChanges(
     }
 
     const existing = new Map(next[change.layer].map((item) => [item.code, item]));
-    for (const item of incoming) existing.set(item.code, item);
+    for (const item of incoming) {
+      const current = existing.get(item.code);
+      if (
+        source === "ai" && current &&
+        (current.status === "user_confirmed" || current.status === "user_corrected")
+      ) {
+        continue;
+      }
+      existing.set(item.code, item);
+    }
     next[change.layer] = [...existing.values()];
   }
   return next;

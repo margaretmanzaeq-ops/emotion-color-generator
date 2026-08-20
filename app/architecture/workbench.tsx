@@ -56,8 +56,8 @@ const nodes: ArchitectureNode[] = [
     responsibility: "固定产品目标和关系伦理：确认体验但不站队，不替用户决策，不客体化用户或他者，并让安全优先于普通探索。",
     input: ["产品目标", "安全边界", "表达基线"],
     output: ["CharterPrompt", "ConsultantStyleProfile"],
-    technologies: ["不可覆盖策略", "未来风格接口"],
-    code: ["lib/agent-charter.ts"],
+    technologies: ["不可覆盖策略", "四人格锁定快照", "稳定轮次节奏"],
+    code: ["lib/agent-charter.ts", "lib/consultant-style.ts"],
     upstream: ["client"],
     downstream: ["api", "supervisor", "response"],
     risks: ["价值边界需要持续人工评估"],
@@ -68,10 +68,10 @@ const nodes: ArchitectureNode[] = [
     index: "02B",
     lane: "编排层",
     title: "材料分流器",
-    subtitle: "情绪、关系、事务、产品与角色内容分开",
+    subtitle: "情绪、关系、事务与产品内容分开",
     health: "stable",
-    responsibility: "在咨询师调用前判断材料是否有情绪编码资格；产品反馈、系统错误、普通事务和角色虚构默认不写入画布。",
-    input: ["最新用户消息", "体验模式", "安全预检"],
+    responsibility: "在咨询师调用前判断材料是否有情绪编码资格；产品反馈、系统错误和普通事务默认不写入画布。用户提出虚构扮演要求时仍留在普通咨询师边界内，不切换产品模式。",
+    input: ["最新用户消息", "安全预检"],
     output: ["TurnMaterialRoute", "codingEligible", "routeDiagnostics"],
     technologies: ["确定性预检", "证据门槛"],
     code: ["lib/material-routing.ts", "app/api/chat/route.ts"],
@@ -106,7 +106,7 @@ const nodes: ArchitectureNode[] = [
     health: "attention",
     responsibility: "记录移情样互动、投射压力、客体化风险及咨询师可能被拉向讨好、营救、争辩或退缩的互动压力；不把它伪装成 AI 的真实情绪。",
     input: ["用户原话证据", "咨询师回复", "督察检查"],
-    output: ["RelationalProcessState", "下一轮软/硬约束"],
+    output: ["RelationalProcessState", "可撤回审计观察"],
     technologies: ["可撤回假设", "轮次过期"],
     code: ["lib/relationship-process.ts", "lib/supervision.ts"],
     upstream: ["supervisor", "api"],
@@ -119,12 +119,12 @@ const nodes: ArchitectureNode[] = [
     index: "01",
     lane: "体验层",
     title: "对话客户端",
-    subtitle: "记录、评估与角色扮演入口",
+    subtitle: "唯一的自我理解对话入口",
     health: "attention",
     responsibility: "呈现微信式对话、六层画布和会话进度，并把页面、对话与本轮状态统一交给 ConversationRuntime。",
-    input: ["用户消息", "模式与角色设定", "本地会话快照"],
+    input: ["用户消息", "锁定人格", "本地会话快照"],
     output: ["RuntimeInput", "画布修正", "交流偏好"],
-    technologies: ["React 19", "Next.js App Router", "TypeScript", "localStorage v5"],
+    technologies: ["React 19", "Next.js App Router", "TypeScript", "localStorage v11"],
     code: ["app/page.tsx", "app/globals.css"],
     upstream: ["storage"],
     downstream: ["runtime"],
@@ -136,17 +136,17 @@ const nodes: ArchitectureNode[] = [
     index: "02",
     lane: "编排层",
     title: "咨询师 API",
-    subtitle: "唯一面向用户的自主对话与编码入口",
+    subtitle: "唯一面向用户的自主对话与画布交接入口",
     health: "risk",
-    responsibility: "接收单对话上下文、尚未过期的督查警告与编码状态，组织咨询师的自然表达、理论检索、编码和总结；当前回复不等待同轮复审，下一轮行为受督查控制。",
-    input: ["ContextPacket", "CodingState", "EmotionCanvas", "上一督查检查点"],
-    output: ["replyMessages", "新状态", "工具轨迹与诊断信息"],
+    responsibility: "接收单对话上下文、锁定人格和内化的六层技能包，自主组织自然表达、推进、停止和画布交接；只接收仍有效的督察反思或白名单边界。",
+    input: ["ContextPacket", "ConsultantSkillBundle", "ConsultantStyleSnapshot", "有效 SupervisorDecision"],
+    output: ["replyMessages", "speaker", "风格诊断", "新状态与工具轨迹"],
     technologies: ["Next.js Route Handler", "Cloudflare Workers", "Fetch API"],
     code: ["app/api/chat/route.ts"],
     upstream: ["runtime"],
-    downstream: ["context", "intent", "observer", "retrieval", "selector", "state", "response", "summary", "llm"],
+    downstream: ["context", "intent", "response", "summary", "llm"],
     risks: ["单文件承担较多咨询师内部职责", "公开部署缺少认证与限流", "多次工具调用会增加延迟"],
-    refinements: ["拆出 orchestrator 服务", "增加调用配额与访问控制", "把上下文诊断加入请求追踪"],
+    refinements: ["拆出自治契约与画布交接服务", "增加调用配额与访问控制", "把技能包版本加入请求追踪"],
   },
   {
     id: "context",
@@ -155,10 +155,10 @@ const nodes: ArchitectureNode[] = [
     title: "单对话上下文管理器",
     subtitle: "线程隔离、窗口压缩、证据索引与预算",
     health: "attention",
-    responsibility: "以 conversationId 隔离每个对话，保留最近原文并将较早片段压缩为提取式索引；语义线程由督查检查点提供，新对话不会读取其他线程。",
+    responsibility: "以 conversationId 隔离每个对话，保留最近原文并压缩较早片段；同时保存锁定人格和版本化督察检查点，新对话不会读取其他线程。",
     input: ["conversationId", "turnId", "当前线程消息", "是否需要完整历史审计"],
     output: ["ContextPacket", "recentMessages", "archivedUserEvidence", "semanticThread", "contextVersion"],
-    technologies: ["TypeScript", "thread/checkpoint 模式", "字符与 token 预算", "localStorage v5"],
+    technologies: ["TypeScript", "thread/checkpoint 模式", "SupervisionCheckpointStore", "localStorage v11"],
     code: ["lib/conversation-context.ts", "app/page.tsx", "app/api/chat/route.ts"],
     upstream: ["runtime", "storage"],
     downstream: ["api", "supervisor", "state", "summary"],
@@ -189,7 +189,7 @@ const nodes: ArchitectureNode[] = [
     title: "咨询师证据观察器",
     subtitle: "服务编码的证据、过程信号与暂时假设",
     health: "attention",
-    responsibility: "作为咨询师内部工具审计当前上下文包，只提交用户原话证据、候选编码线索和可撤回的心理结构建议；不再拥有议程与主动权。",
+    responsibility: "仅在结束整理路径中作为证据审计器使用；普通对话不启动独立观察调用，咨询师直接运用内化理论形成暂时理解。",
     input: ["系统协议", "ContextPacket", "当前画布"],
     output: ["TurnObservation", "待检索线索", "编码修订建议"],
     technologies: ["OpenAI-compatible tool calling", "JSON Schema", "证据过滤器", "材料路由"],
@@ -240,13 +240,13 @@ const nodes: ArchitectureNode[] = [
     title: "编码状态机",
     subtitle: "维护阶段、假设、覆盖度与收敛",
     health: "attention",
-    responsibility: "把咨询师的观察和编码变化转成 CodingState，记录每层证据、连续停留、低增量和饱和状态；六层覆盖越完整越好，但只由话题完成度、核心理解和关键缺口决定收敛。",
-    input: ["TurnObservation", "上一轮状态", "画布变化量", "contextVersion"],
-    output: ["CodingState", "LayerExploration", "TopicClosure", "DialogueProposition", "总结准备度"],
-    technologies: ["TypeScript FSM", "确定性收敛规则"],
-    code: ["lib/emotion-canvas.ts", "lib/dialogue-policy.ts", "app/api/chat/route.ts"],
-    upstream: ["intent", "observer", "selector", "supervisor"],
-    downstream: ["planner", "response", "summary"],
+    responsibility: "维护会话暂停、结束、错误和画布交接等生命周期状态；六层覆盖不再是普通对话的顶层流程状态。",
+    input: ["ConversationIntent", "用户边界", "画布交接结果", "contextVersion"],
+    output: ["ConversationLifecycle", "CanvasHandoff", "RecoverableError"],
+    technologies: ["TypeScript", "确定性生命周期规则"],
+    code: ["lib/emotion-canvas.ts", "app/api/chat/route.ts"],
+    upstream: ["intent", "response", "summary"],
+    downstream: ["response", "summary"],
     risks: ["检查点目前仍由客户端设备保存", "跨很长对话的禁复述列表有长度上限", "命题提取仍依赖最终回复中的陈述句"],
     refinements: ["加入状态迁移日志", "将检查点适配到可选服务端存储", "为命题增加可视化审计时间线"],
   },
@@ -257,15 +257,15 @@ const nodes: ArchitectureNode[] = [
     title: "话题入口队列与主动权",
     subtitle: "候选排序、局部停止、暂存恢复与下一轮方向",
     health: "stable",
-    responsibility: "把同一回答中的多个入口分别保存为 candidate、active、parked、resolved 或 declined，按用户强调、目标相关性、信息增益和回答负担排序；连续低增量时关闭或切换当前入口。",
+    responsibility: "保留为可选的轻量话题记录，不再自动排序、切换或关闭咨询师当前入口；方向由咨询师在技能边界内自主决定。",
     input: ["ConversationState", "semanticThread", "ConversationIntent", "turnId"],
     output: ["TopicEntry[]", "activeEntryId", "AgendaDecision", "TopicClosure", "initiative"],
-    technologies: ["TypeScript 状态机", "多线程议程", "幂等 turnId", "确定性迁移"],
+    technologies: ["TypeScript", "会话内临时笔记", "幂等 turnId"],
     code: ["lib/conversation-agenda.ts", "lib/emotion-canvas.ts", "app/api/chat/route.ts"],
     upstream: ["supervisor", "context"],
     downstream: ["supervisor", "api"],
     risks: ["入口优先级仍需更多真实对话校准", "连续两轮低增量阈值需要长期评测", "当前最多保留 12 个入口"],
-    refinements: ["建立入口排序盲评集", "记录 parked 入口恢复准确率", "按用户负担校准停止阈值"],
+    refinements: ["压缩为临时话题笔记", "记录咨询师主动切换理由", "以用户负担评估停止判断"],
   },
   {
     id: "planner",
@@ -274,12 +274,12 @@ const nodes: ArchitectureNode[] = [
     title: "咨询师言语行为工具箱",
     subtitle: "一个主要意图，可组合多种自然行为",
     health: "attention",
-    responsibility: "为咨询师提供反映、澄清、深化、观点、挑战和总结等可组合行为；现实问题只澄清选择，不替用户给执行方案。",
-    input: ["DialogueControlPacket", "督查软建议", "CodingState", "TurnObservation", "用户边界"],
-    output: ["可组合行为提示", "主要意图", "领域准入矩阵"],
-    technologies: ["动作库", "咨询师自主选择", "阶段前置条件"],
+    responsibility: "将反映、澄清、区分、暂时理解、挑战、低负担陪伴和整理作为咨询师可自主选择的表达能力，不指定每轮主要动作。",
+    input: ["ConsultantSkillBundle", "当前上下文", "用户边界"],
+    output: ["可自主组合的表达空间", "画布交接建议"],
+    technologies: ["技能包", "咨询师自主选择", "边界契约"],
     code: ["lib/dialogue-policy.ts", "app/dialogue-knowledge.json"],
-    upstream: ["state", "api"],
+    upstream: ["api"],
     downstream: ["response"],
     risks: ["议程正确不等于自然表达一定正确", "targetDirection 可能过于抽象", "动作成功指标仍需真实对话校准"],
     refinements: ["为 advance 与 suggest 建立成功指标", "校验目标方向是否真的区别于原焦点", "扩充主动推进口语评测"],
@@ -291,12 +291,12 @@ const nodes: ArchitectureNode[] = [
     title: "自主咨询师与硬护栏",
     subtitle: "自然表达，只拦截证据、边界与协议风险",
     health: "attention",
-    responsibility: "咨询师自主组织一至三个连贯短段落，可组合体验确认、观察、观点和一个自然问题；输出后只校验证据、边界、协议与安全约束。",
-    input: ["DialoguePlan", "AgendaDecision", "TurnObservation", "模型自由文本"],
-    output: ["自然短气泡", "硬护栏诊断", "咨询师回复"],
-    technologies: ["hy3", "多言语行为生成", "guardDialogueHard"],
-    code: ["lib/dialogue-policy.ts", "app/api/chat/route.ts"],
-    upstream: ["planner", "api", "llm", "state"],
+    responsibility: "咨询师自主组织一至三个连贯短段落；只在安全、职能、证据和权限边界上接受确定性校验，普通质量问题交给后台审计。",
+    input: ["ConsultantSkillBundle", "ContextPacket", "模型自由文本"],
+    output: ["自然短气泡", "边界诊断", "咨询师回复", "CanvasHandoff"],
+    technologies: ["hy3", "内化理论提示", "边界校验"],
+    code: ["lib/consultant-skill.ts", "app/api/chat/route.ts"],
+    upstream: ["api", "llm"],
     downstream: ["runtime"],
     risks: ["模型自由表达仍可能笼统", "自由表达可能暴露系统措辞"],
     refinements: ["建立自然度与推进性盲评", "扩充领域越界评测", "为未来风格选择器保留输入契约"],
@@ -311,7 +311,7 @@ const nodes: ArchitectureNode[] = [
     responsibility: "逐句提交情景、体验、意义、需要、回应和边界，并由服务端核验证据、关系与编码域；失败时从核心模式、入口证据、画布和已确认命题恢复，不读取最后一个短确认作为主题。",
     input: ["完整对话", "当前画布", "summary protocol v3"],
     output: ["NarrativeUnit[]", "EmotionSummary", "安全降级描述"],
-    technologies: ["结构化工具调用", "逐句证据校验", "最多两次尝试"],
+    technologies: ["结构化工具调用", "逐句证据校验", "画布交接后最多两次尝试"],
     code: ["app/api/chat/route.ts:1084", "app/api/chat/route.ts:1453"],
     upstream: ["api", "llm"],
     downstream: ["client"],
@@ -356,13 +356,13 @@ const nodes: ArchitectureNode[] = [
     id: "storage",
     index: "15",
     lane: "基础设施",
-    title: "v5 线程检查点与部署",
+    title: "v11 线程检查点与部署",
     subtitle: "组合状态、设备内按对话保存，Cloudflare Worker 提供服务",
     health: "attention",
     responsibility: "按 conversationId 将消息、画布、状态、偏好和上下文检查点保存在当前浏览器；不同对话严格隔离。",
     input: ["ConversationThread", "ContextCheckpoint", "SupervisionCheckpoint", "环境变量", "静态资源"],
     output: ["按线程恢复的工作区", "Worker 响应", "本地构建产物"],
-    technologies: ["localStorage v5", "v4 无损迁移", "vinext", "Vite 8", "Cloudflare Workers"],
+    technologies: ["localStorage v11", "旧工作区隔离迁移", "vinext", "Vite 8", "Cloudflare Workers"],
     code: ["app/page.tsx", "vite.config.ts", "worker/index.ts"],
     upstream: ["client", "state", "canvas"],
     downstream: ["client", "context", "supervisor"],
@@ -393,10 +393,10 @@ const nodes: ArchitectureNode[] = [
     title: "统一对话运行时",
     subtitle: "跨页面调用、日志与异步督查",
     health: "stable",
-    responsibility: "作为所有聊天页面唯一调用入口，先登记调试轮次，再调用咨询师，并在回复返回后异步调度督查。",
-    input: ["页面路径", "conversationId", "ContextPacket", "本轮状态快照"],
-    output: ["咨询师响应", "未审轮次集合", "后台督查任务", "DebugTurnRecord"],
-    technologies: ["TypeScript", "Fetch API", "幂等 turnId", "单调检查点合并", "迟到警告重定向"],
+    responsibility: "作为聊天页面唯一调用入口，先登记调试轮次，再调用自主咨询师；回复后按风险事件或每三轮审阅，并只把未迟到的一次性 directive 交给紧接下一轮。",
+    input: ["页面路径", "conversationId", "ContextPacket", "锁定人格", "有效检查点"],
+    output: ["咨询师响应", "后台督察任务", "ready/stale 检查点", "DebugTurnRecord"],
+    technologies: ["TypeScript", "Fetch API", "幂等 turnId", "版本化一次性 directive"],
     code: ["lib/conversation-runtime.ts"],
     upstream: ["client"],
     downstream: ["api", "supervisor", "debug-log"],
@@ -404,19 +404,36 @@ const nodes: ArchitectureNode[] = [
     refinements: ["建立运行时接入规范", "增加页面关闭前的后台任务状态提示"],
   },
   {
+    id: "worksheet",
+    index: "17A",
+    lane: "模型层",
+    title: "调查工作表电脑 Agent",
+    subtitle: "每轮更新、双轮供咨询师读取",
+    health: "stable",
+    responsibility: "独立保存用户原话、六层证据锚点及其向另外五层的联系状态；只输出结构化工作表，不生成咨询建议或用户话术。",
+    input: ["当前用户原话", "上一版 InvestigationWorksheet", "共享六层理论快照", "当前画布"],
+    output: ["证据事件", "径向跨层联系", "手册候选", "正式编码镜像"],
+    technologies: ["独立 Route Handler", "与督察共用 SUPERVISOR_* 网关但不共用系统", "radial_evidence_graph", "localStorage v11"],
+    code: ["app/api/worksheet/route.ts", "lib/investigation-worksheet.ts", "lib/emotion-theory.ts"],
+    upstream: ["client", "context"],
+    downstream: ["api", "summary", "storage"],
+    risks: ["模型分类失败时只能保存原话", "长对话工作表需要持续控制体积"],
+    refinements: ["评测跨层证据召回率", "建立候选编码准确率与弃权率指标"],
+  },
+  {
     id: "supervisor",
     index: "18",
     lane: "模型层",
     title: "后台督查 API",
-    subtitle: "独立调用、运行强耦合与下一轮警告",
+    subtitle: "独立调用、边界审核与质量审计",
     health: "stable",
-    responsibility: "审阅已经发生的交流，复核多入口优先级、当前入口完成度、六层饱和、边界和主动权；必要时输出一次性 warn_next_turn，下一轮咨询师必须执行，但督查不代写或回改已发回复。",
-    input: ["上个检查点后的全部成功轮次", "上一检查点", "ContextPacket", "编码变化"],
-    output: ["SupervisionCheckpoint", "warn_next_turn", "入口与收敛评估", "硬约束"],
-    technologies: ["独立 DeepSeek 配置", "结构化工具调用", "后台异步请求"],
+    responsibility: "承担同轮边界请示、事后反思和最高预警接管；普通建议保持 advisory，只有白名单约束能绑定紧接下一轮，不得改写编码、议程或人格。",
+    input: ["边界含混请求", "未审成功轮次", "上一检查点", "ContextPacket", "风险事件"],
+    output: ["SupervisorDecision", "SupervisionCheckpoint", "安全接管状态"],
+    technologies: ["独立模型配置", "结构化工具调用", "每三轮加风险事件", "确定性安全降级"],
     code: ["app/api/supervision/route.ts", "lib/supervision.ts"],
     upstream: ["runtime", "context"],
-    downstream: ["runtime", "agenda", "api", "debug-log"],
+    downstream: ["runtime", "debug-log"],
     risks: ["模型审阅仍可能误判", "检查点只在当前浏览器保存"],
     refinements: ["建立督查准确率评测集", "记录软建议被采用与忽略的原因"],
   },
@@ -442,14 +459,14 @@ const nodes: ArchitectureNode[] = [
 const stack = [
   ["界面", "React 19 + Next.js 16", "对话、画布、架构工具台", "运行中"],
   ["语言", "TypeScript 5.9", "前后端类型与状态模型", "运行中"],
-  ["模型", "hy3 咨询师 + 独立督查调用", "角色职责分开，下一轮运行控制强耦合", "运行中"],
+  ["模型", "自主咨询师 + 风险分层督察", "同轮边界请示、事后反思、最高预警接管", "运行中"],
   ["部署", "Cloudflare Workers + vinext", "服务端 API 与静态页面", "运行中"],
   ["知识", "JSON 本体 + Node 编译脚本", "173 项编码与专业规则治理", "运行中"],
   ["上下文", "Conversation Context Manager", "对话隔离、窗口压缩、证据索引和语义线程", "运行中"],
-  ["议程", "Topic Entry Queue", "同轮多入口排序、局部停止、暂存与恢复", "运行中"],
-  ["持久化", "localStorage v5 + IndexedDB", "组合状态、会话检查点与调试日志分离保存", "运行中"],
-  ["督查频率", "每轮一次（后台可配置）", "1-20 轮间隔，阶段整理强制审阅", "运行中"],
-  ["数据库", "Drizzle + D1", "未来云端状态预留", "未启用"],
+  ["整理服务", "Evidence + Canvas Toolchain", "只在整理、结束或主动交接时审计编码", "运行中"],
+  ["持久化", "localStorage v11 + IndexedDB", "线程工作区、督察检查点与调试日志", "运行中"],
+  ["督察频率", "每三轮 + 风险事件", "纠正、拒绝、低投入、边界、收束和质量告警即时审阅", "运行中"],
+  ["云端状态", "D1 / Queue", "后续可替换本地仓储的演进方向", "未实现"],
   ["质量", "Node Test + ESLint", "回归测试、构建与静态检查", "由 npm test 实时核验"],
 ];
 
@@ -488,7 +505,7 @@ export default function ArchitectureWorkbench() {
     supervisorLatencyMs: 0,
     supervisorFailures: 0,
     supervisorEnabled: true,
-    everyNTurns: 1,
+    everyNTurns: 3,
     routeCounts: {},
     safetyFlags: 0,
   });
@@ -518,7 +535,7 @@ export default function ArchitectureWorkbench() {
       listDebugTurnRecords().catch(() => []),
       fetch("/api/supervision", { cache: "no-store" })
         .then((response) => response.json())
-        .catch(() => ({ schedule: { enabled: true, everyNTurns: 1 } })),
+        .catch(() => ({ schedule: { enabled: true, everyNTurns: 3 } })),
     ]).then(([records, status]) => {
       if (cancelled) return;
       const consultantCalls = records.filter((record) => record.consultant.status !== "pending");
@@ -543,7 +560,7 @@ export default function ArchitectureWorkbench() {
         supervisorLatencyMs: average(supervisorCalls.map((record) => record.supervision.latencyMs)),
         supervisorFailures: supervisorCalls.filter((record) => record.supervision.status === "failed").length,
         supervisorEnabled: schedule.enabled !== false,
-        everyNTurns: typeof schedule.everyNTurns === "number" ? schedule.everyNTurns : 1,
+        everyNTurns: typeof schedule.everyNTurns === "number" ? schedule.everyNTurns : 3,
         routeCounts: consultantCalls.reduce<Record<string, number>>((counts, record) => {
           const route = record.consultant.diagnostics?.materialRoute;
           const primary = route && typeof route === "object" && typeof (route as Record<string, unknown>).primary === "string"
@@ -619,16 +636,18 @@ export default function ArchitectureWorkbench() {
           <section className="roleFlow" aria-label="督查咨询师运行流程">
             <div className="roleUser"><span>01 · USER</span><h3>用户与任意聊天页面</h3><p>每个 conversationId 独立，不读取其他对话。</p></div>
             <i>→</i>
-            <div className="roleRuntime"><span>02 · RUNTIME</span><h3>统一对话运行时</h3><p>记录 pending 日志，调用咨询师，回复后异步调度督查。</p></div>
+            <div className="roleRuntime"><span>02 · RUNTIME</span><h3>统一对话运行时</h3><p>记录轮次，注入锁定人格，并按风险事件或每三轮调度督察。</p></div>
             <i>→</i>
-            <div className="roleConsultant"><span>03 · CONSULTANT</span><h3>自主咨询师 API</h3><p>唯一面向用户；组合共情、观点、问题及编码工具，不受逐句督查。</p></div>
+            <div className="roleRuntime"><span>03 · WORKSHEET</span><h3>调查工作表电脑</h3><p>每轮独立更新；咨询师每两轮读取一次，整理时读取最新版。</p></div>
             <i>→</i>
-            <div className="roleSupervisor"><span>04 · SUPERVISOR</span><h3>后台督查 API</h3><p>审阅实际交流并生成一次性下一轮警告；默认每轮一次，不改写已发回复。</p></div>
+            <div className="roleConsultant"><span>04 · CONSULTANT</span><h3>自主咨询师 API</h3><p>唯一面向用户；使用共享六层理论，自主回应、推进、喊停并交接画布。</p></div>
+            <i>→</i>
+            <div className="roleSupervisor"><span>05 · SUPERVISOR</span><h3>反思、边界与安全兜底</h3><p>保持原有独立调度；电脑工作表不会提高调用频率或替代督察。</p></div>
           </section>
           <section className="roleOwnership">
-            <div><span>咨询师所有权</span><p>自然表达 · 编码工具 · 理论选择 · 阶段/最终总结 · 未来风格接口</p></div>
-            <div><span>督查所有权</span><p>语义线程 · 多话题议程 · 边界 · 主动权 · 连续性 · 停滞诊断</p></div>
-            <div><span>共享工具</span><p>上下文预算 · 用户证据校验 · 情绪本体 · 画布 · 同步安全门</p></div>
+            <div><span>咨询师所有权</span><p>自然表达 · 理论运用 · 话题推进 · 提问 · 停止判断 · 画布交接</p></div>
+            <div><span>审计所有权</span><p>安全与职能边界 · 证据越界 · 强迫性互动 · 质量评分 · 降级信号</p></div>
+            <div><span>共享理论</span><p>咨询师与电脑使用同一版本、同一哈希的完整六层手册；督察保持独立职责</p></div>
             <div><span>诊断旁路</span><p>IndexedDB 完整轮次日志只供 /debug 检查，永不注入模型上下文</p></div>
           </section>
           <section className="roleRuntimeMetrics" aria-label="本机双 API 运行指标">
@@ -728,24 +747,34 @@ export default function ArchitectureWorkbench() {
               <li><b>01</b><div><strong>暂停与结束优先</strong><p>用户明确停下时不再索取信息。</p></div></li>
               <li><b>02</b><div><strong>证据范围校验</strong><p>编码证据必须来自当前单对话上下文。</p></div></li>
               <li><b>03</b><div><strong>边界与安全校验</strong><p>不诊断、不跨话题强行推断。</p></div></li>
-              <li><b>04</b><div><strong>结果先返回</strong><p>督查不能阻塞已经生成的咨询师回复。</p></div></li>
+              <li><b>04</b><div><strong>普通结果先返回</strong><p>事后反思不阻塞回复；同轮边界请示只在真正含混时发生。</p></div></li>
               <li><b>05</b><div><strong>日志不回流</strong><p>诊断账本只用于排查，不进入模型上下文。</p></div></li>
             </ol>
           </section>
           <section className="loopColumn loopAfter">
-            <header><span>Current</span><h3>新链路：咨询师先答，督查后台跟进</h3></header>
+            <header><span>Current</span><h3>新链路：咨询师自主，督察分层承接</h3></header>
             <ol>
               <li><b>01</b><div><strong>统一运行时记 pending</strong><p>记录页面、对话、状态和上下文预算。</p></div></li>
               <li><b>02</b><div><strong>咨询师 API 自主生成</strong><p>可以组合共情、观点、推进和问题，不被单动作规则重写。</p></div></li>
               <li><b>03</b><div><strong>回复立即显示</strong><p>用户体验不等待后台督查。</p></div></li>
-              <li><b>04</b><div><strong>督查 API 每轮审阅</strong><p>检查连续性、主动性、边界和证据风险。</p></div></li>
-              <li><b>05</b><div><strong>一次性警告进入下一轮</strong><p>普通质量问题不重写上一轮；下一轮必须执行警告，过期自动失效并记录日志。</p></div></li>
+              <li><b>04</b><div><strong>督察按事件或三轮审阅</strong><p>检查连续性、主动权、风格、边界、证据与安全风险。</p></div></li>
+              <li><b>05</b><div><strong>一次性反思进入紧接下一轮</strong><p>软建议由咨询师取舍，白名单边界必须执行；迟到结果标记 stale。</p></div></li>
             </ol>
           </section>
           <aside className="loopContract">
             <span>Runtime Contract</span>
-            <strong>咨询师先完成当前回复，督查的一次性警告强制约束下一轮</strong>
-            <code>schedule: everyNTurns = 1</code><code>status: response-first / supervision-background</code><code>store: IndexedDB · no context replay</code>
+            <strong>咨询师保持普通自主，督察只承接边界歧义、一次性反思和即时安全</strong>
+            <code>schedule: everyNTurns = 3 + risk events</code><code>status: advisory / binding / critical</code><code>store: local workspace v11 · stale aware</code>
+            <dl className="harnessContractGrid">
+              <div><dt>输入信封</dt><dd>conversationId、turnId、上下文包、锁定人格、本轮命令</dd></div>
+              <div><dt>状态所有权</dt><dd>页面持有会话与画布；工作表和督察各持有独立检查点</dd></div>
+              <div><dt>工具权限</dt><dd>普通轮有限交接；整理链路才开放证据、检索、选择和总结</dd></div>
+              <div><dt>调用预算</dt><dd>有限模型轮次、每轮最多一次表达重写、工具失败禁止无限循环</dd></div>
+              <div><dt>证据校验</dt><dd>画布写入必须绑定当前对话的用户原话与理论白名单</dd></div>
+              <div><dt>过期丢弃</dt><dd>督察检查点只对紧接且尚未开始的一轮有效，迟到即 stale</dd></div>
+              <div><dt>安全接管</dt><dd>即时现实危险公开切换安全督察，关闭后不恢复普通咨询</dd></div>
+              <div><dt>可观测 Trace</dt><dd>IndexedDB 保存模型阶段、工具轨迹、质量诊断和失败恢复</dd></div>
+            </dl>
           </aside>
         </div>
       )}
@@ -760,7 +789,7 @@ export default function ArchitectureWorkbench() {
           ))}
           <aside className="stackBoundary">
             <strong>技术边界</strong>
-            <p>Drizzle 与 D1 目前只是脚手架预留，不属于已经落地的产品能力。专业来源卡片已经进入治理流程，但运行时发布数仍为 0。</p>
+            <p>当前源码不包含 D1/Drizzle 运行脚手架。会话工作区保存在浏览器，调试账本保存在 IndexedDB；云端状态、队列和重试属于后续演进。专业来源卡片已经进入治理流程，但运行时发布数仍为 0。</p>
           </aside>
         </div>
       )}

@@ -25,6 +25,15 @@ export type DebugError = {
   requestId?: string;
 };
 
+export type DebugWorksheetSummary = {
+  revision: number;
+  sourceThroughTurnNumber: number;
+  activeEvidenceCount: number;
+  candidateCount: number;
+  formalCodeCount: number;
+  lastUpdateStatus: string;
+};
+
 export type DebugTurnRecord = {
   id: string;
   schemaVersion: 1 | 2;
@@ -50,6 +59,18 @@ export type DebugTurnRecord = {
       hardBlocked: boolean;
     };
     diagnostics?: Record<string, unknown>;
+    interaction?: Record<string, unknown> | null;
+    styleDiagnostics?: Record<string, unknown>;
+    canvasPresentation?: {
+      status: "ready" | "empty";
+      title: string;
+      coverage: number;
+    };
+    toolArgumentDiagnostics?: Array<{
+      tool: string;
+      status: string;
+      errorCode?: string;
+    }>;
     error?: DebugError;
   };
   supervision: {
@@ -73,6 +94,8 @@ export type DebugTurnRecord = {
     relationshipAfter?: RelationalProcessState;
     canvasBefore: EmotionCanvas;
     canvasAfter?: EmotionCanvas;
+    worksheetBefore?: DebugWorksheetSummary | null;
+    worksheetAfter?: DebugWorksheetSummary | null;
   };
   context: {
     contextVersion: number;
