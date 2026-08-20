@@ -64,6 +64,60 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .modelGatewayPanel footer { display: flex; justify-content: flex-end; gap: 8px; }
 .modelGatewayPanel footer button { border: 1px solid #9db1ac; padding: 9px 12px; color: #4c6863; background: #fff; font-size: 10px; font-weight: 700; }
 .modelGatewayPanel footer button.primary { border-color: var(--teal); color: #fff; background: var(--teal); }
+.gatewayPageLink { color: var(--teal); font-size: 10px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+.apiSettingsPage { min-height: 100vh; padding: 42px 5vw 60px; color: #253d3d; background: #f2f3ee; }
+.apiSettingsHeader { display: flex; align-items: flex-end; justify-content: space-between; gap: 30px; max-width: 1180px; margin: 0 auto; border-bottom: 1px solid #aebdba; padding-bottom: 26px; }
+.apiSettingsHeader h1 { max-width: 700px; margin: 0 0 10px; color: #204a47; font-size: clamp(32px, 5vw, 58px); }
+.apiSettingsHeader p:not(.eyebrow) { max-width: 710px; margin: 0; color: #60726f; font-size: 13px; line-height: 1.75; }
+.apiSettingsHeader nav { display: flex; gap: 9px; flex-wrap: wrap; justify-content: flex-end; }
+.apiSettingsHeader nav a { border: 1px solid #879f99; padding: 9px 12px; color: #315957; background: #fff; font-size: 10px; font-weight: 700; text-decoration: none; }
+.apiSettingsSteps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 1180px; margin: 0 auto; border-bottom: 1px solid #becbc8; }
+.apiSettingsSteps > div { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; min-height: 95px; border-right: 1px solid #becbc8; padding: 19px 20px; }
+.apiSettingsSteps > div:last-child { border-right: 0; }
+.apiSettingsSteps span { grid-row: 1 / span 2; color: #ad8a4d; font: 700 20px/1 ui-monospace, monospace; }
+.apiSettingsSteps strong { align-self: end; color: #315957; font-size: 12px; }
+.apiSettingsSteps small { color: #758581; font-size: 10px; line-height: 1.45; }
+.apiSettingsSteps .stepReady span { color: #3c8979; }
+.apiSettingsSteps .stepReady strong { color: #277565; }
+.apiSettingsGrid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr); gap: 18px; max-width: 1180px; margin: 26px auto 0; }
+.apiSettingsForm, .apiHealthPanel { min-width: 0; border: 1px solid #becbc8; padding: 24px; background: #fbfcf8; }
+.apiSettingsForm { display: grid; gap: 17px; }
+.sectionHeading { border-bottom: 1px solid #d3ddda; padding-bottom: 14px; }
+.sectionHeading h2 { color: #285450; font-size: 24px; }
+.apiSettingsForm label { display: grid; gap: 6px; }
+.apiSettingsForm label > span { color: #526b66; font-size: 11px; font-weight: 700; }
+.apiSettingsForm input, .apiSettingsForm select { width: 100%; border: 1px solid #b9c9c5; padding: 11px 12px; color: #294b48; background: #fff; font-size: 13px; }
+.apiSettingsForm input::placeholder { color: #a1aeab; }
+.apiFormActions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 4px; }
+.apiFormActions button { border: 1px solid #9db1ac; padding: 10px 14px; color: #4c6863; background: #fff; font-size: 11px; font-weight: 700; }
+.apiFormActions button.primaryAction { border-color: var(--teal); color: #fff; background: var(--teal); }
+.apiFormActions button:disabled { cursor: wait; opacity: .6; }
+.apiPrivacyNote { color: #778683; font-size: 10px; line-height: 1.6; }
+.apiHealthPanel { display: flex; flex-direction: column; min-height: 430px; }
+.healthEmpty, .healthResult { display: grid; align-content: center; justify-items: start; flex: 1; padding: 35px 6px; }
+.healthIcon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 17px; border: 1px solid #b7c6c2; color: #6d817d; background: #f0f4f1; font: 700 20px/1 Georgia, serif; }
+.healthEmpty strong, .healthResult strong { color: #335c57; font-size: 15px; }
+.healthEmpty p, .healthResult > p { max-width: 340px; margin: 8px 0 0; color: #71817e; font-size: 11px; line-height: 1.7; }
+.healthResult .healthIcon { border-color: #8ab8aa; color: #2e7c6c; background: #e8f4ef; }
+.healthFailure .healthIcon { border-color: #d2a29d; color: #a04f49; background: #fff0ed; }
+.healthResult dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 12px; margin: 24px 0 0; border-top: 1px solid #d3ddda; padding-top: 16px; }
+.healthResult dt { color: #869490; font-size: 9px; }
+.healthResult dd { margin: 4px 0 0; overflow-wrap: anywhere; color: #3a5e59; font: 700 11px ui-monospace, monospace; }
+.healthResult > small { margin-top: 22px; color: #97a39f; font-size: 9px; }
+.apiLocalRunNote { display: flex; gap: 16px; max-width: 1180px; margin: 18px auto 0; border-left: 3px solid #b59155; padding: 14px 16px; color: #687773; background: #fff9ec; font-size: 11px; line-height: 1.65; }
+.apiLocalRunNote strong { flex: 0 0 auto; color: #795e32; }
+@media (max-width: 760px) {
+  .apiSettingsPage { padding: 24px 16px 42px; }
+  .apiSettingsHeader { align-items: flex-start; flex-direction: column; gap: 18px; }
+  .apiSettingsHeader nav { justify-content: flex-start; }
+  .apiSettingsSteps { grid-template-columns: 1fr; }
+  .apiSettingsSteps > div { min-height: auto; border-right: 0; border-bottom: 1px solid #becbc8; }
+  .apiSettingsSteps > div:last-child { border-bottom: 0; }
+  .apiSettingsGrid { grid-template-columns: 1fr; }
+  .apiHealthPanel { min-height: 330px; }
+  .apiLocalRunNote { align-items: flex-start; flex-direction: column; gap: 5px; }
+}
 
 .debugPage { min-height: 100vh; color: #263f3e; background: #f3f5f1; }
 .debugHeader { display: flex; justify-content: space-between; gap: 28px; align-items: flex-end; max-width: 1680px; margin: 0 auto; border-bottom: 1px solid #aebdba; padding: 30px 34px 24px; }

@@ -78,6 +78,7 @@ import {
 } from "@/lib/canvas-inquiry";
 import {
   MODEL_GATEWAY_PRESETS,
+  MODEL_GATEWAY_STORAGE_KEY,
   normalizeGatewayBaseUrl,
   type ModelGatewayInput,
 } from "@/lib/model-gateway";
@@ -172,7 +173,6 @@ type ChatRequestError = Error & {
 
 type LocalModelGateway = ModelGatewayInput & { apiKey: string };
 
-const modelGatewayStorageKey = "moodlens-model-gateway-v1";
 
 const supervisionCheckpointStore = createLocalWorkspaceSupervisionCheckpointStore<
   ConversationThread,
@@ -1215,7 +1215,7 @@ export default function Home() {
       }
     }
 
-    const savedGateway = window.localStorage.getItem(modelGatewayStorageKey);
+    const savedGateway = window.localStorage.getItem(MODEL_GATEWAY_STORAGE_KEY);
     let hasSavedGateway = false;
     if (savedGateway) {
       try {
@@ -1239,7 +1239,7 @@ export default function Home() {
             })));
         }
       } catch {
-        window.localStorage.removeItem(modelGatewayStorageKey);
+        window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
       }
     }
     if (!hasSavedGateway) {
@@ -1261,7 +1261,7 @@ export default function Home() {
       model: modelGateway.model.trim().slice(0, 256),
     };
     setModelGateway(normalized);
-    window.localStorage.setItem(modelGatewayStorageKey, JSON.stringify(normalized));
+    window.localStorage.setItem(MODEL_GATEWAY_STORAGE_KEY, JSON.stringify(normalized));
     setModelGatewayOpen(false);
     setApiState((current) => ({
       ...current,
@@ -1278,7 +1278,7 @@ export default function Home() {
   function clearModelGateway() {
     const empty = { provider: "", baseUrl: "", apiKey: "", model: "" };
     setModelGateway(empty);
-    window.localStorage.removeItem(modelGatewayStorageKey);
+    window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
     setModelGatewayOpen(false);
     void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
     setNotice("已清除浏览器中的自定义模型 API 配置，将恢复服务端默认配置");
@@ -2267,6 +2267,7 @@ export default function Home() {
           <button className="textButton" type="button" onClick={() => setModelGatewayOpen(true)}>
             模型 API
           </button>
+          <Link className="architectureLink" href="/settings/api">本地部署</Link>
           <Link className="architectureLink" href="/architecture">对话逻辑图</Link>
           <Link className="architectureLink" href="/debug">调试日志</Link>
           <Link className="architectureLink" href="/prd">Agent PRD</Link>
@@ -2294,6 +2295,7 @@ export default function Home() {
           <label><span>模型名称</span><input value={modelGateway.model} onChange={(event) => updateModelGateway({ model: event.target.value })} placeholder="gpt-4o-mini" /></label>
           <label><span>API Key</span><input type="password" value={modelGateway.apiKey} onChange={(event) => updateModelGateway({ apiKey: event.target.value })} placeholder="sk-..." autoComplete="off" /></label>
           <small>自定义配置只保存在本机浏览器 localStorage，不会写入源码或发送到第三方配置服务。每次调用仍由当前应用服务端代理。</small>
+          <Link className="gatewayPageLink" href="/settings/api">打开完整的本地部署与检测页</Link>
           <footer><button type="button" onClick={clearModelGateway}>恢复服务端默认</button><button type="button" className="primary" onClick={saveModelGateway}>保存并使用</button></footer>
         </section>
       )}

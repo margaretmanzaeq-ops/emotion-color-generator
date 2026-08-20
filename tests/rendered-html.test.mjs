@@ -35,6 +35,37 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.doesNotMatch(html, /Your site is taking shape|Building your site|vinext-starter/i);
 });
 
+test("provides a local model gateway setup page and health endpoint", async () => {
+  const pageResponse = await render("/settings/api");
+  assert.equal(pageResponse.status, 200);
+  const page = await pageResponse.text();
+  assert.match(page, /本地模型 API 部署/);
+  assert.match(page, /检测并保存/);
+  assert.match(page, /不依赖在线转接站/);
+
+  const statusResponse = await render("/api/model-gateway");
+  assert.equal(statusResponse.status, 200);
+  const status = await statusResponse.json();
+  assert.equal(status.configured, false);
+  assert.equal("apiKey" in status, false);
+
+  const invalidResponse = await render("/api/model-gateway", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      modelGateway: {
+        provider: "custom",
+        baseUrl: "https://example.com/v1",
+        model: "test-model",
+      },
+    }),
+  });
+  assert.equal(invalidResponse.status, 400);
+  const invalid = await invalidResponse.json();
+  assert.equal(invalid.code, "gateway_not_configured");
+  assert.doesNotMatch(JSON.stringify(invalid), /apiKey|Bearer|sk-/i);
+});
+
 test("renders the interactive backend architecture workbench and professional knowledge flow", async () => {
   const response = await render("/architecture");
   assert.equal(response.status, 200);

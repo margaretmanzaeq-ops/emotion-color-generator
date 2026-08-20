@@ -28,7 +28,7 @@ npm run dev
 
 环境变量中的模型 API 只由服务端读取。真实新建对话需要配置 `CONSULTANT_API_KEY`、`CONSULTANT_BASE_URL` 和 `CONSULTANT_MODEL`；督察/工作表可使用独立的 `SUPERVISOR_*` 网关。无 API Key 时使用内置案例即可审阅产品闭环。
 
-主页右上角的“模型 API”可以配置 OpenAI-compatible 转接头。内置了 OpenAI、DeepSeek、通义千问、智谱 GLM、Kimi、硅基流动、OpenRouter 和 Ollama，也支持自定义 Base URL。配置只保存在当前浏览器，调用时由三个 API 入口统一代理：`/api/chat`、`/api/worksheet`、`/api/supervision`。服务端仍可用环境变量提供默认网关；请求级配置不会回退发送服务端密钥到自定义地址。
+主页右上角的“模型 API”可以打开配置弹窗；完整的本地部署与连通性检测页在 `/settings/api`。内置了 OpenAI、DeepSeek、通义千问、智谱 GLM、Kimi、硅基流动、OpenRouter 和 Ollama，也支持自定义 Base URL。点击“检测并保存”会通过项目自己的 `/api/model-gateway` 发送一次最小请求，只有成功后才保存到当前浏览器。聊天、工作表和督察统一使用三个本地 API 入口：`/api/chat`、`/api/worksheet`、`/api/supervision`，不依赖在线转接部署。服务端仍可用环境变量提供默认网关；请求级配置不会回退发送服务端密钥到自定义地址。
 
 ## 作品审阅入口
 

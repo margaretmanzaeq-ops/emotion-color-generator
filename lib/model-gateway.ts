@@ -25,6 +25,8 @@ export const MODEL_GATEWAY_PRESETS = [
   { id: "custom", label: "自定义 OpenAI 兼容接口", baseUrl: "", model: "" },
 ] as const;
 
+export const MODEL_GATEWAY_STORAGE_KEY = "moodlens-model-gateway-v1";
+
 const MAX_PROVIDER_LENGTH = 64;
 const MAX_BASE_URL_LENGTH = 512;
 const MAX_API_KEY_LENGTH = 2_048;
