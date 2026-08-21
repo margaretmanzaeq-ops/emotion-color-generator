@@ -16,6 +16,7 @@ import {
   emotionTheoryManual,
 } from "@/lib/emotion-theory";
 import { gatewayIsConfigured, resolveModelGateway } from "@/lib/model-gateway";
+import { readLocalModelGateway } from "@/lib/local-model-gateway-store";
 
 type ModelToolCall = {
   function?: { arguments?: string };
@@ -46,6 +47,7 @@ async function getBindings() {
 async function getConfig(override?: unknown) {
   const bindings = await getBindings();
   const genericGateway = Boolean(bindings.MODEL_API_KEY?.trim() || bindings.MODEL_BASE_URL?.trim() || bindings.MODEL_NAME?.trim());
+  const local = override ? null : await readLocalModelGateway("worksheet");
   return resolveModelGateway({
     provider: genericGateway ? bindings.MODEL_PROVIDER?.trim() || "custom" : "supervisor",
     apiKey: bindings.SUPERVISOR_API_KEY?.trim() || (genericGateway ? bindings.MODEL_API_KEY?.trim() : "") || bindings.DEEPSEEK_API_KEY?.trim() || "",
@@ -56,7 +58,7 @@ async function getConfig(override?: unknown) {
       "https://api.deepseek.com"
     ).replace(/\/$/, ""),
     model: bindings.SUPERVISOR_MODEL?.trim() || (genericGateway ? bindings.MODEL_NAME?.trim() : "") || bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
-  }, override);
+  }, override || local);
 }
 
 function compact(value: unknown, limit: number) {
@@ -248,7 +250,7 @@ export async function POST(request: Request) {
   let fallback = createInvestigationWorksheet();
   try {
     const payload = await request.json() as Record<string, unknown>;
-    const config = await getConfig(payload.modelGateway);
+    const config = await getConfig();
     const conversationId = compact(payload.conversationId, 120);
     const turnId = compact(payload.turnId, 120);
     const turnNumber = typeof payload.turnNumber === "number"

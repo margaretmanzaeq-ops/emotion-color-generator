@@ -6,10 +6,11 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "vinext dev",
+    "dev": "node scripts/run-local-app.mjs dev",
     "build": "vinext build",
-    "start": "vinext start",
-    "test": "npm run knowledge:validate && npm run dialogue:compile && npm run build && node --test tests/*.test.mjs",
+    "start": "node scripts/run-local-app.mjs start",
+    "test": "npm run knowledge:validate && npm run dialogue:compile && npm run atmosphere:ui:test && npm run build && node --test tests/*.test.mjs",
+    "atmosphere:ui:test": "tsx --test tests/atmosphere-ui.test.ts tests/relational-scene.test.ts",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "ontology:generate": "node scripts/generate-emotion-color-codebook.mjs && node scripts/generate-emotion-ontology.mjs",
     "knowledge:import:who": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/who-2024-lmm-health/import.json",

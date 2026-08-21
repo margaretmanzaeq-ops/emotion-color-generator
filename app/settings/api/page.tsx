@@ -3,139 +3,376 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  MODEL_AGENT_ROLES,
   MODEL_GATEWAY_PRESETS,
-  MODEL_GATEWAY_STORAGE_KEY,
   normalizeGatewayBaseUrl,
+  type ModelAgentRole,
   type ModelGatewayInput,
 } from "@/lib/model-gateway";
 
-type GatewayForm = ModelGatewayInput & { apiKey: string };
+type SettingsAgentRole = ModelAgentRole | "atmosphere";
+type GatewaySource = "local_file" | "environment" | "none";
+type GatewayForm = ModelGatewayInput & { apiKey: string; hasApiKey?: boolean };
 type HealthResult = {
   ok: boolean;
+  checkedAt?: string;
   code?: string;
-  error?: string;
   message?: string;
-  provider?: string;
-  model?: string;
   status?: number;
-  diagnostics?: { latencyMs?: number; requestId?: string; phase?: string };
+  model?: string;
+  latencyMs?: number;
+  requestId?: string;
+  checks?: Array<{
+    id: "connection" | "chat" | "tool_protocol" | "canvas_protocol";
+    label: string;
+    ok: boolean;
+    code: string;
+    message: string;
+    status?: number;
+    latencyMs?: number;
+  }>;
+};
+type AgentState = {
+  role: SettingsAgentRole;
+  label?: string;
+  source?: GatewaySource;
+  enabled: boolean;
+  configured: boolean;
+  gateway: GatewayForm;
+  health: HealthResult | null;
+};
+type LocalState = {
+  localFile: string;
+  updatedAt: string;
+  agents: Record<ModelAgentRole, AgentState>;
+};
+type AtmosphereState = {
+  localFile: string;
+  updatedAt: string;
+  isolation?: string;
+  agent: AgentState;
 };
 
-const emptyGateway: GatewayForm = { provider: "custom", baseUrl: "", apiKey: "", model: "" };
+const ATMOSPHERE_AGENT = {
+  id: "atmosphere" as const,
+  label: "氛围观察 Agent",
+  description: "独立旁路观察上下文，驱动前端环境变化",
+};
 
-function readSavedGateway(): GatewayForm {
-  if (typeof window === "undefined") return emptyGateway;
-  try {
-    const raw = JSON.parse(window.localStorage.getItem(MODEL_GATEWAY_STORAGE_KEY) || "null") as Partial<GatewayForm> | null;
-    return {
-      provider: typeof raw?.provider === "string" ? raw.provider : "custom",
-      baseUrl: normalizeGatewayBaseUrl(raw?.baseUrl),
-      apiKey: typeof raw?.apiKey === "string" ? raw.apiKey.slice(0, 2048) : "",
-      model: typeof raw?.model === "string" ? raw.model.slice(0, 256) : "",
-    };
-  } catch {
-    return emptyGateway;
-  }
+const SETTINGS_AGENT_ROLES: Array<{ id: SettingsAgentRole; label: string; description: string }> = [
+  ...MODEL_AGENT_ROLES,
+  ATMOSPHERE_AGENT,
+];
+const MODEL_GATEWAY_LOCAL_FILE = ".moodlens/model-gateways.local.json";
+const ATMOSPHERE_GATEWAY_LOCAL_FILE = ".moodlens/atmosphere-gateway.local.json";
+
+function emptyGateway(): GatewayForm {
+  return { provider: "custom", baseUrl: "", apiKey: "", model: "" };
+}
+
+function emptyAgent(role: SettingsAgentRole): AgentState {
+  return { role, enabled: false, configured: false, gateway: emptyGateway(), health: null };
+}
+
+function emptyState(): LocalState {
+  return {
+    localFile: MODEL_GATEWAY_LOCAL_FILE,
+    updatedAt: "",
+    agents: {
+      consultant: emptyAgent("consultant"),
+      worksheet: emptyAgent("worksheet"),
+      supervision: emptyAgent("supervision"),
+    },
+  };
+}
+
+function emptyAtmosphereState(): AtmosphereState {
+  return {
+    localFile: ATMOSPHERE_GATEWAY_LOCAL_FILE,
+    updatedAt: "",
+    agent: emptyAgent("atmosphere"),
+  };
+}
+
+function sourceLabel(source: GatewaySource | undefined, role: SettingsAgentRole) {
+  if (source === "local_file") return "项目文件";
+  if (source === "environment") return role === "atmosphere" ? "ATMOSPHERE_* 环境变量" : ".env.local 环境变量";
+  return "未配置";
 }
 
 export default function ApiSettingsPage() {
-  const [gateway, setGateway] = useState<GatewayForm>(emptyGateway);
-  const [health, setHealth] = useState<HealthResult | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [localState, setLocalState] = useState<LocalState>(emptyState);
+  const [atmosphereState, setAtmosphereState] = useState<AtmosphereState>(emptyAtmosphereState);
+  const [drafts, setDrafts] = useState<Record<SettingsAgentRole, GatewayForm>>({
+    consultant: emptyGateway(),
+    worksheet: emptyGateway(),
+    supervision: emptyGateway(),
+    atmosphere: emptyGateway(),
+  });
+  const [selectedRole, setSelectedRole] = useState<SettingsAgentRole>("consultant");
+  const [checkingRole, setCheckingRole] = useState<SettingsAgentRole | null>(null);
+  const [pageError, setPageError] = useState("");
+
+  async function loadLocalFiles() {
+    const [gatewayResponse, atmosphereResponse] = await Promise.all([
+      fetch("/api/model-gateway", { cache: "no-store" }),
+      fetch("/api/atmosphere-gateway", { cache: "no-store" }),
+    ]);
+    const gatewayBody = await gatewayResponse.json().catch(() => ({})) as LocalState & { error?: string };
+    const atmosphereBody = await atmosphereResponse.json().catch(() => ({})) as AtmosphereState & { error?: string };
+    if (!gatewayResponse.ok || !gatewayBody.agents) throw new Error(gatewayBody.error || "无法读取本地配置文件");
+    if (!atmosphereResponse.ok || !atmosphereBody.agent) throw new Error(atmosphereBody.error || "无法读取氛围 Agent 配置文件");
+    setLocalState(gatewayBody);
+    setAtmosphereState(atmosphereBody);
+    setDrafts({
+      consultant: { ...gatewayBody.agents.consultant.gateway, apiKey: "" },
+      worksheet: { ...gatewayBody.agents.worksheet.gateway, apiKey: "" },
+      supervision: { ...gatewayBody.agents.supervision.gateway, apiKey: "" },
+      atmosphere: { ...atmosphereBody.agent.gateway, apiKey: "" },
+    });
+  }
 
   useEffect(() => {
-    const restored = readSavedGateway();
-    queueMicrotask(() => setGateway(restored));
+    let active = true;
+    const loadTimer = window.setTimeout(() => {
+      void loadLocalFiles().catch((error) => {
+        if (active) setPageError(error instanceof Error ? error.message : "无法读取本地配置文件");
+      });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(loadTimer);
+    };
   }, []);
+
+  const selectedAgent = SETTINGS_AGENT_ROLES.find((item) => item.id === selectedRole)!;
+  const draft = drafts[selectedRole];
+  const stored = selectedRole === "atmosphere" ? atmosphereState.agent : localState.agents[selectedRole];
+  const modelGatewayLocalFile = localState.localFile || MODEL_GATEWAY_LOCAL_FILE;
+  const atmosphereGatewayLocalFile = atmosphereState.localFile || ATMOSPHERE_GATEWAY_LOCAL_FILE;
+  const selectedLocalFile = selectedRole === "atmosphere" ? atmosphereGatewayLocalFile : modelGatewayLocalFile;
+
+  function agentState(role: SettingsAgentRole) {
+    return role === "atmosphere" ? atmosphereState.agent : localState.agents[role];
+  }
+
+  function updateDraft(next: Partial<GatewayForm>) {
+    setDrafts((current) => ({ ...current, [selectedRole]: { ...current[selectedRole], ...next } }));
+  }
 
   function chooseProvider(value: string) {
     const preset = MODEL_GATEWAY_PRESETS.find((item) => item.id === value);
-    setGateway(preset
-      ? { provider: preset.id, baseUrl: preset.baseUrl, model: preset.model, apiKey: gateway.apiKey }
-      : { ...gateway, provider: "custom" });
-    setHealth(null);
-  }
-
-  function update(field: keyof GatewayForm, value: string) {
-    setGateway((current) => ({ ...current, [field]: value }));
-    setHealth(null);
-    setSaved(false);
+    updateDraft(preset ? { provider: preset.id, baseUrl: preset.baseUrl, model: preset.model } : { provider: "custom" });
   }
 
   async function checkAndSave() {
-    setChecking(true);
-    setHealth(null);
+    const role = selectedRole;
     const normalized = {
-      ...gateway,
-      baseUrl: normalizeGatewayBaseUrl(gateway.baseUrl),
-      apiKey: gateway.apiKey.trim().slice(0, 2048),
-      model: gateway.model.trim().slice(0, 256),
+      ...drafts[role],
+      baseUrl: normalizeGatewayBaseUrl(drafts[role].baseUrl),
+      apiKey: drafts[role].apiKey.trim(),
+      model: drafts[role].model.trim(),
     };
-    setGateway(normalized);
+    setCheckingRole(role);
+    setPageError("");
     try {
-      const response = await fetch("/api/model-gateway", {
+      const response = await fetch(role === "atmosphere" ? "/api/atmosphere-gateway" : "/api/model-gateway", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ modelGateway: normalized }),
+        body: JSON.stringify(role === "atmosphere"
+          ? { modelGateway: normalized }
+          : { role, modelGateway: normalized }),
       });
-      const result = await response.json().catch(() => ({})) as HealthResult;
-      setHealth(result);
-      if (response.ok && result.ok) {
-        window.localStorage.setItem(MODEL_GATEWAY_STORAGE_KEY, JSON.stringify(normalized));
-        setSaved(true);
+      const body = await response.json().catch(() => ({})) as AgentState & { error?: string; message?: string; code?: string };
+      if (!body.role) throw new Error(body.error || "本地配置文件写入失败");
+      await loadLocalFiles();
+      if (!response.ok) {
+        const errorMessage = body.message || body.error || "API 检测未通过，失败结果已保存到项目文件";
+        setPageError(`${body.code ? `[${body.code}] ` : ""}${errorMessage}`);
       }
-    } catch {
-      setHealth({ ok: false, code: "local_api_unreachable", error: "无法访问本地检测接口，请确认项目开发服务已经启动" });
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "本地配置文件写入失败");
     } finally {
-      setChecking(false);
+      setCheckingRole(null);
     }
   }
 
-  function clearSaved() {
-    window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
-    setGateway(emptyGateway);
-    setHealth(null);
-    setSaved(false);
+  async function clearCurrent() {
+    setPageError("");
+    try {
+      const response = await fetch(
+        selectedRole === "atmosphere" ? "/api/atmosphere-gateway" : `/api/model-gateway?role=${selectedRole}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error || "清除失败");
+      }
+      await loadLocalFiles();
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "清除失败");
+    }
   }
 
-  const selectedProvider = gateway.provider || "custom";
+  function copyConsultantDraft() {
+    setDrafts((current) => ({
+      ...current,
+      worksheet: { ...current.consultant },
+      supervision: { ...current.consultant },
+      atmosphere: { ...current.consultant },
+    }));
+  }
+
   return (
     <main className="apiSettingsPage">
       <header className="apiSettingsHeader">
         <div>
-          <p className="eyebrow">MoodLens AI · Local deployment</p>
-          <h1>本地模型 API 部署</h1>
-          <p>在当前项目运行自己的模型接口。配置保存在当前浏览器，检测请求由项目本地服务端代理，不依赖在线转接站。</p>
+          <p className="eyebrow">MoodLens AI · Local file deployment</p>
+          <h1>四个 Agent，本地文件配置</h1>
+          <p>浏览器提交后，项目服务端会分别检测 API，并写入项目目录中的本地配置文件。氛围观察 Agent 使用独立文件，只作为旁路观察者读取对话上下文。</p>
         </div>
-        <nav><Link href="/">返回聊天</Link><Link href="/architecture">查看架构</Link></nav>
+        <nav>
+          <Link href="/">返回聊天</Link>
+          <Link href="/architecture">查看架构</Link>
+        </nav>
       </header>
 
-      <section className="apiSettingsSteps" aria-label="本地部署状态">
-        <div><span>01</span><strong>填写网关</strong><small>选择服务商或自定义 OpenAI-compatible 地址</small></div>
-        <div className={health?.ok ? "stepReady" : ""}><span>02</span><strong>检测连通</strong><small>{health?.ok ? "最小请求已成功返回" : "发送一次最小模型请求"}</small></div>
-        <div className={saved ? "stepReady" : ""}><span>03</span><strong>本机使用</strong><small>{saved ? "聊天和三个 Agent 将使用此配置" : "通过后保存到本机"}</small></div>
+      <section className="apiSettingsSteps" aria-label="四个 Agent 的本地部署状态">
+        {SETTINGS_AGENT_ROLES.map((agent, index) => {
+          const state = agentState(agent.id);
+          const status = state.enabled && state.health?.ok
+            ? `${state.health.model || state.gateway.model} 已跑通`
+            : state.health
+              ? "上次检测未通过"
+              : state.source === "environment" && state.configured
+                ? "来自环境变量，尚未写入项目文件"
+                : agent.description;
+          return (
+            <button
+              type="button"
+              key={agent.id}
+              className={`${selectedRole === agent.id ? "stepSelected" : ""} ${state.enabled && state.health?.ok ? "stepReady" : ""}`}
+              onClick={() => setSelectedRole(agent.id)}
+            >
+              <span>0{index + 1}</span>
+              <strong>{agent.label}</strong>
+              <small>{status}</small>
+            </button>
+          );
+        })}
       </section>
 
       <div className="apiSettingsGrid">
         <section className="apiSettingsForm" aria-labelledby="api-form-title">
-          <div className="sectionHeading"><p className="eyebrow">Gateway settings</p><h2 id="api-form-title">模型服务配置</h2></div>
-          <label><span>服务商</span><select value={selectedProvider} onChange={(event) => chooseProvider(event.target.value)}>{MODEL_GATEWAY_PRESETS.map((preset) => <option value={preset.id} key={preset.id}>{preset.label}</option>)}</select></label>
-          <label><span>Base URL</span><input value={gateway.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} placeholder="https://api.openai.com/v1" /></label>
-          <label><span>模型名称</span><input value={gateway.model} onChange={(event) => update("model", event.target.value)} placeholder="gpt-4o-mini" /></label>
-          <label><span>API Key</span><input type="password" value={gateway.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder="sk-..." autoComplete="off" /></label>
-          <div className="apiFormActions"><button type="button" onClick={clearSaved}>清除本机配置</button><button type="button" className="primaryAction" disabled={checking} onClick={() => void checkAndSave()}>{checking ? "正在检测…" : "检测并保存"}</button></div>
-          <small className="apiPrivacyNote">API Key 只写入当前浏览器 localStorage，不会写进项目文件。聊天请求会把它交给当前项目的本地 API 路由，再由该路由访问你填写的模型服务。</small>
+          <div className="agentRoleTabs" role="tablist">
+            {SETTINGS_AGENT_ROLES.map((agent) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRole === agent.id}
+                className={selectedRole === agent.id ? "active" : ""}
+                onClick={() => setSelectedRole(agent.id)}
+                key={agent.id}
+              >
+                {agent.label}
+              </button>
+            ))}
+          </div>
+          <div className="sectionHeading">
+            <p className="eyebrow">{selectedAgent.id} gateway</p>
+            <h2 id="api-form-title">{selectedAgent.label}</h2>
+            <small>{selectedAgent.description}</small>
+          </div>
+          <label>
+            <span>服务商</span>
+            <select value={draft.provider || "custom"} onChange={(event) => chooseProvider(event.target.value)}>
+              {MODEL_GATEWAY_PRESETS.map((preset) => <option value={preset.id} key={preset.id}>{preset.label}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Base URL</span>
+            <input value={draft.baseUrl} onChange={(event) => updateDraft({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" />
+          </label>
+          <label>
+            <span>模型名称</span>
+            <input value={draft.model} onChange={(event) => updateDraft({ model: event.target.value })} placeholder="gpt-4o-mini" />
+          </label>
+          <label>
+            <span>API Key</span>
+            <input
+              type="password"
+              value={draft.apiKey}
+              onChange={(event) => updateDraft({ apiKey: event.target.value })}
+              placeholder={stored.gateway.hasApiKey
+                ? stored.source === "environment"
+                  ? "已在环境变量配置；检测后写入项目文件"
+                  : "已保存在项目文件；留空表示保持不变"
+                : "sk-..."}
+              autoComplete="off"
+            />
+          </label>
+          <div className="apiFormUtility">
+            <button type="button" onClick={copyConsultantDraft}>将咨询师草稿复制到其它 Agent</button>
+          </div>
+          <div className="apiFormActions">
+            <button type="button" onClick={() => void clearCurrent()}>清除当前 Agent</button>
+            <button type="button" className="primaryAction" disabled={checkingRole !== null} onClick={() => void checkAndSave()}>
+              {checkingRole === selectedRole ? "检测并写入中…" : "检测并写入项目文件"}
+            </button>
+          </div>
+          <small className="apiPrivacyNote">真实 API Key 保存于 `{selectedLocalFile}`。页面不会回显 Key；该目录已加入 `.gitignore` 和打包排除规则。</small>
+          {pageError && <p className="apiPageError" role="alert">{pageError}</p>}
         </section>
 
-        <section className={`apiHealthPanel ${health ? health.ok ? "healthSuccess" : "healthFailure" : ""}`} aria-live="polite" aria-labelledby="api-health-title">
-          <div className="sectionHeading"><p className="eyebrow">Runtime check</p><h2 id="api-health-title">运行状态</h2></div>
-          {!health && <div className="healthEmpty"><span className="healthIcon">?</span><strong>还没有检测</strong><p>点击“检测并保存”，项目会对选定模型发送一个只返回 OK 的最小请求。</p></div>}
-          {health && <div className="healthResult"><span className="healthIcon">{health.ok ? "✓" : "!"}</span><strong>{health.ok ? "API 已跑通" : "API 尚未跑通"}</strong><p>{health.ok ? health.message : health.error}</p><dl><div><dt>服务商</dt><dd>{health.provider || gateway.provider || "custom"}</dd></div><div><dt>模型</dt><dd>{health.model || gateway.model || "未填写"}</dd></div><div><dt>状态</dt><dd>{health.status || "本地检测"}</dd></div><div><dt>耗时</dt><dd>{typeof health.diagnostics?.latencyMs === "number" ? `${health.diagnostics.latencyMs} ms` : "-"}</dd></div></dl>{health.diagnostics?.requestId && <small>检测编号：{health.diagnostics.requestId}</small>}</div>}
+        <section className={`apiHealthPanel ${stored.health ? stored.health.ok ? "healthSuccess" : "healthFailure" : ""}`} aria-live="polite" aria-labelledby="api-health-title">
+          <div className="sectionHeading">
+            <p className="eyebrow">Runtime check</p>
+            <h2 id="api-health-title">{selectedAgent.label}运行状态</h2>
+          </div>
+          {!stored.health && (
+            <div className="healthEmpty">
+              <span className="healthIcon">?</span>
+              <strong>{stored.source === "environment" ? "发现环境变量配置" : "项目文件中尚无检测结果"}</strong>
+              <p>{stored.source === "environment" ? "当前运行时可以使用环境配置；点击检测按钮后，会把它迁移到本地项目文件。" : "点击检测按钮，本地服务端会测试 API 并把配置与结果一起写入项目文件。"}</p>
+            </div>
+          )}
+          {stored.health && (
+            <div className="healthResult">
+              <span className="healthIcon">{stored.health.ok ? "✓" : "!"}</span>
+              <strong>{stored.health.ok ? "当前 Agent 已启用" : "当前 Agent 未启用"}</strong>
+              <p>{stored.health.message}</p>
+              <dl>
+                <div><dt>Agent</dt><dd>{selectedAgent.label}</dd></div>
+                <div><dt>来源</dt><dd>{sourceLabel(stored.source, selectedRole)}</dd></div>
+                <div><dt>服务商</dt><dd>{stored.gateway.provider}</dd></div>
+                <div><dt>模型</dt><dd>{stored.health.model || stored.gateway.model}</dd></div>
+                <div><dt>耗时</dt><dd>{typeof stored.health.latencyMs === "number" ? `${stored.health.latencyMs} ms` : "-"}</dd></div>
+                <div><dt>结果代码</dt><dd>{stored.health.code || "-"}</dd></div>
+              </dl>
+              {selectedRole === "consultant" && stored.health.checks?.length === 4 && (
+                <div className="consultantCapabilityChecks" aria-label="咨询师 API 四级检测结果">
+                  {stored.health.checks.map((check, index) => (
+                    <article className={check.ok ? "capabilityPassed" : "capabilityFailed"} key={check.id}>
+                      <span>0{index + 1}</span>
+                      <div>
+                        <strong>{check.label}</strong>
+                        <p>{check.message}</p>
+                        <code>{check.code}</code>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+              <small>文件检测时间：{new Date(stored.health.checkedAt || "").toLocaleString("zh-CN")}</small>
+            </div>
+          )}
         </section>
       </div>
 
-      <section className="apiLocalRunNote"><strong>本地启动</strong><span>复制 `.env.example` 为 `.env.local`（可选），执行 `npm install` 后运行 `npm run dev`，再打开此页面。Ollama 等本机服务请确保监听地址能被当前项目服务访问。</span></section>
+      <section className="apiLocalRunNote">
+        <strong>配置文件</strong>
+        <span>{modelGatewayLocalFile}；{atmosphereGatewayLocalFile}。只有本机 `localhost` 页面可读写这些文件；失败的配置会保存但不会启用，检测通过后才进入各自 Agent 的运行链路。</span>
+      </section>
     </main>
   );
 }

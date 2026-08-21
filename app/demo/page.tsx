@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { builtInDemoCase as demo } from "@/lib/demo-case";
+import { AtmosphereDemoReplay } from "@/app/demo/atmosphere-demo-replay";
 
 export default function DemoPage() {
   return (
@@ -52,6 +53,11 @@ export default function DemoPage() {
             <dl><div><dt>用户证据</dt><dd>“{item.evidence}”</dd></div><div><dt>理论描述</dt><dd>{item.theory}</dd></div><div><dt>理论选择根据</dt><dd>{item.rationale}</dd></div></dl>
           </details>)}
         </div>
+      </section>
+
+      <section className="demoBand demoAtmosphereBand">
+        <div className="demoSectionTitle"><span>05</span><div><h2>关系环境固定回放</h2><p>同一组经过脱敏的原话如何推动外围环境缓慢变化；这是演示数据，不调用模型，也不进入咨询师主链。</p></div></div>
+        <AtmosphereDemoReplay steps={demo.atmosphereReplay} />
       </section>
     </main>
   );

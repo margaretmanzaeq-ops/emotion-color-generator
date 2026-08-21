@@ -48,6 +48,7 @@ next-env.d.ts
 /site.tar.gz
 /releases/
 /资料/
+/.moodlens/
 
 # Private, full-text literature generated from local MinerU exports.
 /knowledge/dialogue/private-sources/

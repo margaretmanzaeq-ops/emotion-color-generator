@@ -77,11 +77,38 @@ import {
   type CanvasInquiry,
 } from "@/lib/canvas-inquiry";
 import {
-  MODEL_GATEWAY_PRESETS,
-  MODEL_GATEWAY_STORAGE_KEY,
-  normalizeGatewayBaseUrl,
-  type ModelGatewayInput,
-} from "@/lib/model-gateway";
+  applyAtmosphereEvent,
+  buildAtmosphereObservationPacket,
+  createConversationAtmosphereState,
+  dismissAtmosphereSignal,
+  recordAtmosphereRequestDiagnostic,
+  requestAtmosphereObservation,
+  sanitizeConversationAtmosphereState,
+  setAtmosphereEchoFeedback,
+  type AtmosphereMotionPreference,
+  type ConversationAtmosphereState,
+  type ResponsePhase,
+} from "@/lib/atmosphere-ui";
+import {
+  AtmosphereDock,
+  AtmosphereEcho,
+  AtmosphereInspector,
+  ConversationEnvironment,
+  ResponsePresence,
+} from "@/app/components/environment/conversation-environment";
+import {
+  RelationalConversationStage,
+  RelationalDialogue,
+  RelationalUserSide,
+} from "@/app/components/environment/relational-conversation-stage";
+import {
+  isRelationalSceneId,
+  relationalSceneDescriptions,
+  relationalSceneIds,
+  relationalSceneLabels,
+  type RelationalSceneId,
+} from "@/lib/relational-scene";
+import type { AtmosphereEvent, AtmosphereObservationMode } from "@/lib/atmosphere-observer-core";
 
 type ExperienceMode = "assessment";
 type ConversationMode = "assessment";
@@ -158,6 +185,7 @@ type ConversationThread = ConversationSession & {
   supervisionStatus: SupervisionCheckpointStatus;
   investigationWorksheet: InvestigationWorksheet;
   canvasInquiry: CanvasInquiry | null;
+  atmosphere: ConversationAtmosphereState;
 };
 
 type ConversationWorkspace = {
@@ -170,9 +198,6 @@ type ChatRequestError = Error & {
   code?: string;
   requestId?: string;
 };
-
-type LocalModelGateway = ModelGatewayInput & { apiKey: string };
-
 
 const supervisionCheckpointStore = createLocalWorkspaceSupervisionCheckpointStore<
   ConversationThread,
@@ -227,7 +252,11 @@ const oldestWorkspaceStorageKey = "moodlens-local-workspace-v7";
 const olderWorkspaceStorageKey = "moodlens-local-workspace-v8";
 const previousWorkspaceStorageKey = "moodlens-local-workspace-v9";
 const immediatePreviousWorkspaceStorageKey = "moodlens-local-workspace-v10";
-const workspaceStorageKey = "moodlens-local-workspace-v11";
+const v11WorkspaceStorageKey = "moodlens-local-workspace-v11";
+const workspaceStorageKey = "moodlens-local-workspace-v12";
+const reviewModeStorageKey = "moodlens-review-mode-v1";
+const atmosphereMotionStorageKey = "moodlens-atmosphere-motion-v1";
+const relationalSceneStorageKey = "moodlens-relational-scene-v1";
 const supersededWorkspaceStorageKeys = [
   legacyWorkspaceStorageKey,
   oldestWorkspaceStorageKey,
@@ -276,6 +305,7 @@ function createConversationThread(
     supervisionStatus: "idle",
     investigationWorksheet: createInvestigationWorksheet(id),
     canvasInquiry: null,
+    atmosphere: createConversationAtmosphereState(),
   };
 }
 
@@ -524,6 +554,7 @@ function sanitizeConversationThread(
       worksheetFallback,
     ),
     canvasInquiry: sanitizeCanvasInquiry(raw.canvasInquiry, canvas),
+    atmosphere: sanitizeConversationAtmosphereState(raw.atmosphere),
   };
 }
 
@@ -585,6 +616,7 @@ function migrateLegacyWorkspace(
     canvasHistory: legacyHistory,
     canvasTombstones: [],
     canvasInquiry: null,
+    atmosphere: createConversationAtmosphereState(),
     preferences: legacyPreferences,
     title: session.userTurnCount ? "已迁移的自我理解对话" : fallback.title,
   };
@@ -605,9 +637,22 @@ function formatMessageTime(value: string) {
   return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
-function messageDelay(content: string, index: number) {
-  const base = index === 0 ? 240 : 420;
-  return Math.min(1_250, base + content.length * 9);
+function messageDelay(
+  content: string,
+  index: number,
+  count: number,
+  elapsedMs: number,
+  immediate: boolean,
+) {
+  if (immediate) return index === 0 ? 0 : 80;
+  const totalBudget = elapsedMs < 2_000 ? 1_000 : elapsedMs < 6_000 ? 700 : 400;
+  if (elapsedMs >= 6_000 && index === 0) return 0;
+  const range = elapsedMs < 2_000 ? [180, 500] : elapsedMs < 6_000 ? [120, 320] : [80, 180];
+  return Math.min(
+    Math.floor(totalBudget / Math.max(1, count)),
+    range[1],
+    Math.max(range[0], 80 + content.length * 3),
+  );
 }
 
 function wait(milliseconds: number) {
@@ -626,7 +671,6 @@ async function updateInvestigationWorksheetViaApi(input: {
   userMessage: string;
   worksheet: InvestigationWorksheet;
   canvas: EmotionCanvas;
-  modelGateway?: ModelGatewayInput;
 }) {
   const fallback = deterministicWorksheetAppend(input.worksheet, {
     conversationId: input.conversationId,
@@ -1021,7 +1065,16 @@ export default function Home() {
   const [userTurnCount, setUserTurnCount] = useState(0);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [deliveryStatus, setDeliveryStatus] = useState<"thinking" | "typing">("thinking");
+  const [responsePhase, setResponsePhase] = useState<ResponsePhase>("idle");
+  const [responseStartedAt, setResponseStartedAt] = useState<number | null>(null);
+  const [atmosphere, setAtmosphere] = useState<ConversationAtmosphereState>(
+    createConversationAtmosphereState,
+  );
+  const [atmosphereInspectorOpen, setAtmosphereInspectorOpen] = useState(false);
+  const [atmosphereMotion, setAtmosphereMotion] = useState<AtmosphereMotionPreference>("gentle");
+  const [relationalScene, setRelationalScene] = useState<RelationalSceneId>("consulting_room");
+  const [reviewMode, setReviewMode] = useState(false);
+  const [frozenAtmosphere, setFrozenAtmosphere] = useState<ConversationAtmosphereState["snapshot"] | null>(null);
   const [showConvergenceActions, setShowConvergenceActions] = useState(false);
   const [consultantInteraction, setConsultantInteraction] = useState<ConsultantInteraction | null>(null);
   const [failedCanvasCommand, setFailedCanvasCommand] = useState<"checkpoint" | "finish" | null>(null);
@@ -1044,13 +1097,6 @@ export default function Home() {
     configured: false,
     model: "deepseek-v4-flash",
   });
-  const [modelGateway, setModelGateway] = useState<LocalModelGateway>({
-    provider: "",
-    baseUrl: "",
-    apiKey: "",
-    model: "",
-  });
-  const [modelGatewayOpen, setModelGatewayOpen] = useState(false);
   const [notice, setNotice] = useState("每个对话都有独立画布与上下文");
   const [workspaceHydrated, setWorkspaceHydrated] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState("assessment-default");
@@ -1061,8 +1107,26 @@ export default function Home() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const conversationWorkspaceRef = useRef<ConversationWorkspace>(conversationWorkspace);
   const activeConversationIdRef = useRef(activeConversationId);
+  const activeAtmosphereRef = useRef(atmosphere);
   const sendingRef = useRef(false);
   const startedTurnNumbersRef = useRef<Record<string, number>>({});
+  const atmosphereRequestControllersRef = useRef<Record<string, AbortController>>({});
+  const responseSettleTimerRef = useRef<number | null>(null);
+  const responsePhaseRef = useRef<ResponsePhase>("idle");
+
+  useEffect(() => {
+    activeAtmosphereRef.current = atmosphere;
+  }, [atmosphere]);
+
+  function setResponseStage(phase: ResponsePhase) {
+    responsePhaseRef.current = phase;
+    setResponsePhase(phase);
+  }
+
+  useEffect(() => () => {
+    Object.values(atmosphereRequestControllersRef.current).forEach((controller) => controller.abort());
+    if (responseSettleTimerRef.current !== null) window.clearTimeout(responseSettleTimerRef.current);
+  }, []);
 
   const conversationThreads = useMemo(() => {
     return conversationWorkspace.order
@@ -1077,6 +1141,7 @@ export default function Home() {
     [messages],
   );
   const safetySupervisorVisible = conversationState.safety.supervisorActive || latestAssistantSpeaker === "safety_supervisor";
+  const visibleChatView: ChatView = reviewMode ? chatView : "wide";
 
   function installConversationWorkspace(workspace: ConversationWorkspace) {
     conversationWorkspaceRef.current = workspace;
@@ -1101,6 +1166,7 @@ export default function Home() {
       canvas,
       canvasHistory,
       canvasTombstones,
+      atmosphere,
       preferences,
       updatedAt: new Date().toISOString(),
     };
@@ -1135,6 +1201,10 @@ export default function Home() {
     setCanvas(thread.canvas);
     setCanvasHistory(thread.canvasHistory);
     setCanvasTombstones(thread.canvasTombstones);
+    activeAtmosphereRef.current = thread.atmosphere;
+    setAtmosphere(thread.atmosphere);
+    setFrozenAtmosphere(null);
+    setAtmosphereInspectorOpen(false);
     setPreferences(thread.preferences);
     setTraces([]);
     setCanvasInspectorOpen(false);
@@ -1155,10 +1225,23 @@ export default function Home() {
     return canvas[selectedCanvasRecord.layer].find((item) => item.code === selectedCanvasRecord.code) ?? null;
   }, [canvas, selectedCanvasRecord]);
   useEffect(() => {
+    const storedMotion = window.localStorage.getItem(atmosphereMotionStorageKey);
+    const restoredMotion = storedMotion === "full" || storedMotion === "gentle" || storedMotion === "off"
+      ? storedMotion
+      : "gentle";
+    const restoredReviewMode = window.localStorage.getItem(reviewModeStorageKey) === "review";
+    const storedScene = window.localStorage.getItem(relationalSceneStorageKey);
+    const restoredScene = isRelationalSceneId(storedScene) ? storedScene : "consulting_room";
+    queueMicrotask(() => {
+      setAtmosphereMotion(restoredMotion);
+      setReviewMode(restoredReviewMode);
+      setRelationalScene(restoredScene);
+    });
     const currentStoredWorkspace = window.localStorage.getItem(workspaceStorageKey);
     const previousStoredWorkspace = currentStoredWorkspace
       ? null
-      : window.localStorage.getItem(immediatePreviousWorkspaceStorageKey) ??
+      : window.localStorage.getItem(v11WorkspaceStorageKey) ??
+        window.localStorage.getItem(immediatePreviousWorkspaceStorageKey) ??
         window.localStorage.getItem(previousWorkspaceStorageKey) ??
         window.localStorage.getItem(olderWorkspaceStorageKey) ??
         window.localStorage.getItem(oldestWorkspaceStorageKey);
@@ -1215,74 +1298,16 @@ export default function Home() {
       }
     }
 
-    const savedGateway = window.localStorage.getItem(MODEL_GATEWAY_STORAGE_KEY);
-    let hasSavedGateway = false;
-    if (savedGateway) {
-      try {
-        const parsed = JSON.parse(savedGateway) as Partial<LocalModelGateway>;
-        const restoredGateway = {
-          provider: typeof parsed.provider === "string" ? parsed.provider : "",
-          baseUrl: normalizeGatewayBaseUrl(parsed.baseUrl),
-          apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.slice(0, 2048) : "",
-          model: typeof parsed.model === "string" ? parsed.model.slice(0, 256) : "",
-        };
-        queueMicrotask(() => setModelGateway(restoredGateway));
-        if (parsed.apiKey && parsed.baseUrl && parsed.model) {
-          hasSavedGateway = true;
-          queueMicrotask(() => setApiState((current) => ({
-              ...current,
-              checked: true,
-              configured: true,
-              model: String(parsed.model).slice(0, 256),
-              provider: typeof parsed.provider === "string" ? parsed.provider : "custom",
-              baseUrl: normalizeGatewayBaseUrl(parsed.baseUrl),
-            })));
-        }
-      } catch {
-        window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
-      }
-    }
-    if (!hasSavedGateway) {
-      getConsultantStatus()
-        .then((state) => setApiState({ ...state, checked: true }))
-        .catch(() => setApiState((current) => ({ ...current, checked: true })));
-    }
+    getConsultantStatus()
+      .then((state) => setApiState({ ...state, checked: true }))
+      .catch(() => setApiState((current) => ({ ...current, checked: true })));
   }, []);
 
-  function updateModelGateway(next: Partial<LocalModelGateway>) {
-    setModelGateway((current) => ({ ...current, ...next }));
-  }
-
-  function saveModelGateway() {
-    const normalized = {
-      ...modelGateway,
-      baseUrl: normalizeGatewayBaseUrl(modelGateway.baseUrl),
-      apiKey: modelGateway.apiKey.trim().slice(0, 2048),
-      model: modelGateway.model.trim().slice(0, 256),
-    };
-    setModelGateway(normalized);
-    window.localStorage.setItem(MODEL_GATEWAY_STORAGE_KEY, JSON.stringify(normalized));
-    setModelGatewayOpen(false);
-    setApiState((current) => ({
-      ...current,
-      checked: true,
-      configured: Boolean(normalized.apiKey && normalized.baseUrl && normalized.model),
-      model: normalized.model || current.model,
-      provider: normalized.provider || current.provider,
-      baseUrl: normalized.baseUrl || current.baseUrl,
-    }));
-    setNotice("模型 API 配置已保存；密钥只保存在当前浏览器，并通过服务端请求使用");
-    void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
-  }
-
-  function clearModelGateway() {
-    const empty = { provider: "", baseUrl: "", apiKey: "", model: "" };
-    setModelGateway(empty);
-    window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
-    setModelGatewayOpen(false);
-    void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
-    setNotice("已清除浏览器中的自定义模型 API 配置，将恢复服务端默认配置");
-  }
+  useEffect(() => {
+    window.localStorage.setItem(atmosphereMotionStorageKey, atmosphereMotion);
+    window.localStorage.setItem(reviewModeStorageKey, reviewMode ? "review" : "experience");
+    window.localStorage.setItem(relationalSceneStorageKey, relationalScene);
+  }, [atmosphereMotion, relationalScene, reviewMode]);
 
   useEffect(() => {
     if (!workspaceHydrated) return;
@@ -1303,6 +1328,7 @@ export default function Home() {
       canvas,
       canvasHistory,
       canvasTombstones,
+      atmosphere,
       preferences,
       updatedAt: new Date().toISOString(),
     };
@@ -1316,7 +1342,7 @@ export default function Home() {
       window.localStorage.setItem(
         workspaceStorageKey,
         JSON.stringify({
-          version: 11,
+          version: 12,
           chatView,
           activeConversationId,
           workspace,
@@ -1331,6 +1357,7 @@ export default function Home() {
     canvas,
     canvasHistory,
     canvasTombstones,
+    atmosphere,
     messages,
     input,
     userTurnCount,
@@ -1574,6 +1601,11 @@ export default function Home() {
     if (isSending || !activeThread) return;
     if (!window.confirm(`删除“${activeThread.title}”及其本地上下文？此操作无法撤销。`)) return;
     const deletedConversationId = activeThread.id;
+    Object.entries(atmosphereRequestControllersRef.current).forEach(([eventId, controller]) => {
+      if (!eventId.startsWith(`${deletedConversationId}:`)) return;
+      controller.abort();
+      delete atmosphereRequestControllersRef.current[eventId];
+    });
     delete startedTurnNumbersRef.current[deletedConversationId];
     const deleteDebugLogs = window.confirm("同时删除这个对话的调试日志？\n\n选择“确定”删除日志；选择“取消”仅删除正式对话。");
     const workspace = commitActiveThread();
@@ -1602,12 +1634,134 @@ export default function Home() {
       : "该对话及上下文已删除；调试日志仍保留");
   }
 
+  function applyAtmosphereToConversation(conversationId: string, event: AtmosphereEvent) {
+    const workspace = conversationWorkspaceRef.current;
+    const target = workspace.threads[conversationId];
+    if (!target || event.conversationId !== conversationId) return;
+    const base = activeConversationIdRef.current === conversationId
+      ? activeAtmosphereRef.current
+      : target.atmosphere;
+    const nextAtmosphere = applyAtmosphereEvent(base, event);
+    if (nextAtmosphere === base) return;
+    const nextThread = { ...target, atmosphere: nextAtmosphere, updatedAt: new Date().toISOString() };
+    installConversationWorkspace({
+      ...workspace,
+      threads: { ...workspace.threads, [conversationId]: nextThread },
+    });
+    if (activeConversationIdRef.current === conversationId) {
+      activeAtmosphereRef.current = nextAtmosphere;
+      setAtmosphere(nextAtmosphere);
+    }
+  }
+
+  function recordAtmosphereDegradation(
+    conversationId: string,
+    diagnostic: Parameters<typeof recordAtmosphereRequestDiagnostic>[1],
+  ) {
+    const workspace = conversationWorkspaceRef.current;
+    const target = workspace.threads[conversationId];
+    if (!target) return;
+    const base = activeConversationIdRef.current === conversationId
+      ? activeAtmosphereRef.current
+      : target.atmosphere;
+    const nextAtmosphere = recordAtmosphereRequestDiagnostic(base, diagnostic);
+    installConversationWorkspace({
+      ...workspace,
+      threads: {
+        ...workspace.threads,
+        [conversationId]: { ...target, atmosphere: nextAtmosphere, updatedAt: diagnostic.recordedAt },
+      },
+    });
+    if (activeConversationIdRef.current === conversationId) {
+      activeAtmosphereRef.current = nextAtmosphere;
+      setAtmosphere(nextAtmosphere);
+    }
+  }
+
+  function observeAtmosphere(input: {
+    mode: AtmosphereObservationMode;
+    conversationId: string;
+    turnId: string;
+    turnNumber: number;
+    currentUserTurn?: { content: string; sentAt: string };
+    conversationWindow: ChatMessage[];
+    worksheet: InvestigationWorksheet;
+    canvas: EmotionCanvas;
+    closureSnapshot?: {
+      fullUserEvidence: Array<{ turnId: string; quote: string }>;
+      finalCanvasRevision: number;
+    };
+  }) {
+    const target = conversationWorkspaceRef.current.threads[input.conversationId];
+    const sourceAtmosphere = activeConversationIdRef.current === input.conversationId
+      ? activeAtmosphereRef.current
+      : target?.atmosphere ?? createConversationAtmosphereState();
+    const packet = buildAtmosphereObservationPacket({
+      ...input,
+      conversationWindow: input.conversationWindow.flatMap((message) =>
+        message.kind === "canvas" || message.kind === "canvas_event"
+          ? []
+          : [{
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              sentAt: message.sentAt,
+            }],
+      ),
+      recentEvents: sourceAtmosphere.events,
+    });
+    const controller = new AbortController();
+    atmosphereRequestControllersRef.current[packet.eventId]?.abort();
+    atmosphereRequestControllersRef.current[packet.eventId] = controller;
+    const requestStartedAt = Date.now();
+    void requestAtmosphereObservation(
+      packet,
+      input.mode === "closure" ? 11_000 : 7_000,
+      controller.signal,
+    ).then((result) => {
+      if (result.event) applyAtmosphereToConversation(input.conversationId, result.event);
+      else recordAtmosphereDegradation(input.conversationId, {
+        eventId: packet.eventId,
+        code: result.code,
+        degraded: result.degraded,
+        latencyMs: result.diagnostics?.latencyMs ?? Date.now() - requestStartedAt,
+        recordedAt: new Date().toISOString(),
+      });
+    }).finally(() => {
+      if (atmosphereRequestControllersRef.current[packet.eventId] === controller) {
+        delete atmosphereRequestControllersRef.current[packet.eventId];
+      }
+    });
+  }
+
+  function dismissActiveAtmosphereSignal(signalId: string) {
+    const next = dismissAtmosphereSignal(activeAtmosphereRef.current, signalId);
+    activeAtmosphereRef.current = next;
+    setAtmosphere(next);
+    setNotice("已撤下这条不贴近的环境观察；正式画布没有改变");
+  }
+
+  function updateAtmosphereEchoFeedback(feedback: "accepted" | "rejected" | "undecided") {
+    const next = setAtmosphereEchoFeedback(activeAtmosphereRef.current, feedback);
+    activeAtmosphereRef.current = next;
+    setAtmosphere(next);
+  }
+
+  function toggleFrozenAtmosphere() {
+    setFrozenAtmosphere((current) => current ? null : { ...activeAtmosphereRef.current.snapshot });
+  }
+
   async function runTurn(
     text: string,
     options: { command?: "start" | "checkpoint" | "finish"; displayText?: string } = {},
   ) {
     const content = text.trim();
     if (!content || sendingRef.current || sessionComplete || !preferences.style.locked) return;
+    const turnStartedAt = Date.now();
+    if (responseSettleTimerRef.current !== null) {
+      window.clearTimeout(responseSettleTimerRef.current);
+      responseSettleTimerRef.current = null;
+    }
     const command = options.command ?? (
       /^(?:请)?(?:调用|生成|整理)(?:一下|当前|六层|情绪|编码)*画布(?:并)?(?:继续|不要结束)?[。！!？?，,\s]*$/.test(content)
         ? "checkpoint" as const
@@ -1662,7 +1816,11 @@ export default function Home() {
     setMessages(nextMessages);
     setInput("");
     setIsSending(true);
-    setDeliveryStatus("thinking");
+    setResponseStartedAt(turnStartedAt);
+    setResponseStage("received");
+    window.setTimeout(() => {
+      if (responsePhaseRef.current === "received") setResponseStage("contextualizing");
+    }, 280);
     setSupervisionStatus("pending");
     setTraces([]);
     setShowConvergenceActions(false);
@@ -1684,7 +1842,6 @@ export default function Home() {
         userMessage: content,
         worksheet: investigationWorksheet,
         canvas,
-        modelGateway: modelGateway.apiKey && modelGateway.baseUrl && modelGateway.model ? modelGateway : undefined,
       });
       const nextWorksheet = worksheetUpdate.worksheet;
       setInvestigationWorksheet(nextWorksheet);
@@ -1700,6 +1857,19 @@ export default function Home() {
               updatedAt: new Date().toISOString(),
             },
           },
+        });
+      }
+      setResponseStage("forming_response");
+      if (!command) {
+        observeAtmosphere({
+          mode: "user_turn",
+          conversationId: turnConversationId,
+          turnId: userMessage.id,
+          turnNumber: runtimeTurnNumber,
+          currentUserTurn: { content, sentAt: userMessage.sentAt! },
+          conversationWindow: contextMessages,
+          worksheet: nextWorksheet,
+          canvas,
         });
       }
       const consultantReadsWorksheet = Boolean(command) || (nextTurn > 0 && nextTurn % 2 === 0);
@@ -1731,7 +1901,6 @@ export default function Home() {
           investigationWorksheet: consultantReadsWorksheet ? nextWorksheet : undefined,
           worksheetReadRevision: consultantReadsWorksheet ? nextWorksheet.revision : null,
           canvasInquiry: runtimeCanvasInquiry,
-          modelGateway: modelGateway.apiKey && modelGateway.baseUrl && modelGateway.model ? modelGateway : undefined,
         },
         onSupervision: async (supervision: SupervisionResponse) => {
           const workspace = conversationWorkspaceRef.current;
@@ -1772,6 +1941,8 @@ export default function Home() {
       });
       if (!result.reply) throw new Error("这次没有收到有效回复");
 
+      setResponseStage("reply_ready");
+
       setUserTurnCount(nextTurn);
       const worksheetAfterTurn = result.canvas
         ? syncWorksheetFormalCodes(nextWorksheet, result.canvas)
@@ -1806,10 +1977,18 @@ export default function Home() {
       const replyMessages = (result.replyMessages?.length ? result.replyMessages : [result.reply])
         .filter((message): message is string => typeof message === "string" && Boolean(message.trim()))
         .slice(0, 4);
-      setDeliveryStatus("typing");
+      setResponseStage("revealing");
+      const responseElapsedMs = Date.now() - turnStartedAt;
+      const revealImmediately = result.speaker === "safety_supervisor" || atmosphereMotion === "off";
       for (let index = 0; index < replyMessages.length; index += 1) {
         const messageContent = replyMessages[index].trim();
-        await wait(messageDelay(messageContent, index));
+        await wait(messageDelay(
+          messageContent,
+          index,
+          replyMessages.length,
+          responseElapsedMs,
+          revealImmediately,
+        ));
         setMessages((current) => [
           ...current,
           {
@@ -1856,6 +2035,24 @@ export default function Home() {
         result.convergenceReminder || nextInteraction?.type === "closure_offer",
       ));
       setSessionComplete(Boolean(result.sessionComplete));
+      if (command === "checkpoint" || command === "finish") {
+        const controlFreeWindow = contextMessages.filter((message) => message.id !== userMessage.id);
+        observeAtmosphere({
+          mode: command === "finish" ? "closure" : "canvas_commit",
+          conversationId: turnConversationId,
+          turnId: userMessage.id,
+          turnNumber: runtimeTurnNumber,
+          conversationWindow: controlFreeWindow,
+          worksheet: worksheetAfterTurn,
+          canvas: result.canvas ?? canvas,
+          closureSnapshot: command === "finish" ? {
+            fullUserEvidence: worksheetAfterTurn.evidence.flatMap((evidence) =>
+              evidence.status === "active" ? [{ turnId: evidence.turnId, quote: evidence.quote }] : [],
+            ),
+            finalCanvasRevision: worksheetAfterTurn.revision,
+          } : undefined,
+        });
+      }
       setNotice(
         result.canvasPresentation?.status === "empty"
           ? "整理已完成，但没有足够证据写入六层编码；空白层已如实展示"
@@ -1871,6 +2068,12 @@ export default function Home() {
             ? `已写入本轮线索 · 当前覆盖 ${result.coverage ?? coverage}/6 层`
             : "本轮没有足够依据写入新线索",
       );
+      setResponseStage("settling");
+      responseSettleTimerRef.current = window.setTimeout(() => {
+        setResponseStage("idle");
+        setResponseStartedAt(null);
+        responseSettleTimerRef.current = null;
+      }, atmosphereMotion === "off" ? 120 : 1_000);
     } catch (error) {
       if (command === "checkpoint" || command === "finish") setFailedCanvasCommand(command);
       setSupervisionStatus("failed");
@@ -1880,6 +2083,8 @@ export default function Home() {
       const diagnostic = requestError?.requestId ? `\n\n诊断编号：${requestError.requestId}` : "";
       const failureCopy = code === "not_configured"
         ? `【尚未配置模型 API】\n${message}\n\n请先完成本地 API 配置，再重新发送。${diagnostic}`
+        : code === "consultant_configuration_failed"
+          ? `【咨询师 API 配置未通过检测】\n${message}\n\n系统没有回退到其它模型；请在本地 API 配置页查看失败代码并重新检测。${diagnostic}`
         : code === "model_api_unavailable"
           ? `【模型服务暂时不可用】\n${message}\n\n本轮没有更新画布，稍后可以直接重试。${diagnostic}`
           : `【本轮处理未完成】\n${message}\n\n已经保留此前的对话和画布记录，你可以直接重试。${diagnostic}`;
@@ -1892,11 +2097,20 @@ export default function Home() {
           sentAt: new Date().toISOString(),
         },
       ]);
-      setNotice(code === "not_configured" ? "需要先配置模型 API" : "本轮未完成，已有记录保持不变");
+      setNotice(
+        code === "not_configured" || code === "consultant_configuration_failed"
+          ? "需要先修复咨询师模型 API 配置"
+          : "本轮未完成，已有记录保持不变",
+      );
+      setResponseStage("failed");
+      responseSettleTimerRef.current = window.setTimeout(() => {
+        setResponseStage("idle");
+        setResponseStartedAt(null);
+        responseSettleTimerRef.current = null;
+      }, 2_400);
     } finally {
       sendingRef.current = false;
       setIsSending(false);
-      setDeliveryStatus("thinking");
     }
   }
 
@@ -2243,75 +2457,57 @@ export default function Home() {
   }
 
   return (
-    <main className="appShell">
+    <ConversationEnvironment
+      atmosphere={atmosphere}
+      phase={responsePhase}
+      motionPreference={atmosphereMotion}
+      safetyActive={conversationState.safety.supervisorActive}
+      frozenVisual={frozenAtmosphere}
+    >
+    <main className={`appShell ${reviewMode ? "reviewMode" : "experienceMode"} ${preferences.style.locked ? "conversationStarted" : "conversationThreshold"}`}>
       <header className="topBar">
         <div className="brandBlock">
           <span className="brandMark" aria-hidden="true">M</span>
           <div>
-            <p className="eyebrow">MoodLens AI · Local Lab</p>
-            <h1>选择一种方式，看清此刻感受</h1>
+            <p className="eyebrow">MoodLens AI · Relational Environment</p>
+            <h1>{preferences.style.locked ? "让这段对话有一个可以停留的空间" : "进入一段会留下环境回声的对话"}</h1>
           </div>
         </div>
         <div className="topStatus">
           {apiState.demoMode && (
             <span className="demoBadge">招聘演示 · 非医疗产品 · {apiState.knowledgeRuleCount ?? 0} 条规则</span>
           )}
-          <span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} />
-          <span>
-            {apiState.checked
-              ? apiState.configured
-                ? `${apiState.model} 已连接`
-                : "等待本地 API 配置"
-              : "正在检查连接"}
-          </span>
-          <button className="textButton" type="button" onClick={() => setModelGatewayOpen(true)}>
-            模型 API
-          </button>
-          <Link className="architectureLink" href="/settings/api">本地部署</Link>
-          <Link className="architectureLink" href="/architecture">对话逻辑图</Link>
-          <Link className="architectureLink" href="/debug">调试日志</Link>
-          <Link className="architectureLink" href="/prd">Agent PRD</Link>
+          <div className="experienceSwitch" role="group" aria-label="切换体验和评审模式">
+            <button className={!reviewMode ? "active" : ""} type="button" onClick={() => setReviewMode(false)}>体验</button>
+            <button className={reviewMode ? "active" : ""} type="button" onClick={() => setReviewMode(true)}>评审</button>
+          </div>
+          <details className="productMenu">
+            <summary>产品说明</summary>
+            <div>
+              <span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} />
+              <span>{apiState.checked ? apiState.configured ? `${apiState.model} 已连接` : "等待本地 API 配置" : "正在检查连接"}</span>
+              <Link href="/settings/api">Agent API 配置</Link>
+              <Link href="/architecture">对话逻辑图</Link>
+              <Link href="/debug">调试日志</Link>
+              <Link href="/prd">Agent PRD</Link>
+            </div>
+          </details>
           <button className="textButton" type="button" onClick={resetAll}>新建对话</button>
         </div>
       </header>
 
-      {modelGatewayOpen && (
-        <section className="modelGatewayPanel" role="dialog" aria-modal="true" aria-labelledby="model-gateway-title">
-          <header>
-            <div>
-              <p className="eyebrow">Model gateway</p>
-              <h2 id="model-gateway-title">连接你的模型 API</h2>
-            </div>
-            <button type="button" aria-label="关闭模型 API 配置" onClick={() => setModelGatewayOpen(false)}>×</button>
-          </header>
-          <p>支持 OpenAI-compatible 的服务：OpenAI、DeepSeek、通义、智谱、Kimi、硅基流动、OpenRouter、Ollama，也可以填写自己的网关。</p>
-          <label><span>服务商</span><select value={modelGateway.provider || "custom"} onChange={(event) => {
-            const preset = MODEL_GATEWAY_PRESETS.find((item) => item.id === event.target.value);
-            updateModelGateway(preset ? { provider: preset.id, baseUrl: preset.baseUrl, model: preset.model } : { provider: "custom" });
-          }}>
-            {MODEL_GATEWAY_PRESETS.map((preset) => <option value={preset.id} key={preset.id}>{preset.label}</option>)}
-          </select></label>
-          <label><span>Base URL</span><input value={modelGateway.baseUrl} onChange={(event) => updateModelGateway({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" /></label>
-          <label><span>模型名称</span><input value={modelGateway.model} onChange={(event) => updateModelGateway({ model: event.target.value })} placeholder="gpt-4o-mini" /></label>
-          <label><span>API Key</span><input type="password" value={modelGateway.apiKey} onChange={(event) => updateModelGateway({ apiKey: event.target.value })} placeholder="sk-..." autoComplete="off" /></label>
-          <small>自定义配置只保存在本机浏览器 localStorage，不会写入源码或发送到第三方配置服务。每次调用仍由当前应用服务端代理。</small>
-          <Link className="gatewayPageLink" href="/settings/api">打开完整的本地部署与检测页</Link>
-          <footer><button type="button" onClick={clearModelGateway}>恢复服务端默认</button><button type="button" className="primary" onClick={saveModelGateway}>保存并使用</button></footer>
-        </section>
-      )}
-
-      <section className="modeChooser" aria-label="当前体验方式">
+      {(!preferences.style.locked || reviewMode) && <section className="modeChooser" aria-label="当前体验方式">
         <div className="modeCard modeActive">
           <span>{modeMeta.assessment.index}</span>
           <strong>{modeMeta.assessment.title}</strong>
           <small>{modeMeta.assessment.description}</small>
         </div>
-      </section>
+      </section>}
 
-      <section className="productNote">
+      {(!preferences.style.locked || reviewMode) && <section className="productNote">
         <p>AI 会先分辨这是情绪、关系还是事务内容，再决定是否推进；编码只在有用户证据时写入。</p>
         <span>{notice}</span>
-      </section>
+      </section>}
 
       {apiState.checked && !apiState.configured && (
         <section className="builtInDemoCallout" aria-label="无 API 配置演示">
@@ -2320,9 +2516,9 @@ export default function Home() {
         </section>
       )}
 
-      <div className={`workspace workspaceChat workspace-${chatView}`}>
-        <section className={`conversationPanel conversation-${chatView}`} aria-label="情绪记录工作区">
-            <div className={`chatFlow chat-${chatView}`}>
+      <div className={`workspace workspaceChat workspace-${visibleChatView}`}>
+        <section className={`conversationPanel conversation-${visibleChatView}`} aria-label="情绪记录工作区">
+            <div className={`chatFlow chat-${visibleChatView}`}>
               <div className="conversationHeader">
                 <div>
                   <p className="eyebrow">Guided assessment</p>
@@ -2330,10 +2526,10 @@ export default function Home() {
                 </div>
                 <div className="chatHeaderActions">
                   {conversationControls()}
-                  <div className="viewSwitch" aria-label="切换聊天显示方式">
+                  {reviewMode && <div className="viewSwitch" aria-label="切换聊天显示方式">
                     <button className={chatView === "wide" ? "viewActive" : ""} type="button" onClick={() => setChatView("wide")}>宽屏聊天</button>
                     <button className={chatView === "phone" ? "viewActive" : ""} type="button" onClick={() => setChatView("phone")}>手机微信</button>
-                  </div>
+                  </div>}
                   <div className="sessionProgress">
                     <span>
                       {sessionComplete
@@ -2392,15 +2588,39 @@ export default function Home() {
                     {consultantPersonaIds.map((preset) => (
                       <button
                         className={preferences.style.preset === preset ? "personaActive" : ""}
+                        data-persona={preset}
                         type="button"
                         onClick={() => selectConsultantPersona(preset)}
                         key={preset}
                       >
+                        <span className="personaPortrait" aria-hidden="true" />
                         <strong>{consultantPersonaLabels[preset]}</strong>
                         <span>{consultantPersonaDescriptions[preset]}</span>
                       </button>
                     ))}
                   </div>
+                  <div className="sceneSetupLead">
+                    <span>CONVERSATION PLACE</span>
+                    <h4>这次想在哪里谈</h4>
+                    <p>场景由你选择；氛围只在这个空间里缓慢变化。</p>
+                  </div>
+                  <div className="sceneSelector" role="group" aria-label="选择对话场景">
+                    {relationalSceneIds.map((scene) => (
+                      <button
+                        className={relationalScene === scene ? "sceneActive" : ""}
+                        data-scene={scene}
+                        type="button"
+                        onClick={() => setRelationalScene(scene)}
+                        key={scene}
+                      >
+                        <span className="scenePreview" aria-hidden="true"><i /><i /></span>
+                        <strong>{relationalSceneLabels[scene]}</strong>
+                        <small>{relationalSceneDescriptions[scene]}</small>
+                      </button>
+                    ))}
+                  </div>
+                  <details className="styleAdvanced">
+                    <summary>更多交流偏好</summary>
                   <div className="styleControlGrid">
                     <label><span>语言</span><select value={preferences.style.colloquiality} onChange={(event) => updateConsultantStyle({ colloquiality: event.target.value as ConsultantStyleProfile["colloquiality"] })}><option value="conversational">口语</option><option value="natural">自然</option><option value="professional">专业</option></select></label>
                     <label><span>温度</span><select value={preferences.style.warmth} onChange={(event) => updateConsultantStyle({ warmth: event.target.value as ConsultantStyleProfile["warmth"] })}><option value="warm">温暖</option><option value="contained">克制</option><option value="cool">冷静</option></select></label>
@@ -2415,6 +2635,7 @@ export default function Home() {
                     <span>其他交流偏好</span>
                     <textarea value={preferences.customInstruction} onChange={(event) => updatePreferences({ customInstruction: event.target.value })} placeholder="例如：少用专业词，发现矛盾时直接告诉我。" />
                   </label>
+                  </details>
                   <div className="styleSetupFooter">
                     <span>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义版本" : ""}</span>
                     <button type="button" onClick={startAssessmentConversation}>以此风格开始</button>
@@ -2422,21 +2643,38 @@ export default function Home() {
                 </div>
               ) : (
                 <>
-                  <div className="chatViewport">
+                  <div className="chatViewport relationalStageViewport">
+                  <RelationalConversationStage
+                    persona={preferences.style.preset}
+                    personaLabel={safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}
+                    phase={responsePhase}
+                    scene={relationalScene}
+                    motionPreference={atmosphereMotion}
+                    safetyActive={conversationState.safety.supervisorActive}
+                  >
+                  <RelationalDialogue>
                   <div className="wechatFrame">
-                    {chatView === "phone" && (
+                    {visibleChatView === "phone" && (
                       <div className="phoneStatus" aria-hidden="true">
                         <span>9:41</span>
                         <span>● Wi-Fi ▰</span>
                       </div>
                     )}
                     <div className="wechatTitlebar">
-                      <span>{chatView === "phone" ? "‹" : ""} {safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
+                      <span>{visibleChatView === "phone" ? "‹" : ""} {safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
                       <small>
                         {sessionComplete
                           ? "本次访谈已结束"
                           : isSending
-                            ? deliveryStatus === "typing" ? "对方正在输入…" : "正在想…"
+                            ? responsePhase === "received"
+                              ? "这句话已经留在这里"
+                              : responsePhase === "contextualizing"
+                                ? "正在把这一轮放回前面的对话"
+                                : responsePhase === "forming_response"
+                                  ? "回应正在形成"
+                                  : responsePhase === "reply_ready" || responsePhase === "revealing"
+                                    ? "回应正在出现"
+                                    : "本轮已保存"
                             : conversationState.closureReadiness === "ready"
                               ? "数据已收敛，可生成描述"
                               : conversationState.closureReadiness === "nearly_ready"
@@ -2467,16 +2705,11 @@ export default function Home() {
                         </article>
                       ))}
                       {isSending && (
-                        <article className="message message-assistant messageThinking">
-                          <ChatAvatar role="assistant" speaker={conversationState.safety.supervisorActive ? "safety_supervisor" : "consultant"} />
-                          <div className="messageBody">
-                            <span className="messageName">{conversationState.safety.supervisorActive ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
-                            <div className="messageBubble">
-                              <i /><i /><i />
-                              <span>{deliveryStatus === "typing" ? " 对方正在输入" : " 正在想"}</span>
-                            </div>
-                          </div>
-                        </article>
+                        <ResponsePresence
+                          phase={responsePhase}
+                          startedAt={responseStartedAt}
+                          safetyActive={conversationState.safety.supervisorActive}
+                        />
                       )}
                       {!sessionComplete && showConvergenceActions && !canvasInquiry && (
                         <aside className="closureOffer">
@@ -2534,7 +2767,7 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {traces.length > 0 && (
+                  {reviewMode && traces.length > 0 && (
                     <aside className="toolTrail" aria-label="本轮编码活动">
                       <span>本轮已记录</span>
                       {traces.map((trace, index) => (
@@ -2573,8 +2806,12 @@ export default function Home() {
                       </div>
                     </aside>
                   )}
+                  </RelationalDialogue>
 
+                  <RelationalUserSide>
                   {sessionComplete ? (
+                    <>
+                    <AtmosphereEcho atmosphere={atmosphere} onFeedback={updateAtmosphereEchoFeedback} />
                     <div className="sessionCompleteCard">
                       <strong>{conversationState.safety.supervisorPhase === "close"
                         ? "安全流程已结束，本对话保持关闭"
@@ -2588,6 +2825,7 @@ export default function Home() {
                         : "完整描述和六层画布已留在上方；右侧编码仍可修正。"}</p>
                       <button type="button" onClick={resetAll}>重新开始</button>
                     </div>
+                    </>
                   ) : (
                     <form className="composer" onSubmit={submitMessage}>
                       {canvasInquiry && (
@@ -2604,22 +2842,27 @@ export default function Home() {
                         onKeyDown={handleComposerKeyDown}
                         placeholder={canvasInquiry
                           ? `说说“${canvasInquiry.label}”哪里不贴近，或你还想弄清什么…`
-                          : "回答当前问题，也可以直接纠正 AI 的理解…"}
+                          : isSending
+                            ? "本轮已经保存，回应出现后可以继续说…"
+                            : "回答当前问题，也可以直接纠正 AI 的理解…"}
                         aria-label="输入对话内容"
-                        disabled={isSending}
+                        aria-disabled={isSending}
+                        readOnly={isSending}
                       />
                       <div className="composerFooter">
                         <div className="conversationControls">
                           <button type="button" onClick={createCheckpoint} disabled={isSending || userTurnCount === 0}>整理并继续</button>
                           <button className="finishButton" type="button" onClick={finishConversation} disabled={isSending || userTurnCount === 0}>整理并结束</button>
                         </div>
-                        <span>Enter 发送 · Shift + Enter 换行</span>
+                        <span>{isSending ? "本轮已保存 · 不需要重复发送" : "Enter 发送 · Shift + Enter 换行"}</span>
                         <button className="sendButton" type="submit" disabled={isSending || !input.trim()}>
                           {isSending ? "记录中" : "发送"}
                         </button>
                       </div>
                     </form>
                   )}
+                  </RelationalUserSide>
+                  </RelationalConversationStage>
                   </div>
 
                   {preferences.style.locked && (
@@ -2638,8 +2881,15 @@ export default function Home() {
       </div>
 
       <>
+          {preferences.style.locked && (
+            <AtmosphereDock
+              atmosphere={atmosphere}
+              reviewMode={reviewMode}
+              onOpen={() => setAtmosphereInspectorOpen(true)}
+            />
+          )}
           <button
-            className={`floatingCanvasTrigger floatingCanvasTrigger-${chatView}`}
+            className={`floatingCanvasTrigger floatingCanvasTrigger-${visibleChatView}`}
             type="button"
             onClick={() => openCanvasInspector("current")}
             aria-label={`打开编码记录，当前 ${selectedCount} 个线索`}
@@ -2770,5 +3020,17 @@ export default function Home() {
         </>
       )}
     </main>
+    <AtmosphereInspector
+      open={atmosphereInspectorOpen}
+      atmosphere={atmosphere}
+      motionPreference={atmosphereMotion}
+      frozen={Boolean(frozenAtmosphere)}
+      reviewMode={reviewMode}
+      onClose={() => setAtmosphereInspectorOpen(false)}
+      onMotionPreference={setAtmosphereMotion}
+      onToggleFreeze={toggleFrozenAtmosphere}
+      onDismissSignal={dismissActiveAtmosphereSignal}
+    />
+    </ConversationEnvironment>
   );
 }

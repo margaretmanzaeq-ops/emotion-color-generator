@@ -287,7 +287,6 @@ async function reviewInBackground(
         conversationState,
         previousCheckpoint: input.previousCheckpoint,
         eventReasons,
-        modelGateway: input.requestBody.modelGateway,
       }),
     });
     const supervision = await response.json().catch(() => ({})) as SupervisionResponse;

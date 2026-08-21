@@ -14,7 +14,7 @@ const legacyChecksum = `${archive}.sha256`;
 
 const includedDirectories = ["app", "lib", "worker", "build", "public", "knowledge", "docs", "tests", "scripts"];
 const includedFiles = ["package.json", "package-lock.json", "README.md", ".env.example", ".openai/hosting.json", ".gitignore", "tsconfig.json", "vite.config.ts"];
-const excludedNames = new Set(["node_modules", ".git", ".next", "dist", ".wrangler", "releases", "coverage", "private-sources", ".env.local"]);
+const excludedNames = new Set(["node_modules", ".git", ".next", "dist", ".wrangler", ".moodlens", "releases", "coverage", "private-sources", ".env.local"]);
 const excludedExtensions = new Set([".log", ".pem", ".key"]);
 
 function filesUnder(directory) {
@@ -32,7 +32,7 @@ function scanSensitive(files) {
   const findings = [];
   for (const file of files) {
     const name = relative(root, file);
-    if (/\.env\.local$|\.pem$|\.key$|private-sources|node_modules|\.wrangler|(^|[\\/])\.git([\\/]|$)/.test(name)) findings.push(name);
+    if (/\.env\.local$|\.pem$|\.key$|private-sources|node_modules|\.wrangler|\.moodlens|(^|[\\/])\.git([\\/]|$)/.test(name)) findings.push(name);
     if (name === ".env.example") continue;
     const text = readFileSync(file, "utf8");
     if (/(?:sk-[A-Za-z0-9]{20,}|(?:API_KEY|TOKEN)\s*[:=]\s*["'][A-Za-z0-9_\-]{24,}["'])/i.test(text)) {
