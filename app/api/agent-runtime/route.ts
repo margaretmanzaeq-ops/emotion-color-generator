@@ -114,6 +114,7 @@ export async function GET() {
       imageGeneration: {
         configured: imageConfigured,
         enabled: imageConfigured,
+        availability: "local_only",
         provider: "tokenhub",
         model: "hy-image-v3",
         endpoint: "tokenhub.tencentmaas.com",

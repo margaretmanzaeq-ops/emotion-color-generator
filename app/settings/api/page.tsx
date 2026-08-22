@@ -12,6 +12,7 @@ type RuntimeAgent = {
   model: string;
   endpoint: string;
   source: "local_file" | "environment" | "none";
+  availability?: "server" | "local_only";
 };
 
 type AgentRuntime = {
@@ -88,6 +89,7 @@ function sourceLabel(source: RuntimeAgent["source"]) {
 
 function RuntimeStatus({ agent }: { agent?: RuntimeAgent }) {
   if (!agent) return <span className="agentConnection agentConnectionLoading">读取中</span>;
+  if (agent.availability === "local_only") return <span className="agentConnection agentConnectionPaused">本地能力 · 线上未开放</span>;
   if (agent.configured && agent.enabled) return <span className="agentConnection agentConnectionReady">已接入</span>;
   if (agent.configured) return <span className="agentConnection agentConnectionPaused">已配置 · 当前关闭</span>;
   return <span className="agentConnection agentConnectionMissing">未配置</span>;

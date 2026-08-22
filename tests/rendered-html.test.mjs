@@ -66,6 +66,7 @@ test("provides a reviewer-facing read-only Agent runtime page and safe status en
   const runtime = await runtimeResponse.json();
   assert.deepEqual(Object.keys(runtime.agents), ["consultant", "worksheet", "supervision", "atmosphere"]);
   assert.equal(runtime.execution, "server_side_cloudflare_worker");
+  assert.equal(runtime.services.imageGeneration.availability, "local_only");
   assert.equal("apiKey" in runtime.agents.consultant, false);
   assert.doesNotMatch(JSON.stringify(runtime), /Bearer|sk-|API_KEY/i);
 
@@ -524,39 +525,48 @@ test("checks HY3 tagged canvas arguments and autonomous closure with production 
   }
 });
 
-test("renders the interactive backend architecture workbench and professional knowledge flow", async () => {
+test("renders a code-audited interactive Agent architecture, coupling explorer, and truthful stack", async () => {
   const response = await render("/architecture");
   assert.equal(response.status, 200);
   const html = await response.text();
   const workbench = await readFile(new URL("../app/architecture/workbench.tsx", import.meta.url), "utf8");
+  const architectureData = await readFile(new URL("../app/architecture/architecture-data.ts", import.meta.url), "utf8");
   const supervisionSource = await readFile(new URL("../lib/supervision.ts", import.meta.url), "utf8");
   const pageSource = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
-  assert.match(html, /后端架构工具台/);
-  assert.match(html, /系统全景/);
-  assert.match(html, /循环修复/);
-  assert.match(html, /精修清单/);
-  assert.match(html, /咨询师所有权/);
-  assert.match(html, /自主咨询师 API/);
-  assert.match(html, /反思、边界与安全兜底/);
+  assert.match(html, /Agent 协同与后端装置架构/);
+  assert.match(html, /基于当前运行代码重新审计/);
+  assert.match(html, /模型 Agent/);
+  assert.match(html, /函数工具合同/);
+  assert.match(html, /服务器数据库/);
+  assert.match(html, /安全督察是确定性状态机/);
+  assert.match(html, /系统装置图/);
+  assert.match(html, /直接耦合/);
   assert.match(html, /统一对话运行时/);
-  assert.match(workbench, /单对话上下文管理器/);
-  assert.match(workbench, /线程隔离、窗口压缩、证据索引与预算/);
-  assert.match(workbench, /话题入口队列与主动权/);
-  assert.match(workbench, /共享六层理论/);
-  assert.match(workbench, /调查工作表电脑/);
-  assert.match(workbench, /一次性 directive/);
-  assert.match(workbench, /画布交接/);
+  for (const agent of ["咨询师 Agent", "调查工作表 Agent", "督察 Agent", "氛围观察 Agent"]) {
+    assert.match(architectureData, new RegExp(agent));
+  }
+  for (const tool of [
+    "record_emotion_clues", "search_emotion_codebook", "select_theory_codes", "compose_emotion_summary",
+    "request_supervision_consult", "request_emotion_canvas", "mark_canvas_inquiry_ready", "submit_worksheet_update",
+    "submit_supervision_review", "submit_supervisor_decision", "lookup_atmosphere_codebook", "emit_atmosphere_event",
+  ]) {
+    assert.match(architectureData, new RegExp(tool));
+  }
+  assert.match(architectureData, /当前 POST 路由只允许 localhost，公共站点未开放生成/);
+  assert.match(architectureData, /没有后端会话数据库、跨设备同步、D1 或 R2/);
+  assert.match(architectureData, /Vinext 0\.0\.50 · Vite 8 · Cloudflare Workers ESM/);
+  assert.match(architectureData, /83 张专业来源卡仍受审核门控制/);
+  assert.match(workbench, /setSelectedId/);
+  assert.match(workbench, /直接耦合关系/);
+  assert.match(workbench, /Agent 协作矩阵/);
+  assert.match(workbench, /技术选择既展示实现，也说明产品阶段/);
+  assert.match(workbench, /从招聘 Demo 到生产系统/);
   assert.doesNotMatch(supervisionSource, /retargetLateSupervisionWarning/);
   assert.match(supervisionSource, /expiresAfterTurn/);
   assert.match(pageSource, /supervisionCheckpointStore\.saveIfNewer/);
   assert.doesNotMatch(pageSource, /applySupervisionCheckpoint\(/);
-  assert.match(workbench, /由 npm test 实时核验/);
-  assert.match(workbench, /<strong>npm<\/strong><span>回归测试<\/span>/);
-  assert.doesNotMatch(workbench, /最近 80 条消息|confirmation_transition|modelCalls: 0|37 项通过/);
-  assert.match(html, /隔离边界/);
+  assert.doesNotMatch(html, /后端架构工具台|精修清单|循环修复/);
   assert.match(html, /href="\/debug"/);
-  assert.match(html, /专业资料如何进入系统/);
-  assert.match(html, /interview_method/);
 
   const knowledge = JSON.parse(
     await readFile(new URL("../app/dialogue-knowledge.json", import.meta.url), "utf8"),
