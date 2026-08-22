@@ -49,6 +49,10 @@ import {
 import { charterPrompt } from "@/lib/agent-charter";
 import { consultantSkillPrompt, consultantSkillBundle } from "@/lib/consultant-skill";
 import {
+  normalizeSingleDecisionArray,
+  parseProviderTaggedToolArguments,
+} from "@/lib/model-tool-arguments";
+import {
   investigationWorksheetPrompt,
   sanitizeInvestigationWorksheet,
   type InvestigationWorksheet,
@@ -94,9 +98,14 @@ import {
 } from "@/lib/safety-state";
 import {
   gatewayIsConfigured,
+  isDotsModelGateway,
+  modelGatewayHeaders,
+  modelGatewayRequestControls,
   resolveModelGateway,
   type ModelGatewayConfig,
 } from "@/lib/model-gateway";
+import { dotsTheoryToolDefinition } from "@/lib/dots-tool-adapter";
+import { readLocalModelGateway, readLocalModelGatewayState } from "@/lib/local-model-gateway-store";
 import {
   relationshipPrompt,
   sanitizeRelationalProcessState,
@@ -138,6 +147,10 @@ type ChatCompletionResponse = {
       role: "assistant";
       content: string | null;
       tool_calls?: ToolCall[];
+      function_call?: {
+        name?: string;
+        arguments?: string;
+      };
     };
   }>;
   model?: string;
@@ -904,7 +917,16 @@ async function getBindings() {
   }
 }
 
-async function getConfig(override?: unknown): Promise<ModelGatewayConfig & { workBalance: ReturnType<typeof consultantWorkBalanceFromEnvironment> }> {
+type ConsultantRuntimeConfig = ModelGatewayConfig & {
+  workBalance: ReturnType<typeof consultantWorkBalanceFromEnvironment>;
+  configurationFailure?: {
+    code: string;
+    message: string;
+    requestId?: string;
+  };
+};
+
+async function getConfig(override?: unknown): Promise<ConsultantRuntimeConfig> {
   const bindings = await getBindings();
   const hasConsultantOverride = Boolean(
     bindings.CONSULTANT_API_KEY?.trim() ||
@@ -929,7 +951,27 @@ async function getConfig(override?: unknown): Promise<ModelGatewayConfig & { wor
       bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
     workBalance: consultantWorkBalanceFromEnvironment(bindings),
   };
-  return { ...resolveModelGateway(fallback, override), workBalance: fallback.workBalance };
+  if (override) {
+    return { ...resolveModelGateway(fallback, override), workBalance: fallback.workBalance };
+  }
+  const local = await readLocalModelGatewayState("consultant");
+  if (local.status === "active") {
+    return { ...resolveModelGateway(fallback, local.entry.gateway), workBalance: fallback.workBalance };
+  }
+  if (local.status === "failed") {
+    const failed = resolveModelGateway({ provider: "custom", apiKey: "", baseUrl: "", model: "" }, local.entry.gateway);
+    return {
+      ...failed,
+      apiKey: "",
+      workBalance: fallback.workBalance,
+      configurationFailure: {
+        code: local.entry.health?.code || "consultant_local_configuration_disabled",
+        message: local.entry.health?.message || "咨询师本地配置尚未通过检测",
+        requestId: local.entry.health?.requestId,
+      },
+    };
+  }
+  return { ...resolveModelGateway(fallback, null), workBalance: fallback.workBalance };
 }
 
 function sanitizeMessages(value: unknown): ClientMessage[] {
@@ -2393,14 +2435,31 @@ type ToolArgumentParseResult = {
 
 function parseToolArguments(value: string): ToolArgumentParseResult {
   if (!value.trim()) return { args: {}, status: "empty", errorCode: "tool_arguments_empty" };
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? { args: parsed as Record<string, unknown>, status: "ok" }
-      : { args: {}, status: "not_object", errorCode: "tool_arguments_not_object" };
-  } catch {
-    return { args: {}, status: "invalid_json", errorCode: "tool_arguments_invalid_json" };
+  const taggedArguments = parseProviderTaggedToolArguments(value);
+  if (taggedArguments) {
+    return {
+      args: normalizeSingleDecisionArray(taggedArguments) ?? taggedArguments,
+      status: "ok",
+    };
   }
+  const text = value.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+  const candidates = [text];
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1));
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const args = parsed as Record<string, unknown>;
+        return { args: normalizeSingleDecisionArray(args) ?? args, status: "ok" };
+      }
+      return { args: {}, status: "not_object", errorCode: "tool_arguments_not_object" };
+    } catch {
+      // Try provider-compatible fenced or wrapped JSON before rejecting it.
+    }
+  }
+  return { args: {}, status: "invalid_json", errorCode: "tool_arguments_invalid_json" };
 }
 
 function validLayer(value: unknown): value is LayerId {
@@ -2542,6 +2601,78 @@ function parseEmbeddedToolCalls(content: string | null): EmbeddedToolParseResult
   };
 }
 
+function providerCompatibleForcedToolCall(
+  message: NonNullable<NonNullable<ChatCompletionResponse["choices"]>[number]["message"]>,
+  expectedName: string,
+) {
+  const standard = message.tool_calls?.find((call) => call.function.name === expectedName);
+  if (standard) return { toolCall: standard, residualContent: message.content };
+  if (message.function_call?.name === expectedName && typeof message.function_call.arguments === "string") {
+    return {
+      toolCall: {
+        id: `legacy-tool-${expectedName}`,
+        type: "function" as const,
+        function: { name: expectedName, arguments: message.function_call.arguments },
+      },
+      residualContent: message.content,
+    };
+  }
+  if (!message.content) return null;
+  const parsed = parseToolArguments(message.content);
+  if (parsed.status !== "ok") return null;
+  let args = parsed.args;
+  if (args.name === expectedName && args.arguments !== undefined) {
+    const nested = typeof args.arguments === "string"
+      ? parseToolArguments(args.arguments)
+      : args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+        ? { status: "ok" as const, args: args.arguments as Record<string, unknown> }
+        : null;
+    if (nested?.status === "ok") args = nested.args;
+  } else if (args.function && typeof args.function === "object" && !Array.isArray(args.function)) {
+    const fn = args.function as Record<string, unknown>;
+    if (fn.name === expectedName && fn.arguments !== undefined) {
+      const nested = typeof fn.arguments === "string"
+        ? parseToolArguments(fn.arguments)
+        : fn.arguments && typeof fn.arguments === "object" && !Array.isArray(fn.arguments)
+          ? { status: "ok" as const, args: fn.arguments as Record<string, unknown> }
+          : null;
+      if (nested?.status === "ok") args = nested.args;
+    }
+  }
+  return {
+    toolCall: {
+      id: `content-json-tool-${expectedName}`,
+      type: "function" as const,
+      function: { name: expectedName, arguments: JSON.stringify(args) },
+    },
+    residualContent: null,
+  };
+}
+
+function normalizeForcedToolPayload(
+  payload: ChatCompletionResponse,
+  toolChoice: ToolChoice,
+) {
+  if (typeof toolChoice !== "object") return payload;
+  const choice = payload.choices?.[0];
+  const message = choice?.message;
+  if (!choice || !message) return payload;
+  const recovered = providerCompatibleForcedToolCall(message, toolChoice.function.name);
+  if (!recovered) return payload;
+  const otherCalls = message.tool_calls?.filter((call) => call.function.name !== toolChoice.function.name) ?? [];
+  return {
+    ...payload,
+    choices: [{
+      ...choice,
+      message: {
+        ...message,
+        content: recovered.residualContent,
+        tool_calls: [recovered.toolCall, ...otherCalls],
+      },
+    }, ...(payload.choices?.slice(1) ?? [])],
+  } satisfies ChatCompletionResponse;
+}
+
 function orderedCandidateViews(candidates: TheoryCandidate[]) {
   return [...candidates]
     .sort((left, right) => left.code.localeCompare(right.code))
@@ -2644,7 +2775,7 @@ function compactToolDefinition<T>(tool: T): T {
 
 class ConsultantCallError extends Error {
   constructor(
-    readonly code: "model_api_unavailable" | "model_output_invalid",
+    readonly code: "model_api_unavailable" | "model_output_invalid" | "model_tool_protocol_invalid",
     message: string,
   ) {
     super(message);
@@ -2672,9 +2803,24 @@ function forcedToolArgumentFailure(
   const embeddedTools = parseEmbeddedToolCalls(message.content);
   const calls = message.tool_calls?.length ? message.tool_calls : embeddedTools.toolCalls;
   const expected = calls.find((call) => call.function.name === toolChoice.function.name);
-  if (!expected) return "";
+  if (!expected) return toolChoice.function.name === "select_theory_codes" ? "forced_tool_call_missing" : "";
   const parsed = parseToolArguments(expected.function.arguments);
-  return parsed.status === "ok" ? "" : parsed.errorCode || "tool_arguments_invalid";
+  if (parsed.status !== "ok") return parsed.errorCode || "tool_arguments_invalid";
+  if (toolChoice.function.name === "select_theory_codes") {
+    const decisions = Array.isArray(parsed.args.decisions) ? parsed.args.decisions : [];
+    const selections = Array.isArray(parsed.args.selections) ? parsed.args.selections : [];
+    const removals = Array.isArray(parsed.args.removals) ? parsed.args.removals : [];
+    const abstentions = Array.isArray(parsed.args.abstentions) ? parsed.args.abstentions : [];
+    const recognizedDecision = decisions.some((value) => {
+      if (!value || typeof value !== "object") return false;
+      const decision = (value as Record<string, unknown>).decision;
+      return decision === "select" || decision === "abstain" || decision === "remove";
+    });
+    if (!recognizedDecision && !selections.length && !removals.length && !abstentions.length) {
+      return "select_theory_decisions_missing";
+    }
+  }
+  return "";
 }
 
 async function callConsultant(
@@ -2693,7 +2839,7 @@ async function callConsultant(
     ...(selectedTools.length
       ? { tools: selectedTools, tool_choice: toolChoice }
       : toolChoice === "none" ? { tool_choice: "none" as const } : {}),
-    ...(config.supportsThinkingControl ? { thinking: { type: "disabled" as const } } : {}),
+    ...modelGatewayRequestControls(config),
     temperature: 0.65,
     max_tokens: consultantOutputBudget(toolChoice),
   };
@@ -2705,30 +2851,33 @@ async function callConsultant(
   ];
   for (let attempt = 0; attempt < attemptProfiles.length; attempt += 1) {
     const profile = attemptProfiles[attempt];
+    const requestTools = selectedTools.map((tool) => (
+      isDotsModelGateway(config) ? dotsTheoryToolDefinition(tool) : tool
+    )).map((tool) => profile.compactSchema ? compactToolDefinition(tool) : tool);
     const response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${config.apiKey}`,
-        "content-type": "application/json",
-      },
+      headers: modelGatewayHeaders(config),
       body: JSON.stringify({
         ...requestBody,
         ...(selectedTools.length
-          ? { tools: profile.compactSchema ? selectedTools.map(compactToolDefinition) : selectedTools }
+          ? { tools: requestTools }
           : {}),
         temperature: profile.temperature,
         max_tokens: profile.maxTokens,
       }),
       signal: AbortSignal.timeout(45_000),
     });
-    const payload = (await response.json().catch(() => ({}))) as ChatCompletionResponse;
+    const rawPayload = (await response.json().catch(() => ({}))) as ChatCompletionResponse;
+    const payload = normalizeForcedToolPayload(rawPayload, toolChoice);
     if (response.ok) {
       const structuredFailure = forcedToolArgumentFailure(payload, toolChoice);
       if (!structuredFailure) return payload;
       lastError = structuredFailure;
       if (attempt < attemptProfiles.length - 1) continue;
       throw new ConsultantCallError(
-        "model_output_invalid",
+        typeof toolChoice === "object" && toolChoice.function.name === "select_theory_codes"
+          ? "model_tool_protocol_invalid"
+          : "model_output_invalid",
         `consultant structured output failed after ${attemptProfiles.length} attempts: ${structuredFailure}`,
       );
     }
@@ -2761,14 +2910,15 @@ async function callBoundarySupervisor(input: {
 }> {
   const bindings = await getBindings();
   const baseUrl = (bindings.SUPERVISOR_BASE_URL?.trim() || bindings.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com").replace(/\/$/, "");
+  const local = input.gatewayOverride ? null : await readLocalModelGateway("supervision");
   const config = resolveModelGateway({
     provider: "supervisor",
     apiKey: bindings.SUPERVISOR_API_KEY?.trim() || bindings.DEEPSEEK_API_KEY?.trim() || "",
     baseUrl,
     model: bindings.SUPERVISOR_MODEL?.trim() || bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
-  }, input.gatewayOverride);
+  }, input.gatewayOverride || local);
   if (!gatewayIsConfigured(config)) throw new Error("督察模型未配置");
-  const { apiKey, model } = config;
+  const { model } = config;
   const decisionTool = {
     type: "function",
     function: {
@@ -2800,7 +2950,7 @@ async function callBoundarySupervisor(input: {
   } as const;
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
-    headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+    headers: modelGatewayHeaders(config),
     body: JSON.stringify({
       model,
       messages: [
@@ -3035,11 +3185,13 @@ async function finalizeConsultantReply(input: {
 export async function GET() {
   const config = await getConfig();
   const compilation = dialogueKnowledgeView.compilation;
+  const configured = gatewayIsConfigured(config) && !config.configurationFailure;
   return Response.json(
     {
-      configured: gatewayIsConfigured(config),
+      configured,
       model: config.model,
-      ...(gatewayIsConfigured(config) ? { provider: config.provider, baseUrl: config.baseUrl } : {}),
+      ...(configured ? { provider: config.provider, baseUrl: config.baseUrl } : {}),
+      ...(config.configurationFailure ? { configurationFailure: config.configurationFailure } : {}),
       knowledgeChannel: compilation?.channel ?? "runtime",
       knowledgeRuleCount: compilation?.approvedRuleCount ?? 0,
       demoMode: compilation?.channel === "test-only",
@@ -3080,9 +3232,8 @@ export async function POST(request: Request) {
       investigationWorksheet?: unknown;
       canvasTombstones?: unknown;
       canvasInquiry?: unknown;
-      modelGateway?: unknown;
     };
-    config = await getConfig(payload.modelGateway);
+    config = await getConfig();
     const hasExplicitContext = Boolean(payload.context);
     const submittedMessages = sanitizeMessages(payload.messages);
     const rawContextPacket = sanitizeConversationContextPacket(payload.context) ?? (
@@ -3333,6 +3484,24 @@ export async function POST(request: Request) {
       });
     }
 
+    if (config.configurationFailure) {
+      return Response.json(
+        {
+          code: "consultant_configuration_failed",
+          error: `咨询师 API 配置未通过检测：${config.configurationFailure.message}`,
+          configurationCode: config.configurationFailure.code,
+          diagnostics: {
+            requestId,
+            configurationRequestId: config.configurationFailure.requestId,
+            phase: "configuration_failed",
+            materialRoute,
+            recoverable: true,
+          },
+        },
+        { status: 503 },
+      );
+    }
+
     if (!gatewayIsConfigured(config)) {
       return Response.json(
         {
@@ -3517,7 +3686,6 @@ export async function POST(request: Request) {
             concern: typeof args.concern === "string" ? args.concern.slice(0, 300) : "职能边界不明确",
             evidence: stringList(args.evidence, 4),
             proposedMove: typeof args.proposedMove === "string" ? args.proposedMove.slice(0, 300) : "",
-            gatewayOverride: payload.modelGateway,
           });
           supervisorDecision = consultation.decision.scope === "critical"
             ? conservativeDecision
@@ -3875,6 +4043,7 @@ export async function POST(request: Request) {
     let auditCalls = 0;
     let completionAuditRecoveryUsed = false;
     let theorySelectionAttempts = 0;
+    let theoryProtocolFailures = 0;
     let summaryAttempts = 0;
     let processedToolCalls = 0;
     let fallbackUsed = false;
@@ -3916,6 +4085,7 @@ export async function POST(request: Request) {
       auditCalls,
       completionAuditRecoveryUsed,
       theorySelectionAttempts,
+      theoryProtocolFailures,
       summaryAttempts,
       pendingTheoryClues: pendingTheoryClues.size,
       fallbackUsed,
@@ -4763,7 +4933,6 @@ export async function POST(request: Request) {
             };
           }
         } else if (toolCall.function.name === "select_theory_codes") {
-          theorySelectionAttempts += 1;
           const previous = JSON.stringify(currentCanvas);
           const handled = new Set<string>();
           const selected: Array<Record<string, unknown>> = [];
@@ -4976,39 +5145,64 @@ export async function POST(request: Request) {
             });
           }
 
-          for (const clueId of handled) pendingTheoryClues.delete(clueId);
-          const selectedDetails = selected.map((item) => `${item.code} ${item.label}`);
-          const removedDetails = removed.flatMap((item) =>
-            (item.removedCodes as string[]).map((code) => `移除 ${entryByCode.get(code)?.label || code}`),
-          );
-          traces.push({
-            tool: toolCall.function.name,
-            label: selected.length || removed.length
-              ? `理论对照更新 ${selected.length + removed.length} 项`
-              : abstained.length ? `保留不确定 ${abstained.length} 项` : "理论对照未完成",
-            detail: [...selectedDetails, ...removedDetails].join("、") ||
-              abstained.map((item) => item.reason).join("、") ||
-              rejected.map((item) => item.reason).join("、"),
-          });
-          result = {
-            changed: previous !== JSON.stringify(currentCanvas),
-            selected,
-            removed,
-            abstentions: abstained,
-            rejected,
-            remainingClueIds: [...pendingTheoryClues.keys()],
-            currentCanvas: readableCanvas(currentCanvas),
-            dialoguePlan: dialoguePlanModelView(dialoguePlan, turnObservation),
-            dialogueInstructions: dialoguePlanPrompt(dialoguePlan, turnObservation),
-            instruction: pendingTheoryClues.size
-              ? "仍有线索未处理，请再次调用 select_theory_codes，不能直接回复。"
-              : effectiveSessionCommand === "checkpoint" ||
-                  effectiveSessionCommand === "finish"
-                ? "理论对照完成。下一步调用 compose_emotion_summary，按固定证据协议生成完整描述。"
-              : clarificationQuestion
-                ? `没有足够证据落码。回复时使用这个区分问题，不要另加第二个问题：${clarificationQuestion}`
-                : "理论对照完成，可以围绕当前阶段自然回应。",
-          };
+          const protocolFailure = handled.size === 0 && pendingTheoryClues.size > 0;
+          if (protocolFailure) {
+            currentCanvas = sanitizeCanvas(JSON.parse(previous));
+            theoryProtocolFailures += 1;
+            traces.push({
+              tool: "tool_protocol_guard",
+              label: "咨询师画布决定无效",
+              detail: rejected.map((item) => item.reason).join("、") || "没有为待处理 clueId 提交可识别的选择、放弃或移除决定",
+            });
+            if (theoryProtocolFailures >= 2) {
+              throw new ConsultantCallError(
+                "model_tool_protocol_invalid",
+                "consultant returned two semantically invalid select_theory_codes results",
+              );
+            }
+            result = {
+              error: "画布工具参数可以解析，但没有处理任何待判断线索",
+              code: "select_theory_decisions_invalid",
+              rejected,
+              remainingClueIds: [...pendingTheoryClues.keys()],
+              instruction: "这不是用户证据不足。请按 remainingClueIds 原样提交 decisions，并确保每项使用有效 clueId 和候选 code；无法区分时明确 abstain。",
+            };
+          } else {
+            theorySelectionAttempts += 1;
+            for (const clueId of handled) pendingTheoryClues.delete(clueId);
+            const selectedDetails = selected.map((item) => `${item.code} ${item.label}`);
+            const removedDetails = removed.flatMap((item) =>
+              (item.removedCodes as string[]).map((code) => `移除 ${entryByCode.get(code)?.label || code}`),
+            );
+            traces.push({
+              tool: toolCall.function.name,
+              label: selected.length || removed.length
+                ? `理论对照更新 ${selected.length + removed.length} 项`
+                : abstained.length ? `保留不确定 ${abstained.length} 项` : "理论对照未完成",
+              detail: [...selectedDetails, ...removedDetails].join("、") ||
+                abstained.map((item) => item.reason).join("、") ||
+                rejected.map((item) => item.reason).join("、"),
+            });
+            result = {
+              changed: previous !== JSON.stringify(currentCanvas),
+              selected,
+              removed,
+              abstentions: abstained,
+              rejected,
+              remainingClueIds: [...pendingTheoryClues.keys()],
+              currentCanvas: readableCanvas(currentCanvas),
+              dialoguePlan: dialoguePlanModelView(dialoguePlan, turnObservation),
+              dialogueInstructions: dialoguePlanPrompt(dialoguePlan, turnObservation),
+              instruction: pendingTheoryClues.size
+                ? "仍有线索未处理，请再次调用 select_theory_codes，不能直接回复。"
+                : effectiveSessionCommand === "checkpoint" ||
+                    effectiveSessionCommand === "finish"
+                  ? "理论对照完成。下一步调用 compose_emotion_summary，按固定证据协议生成完整描述。"
+                : clarificationQuestion
+                  ? `没有足够证据落码。回复时使用这个区分问题，不要另加第二个问题：${clarificationQuestion}`
+                  : "理论对照完成，可以围绕当前阶段自然回应。",
+            };
+          }
         } else if (toolCall.function.name === "compose_emotion_summary") {
           summaryAttempts += 1;
           if (!hasAuditedConversation || pendingTheoryClues.size > 0) {
@@ -5175,6 +5369,7 @@ export async function POST(request: Request) {
       toolCalls: processedToolCalls,
       auditCalls,
       theorySelectionAttempts,
+      theoryProtocolFailures,
       summaryAttempts,
       pendingTheoryClues: pendingTheoryClues.size,
     }));
@@ -5227,7 +5422,9 @@ export async function POST(request: Request) {
       : /DeepSeek|fetch|timeout|超时|API 返回/i.test(message)
         ? "model_api_unavailable"
         : "server_error";
-    const publicMessage = code === "model_output_invalid"
+    const publicMessage = code === "model_tool_protocol_invalid"
+      ? "咨询师模型没有返回有效的画布决定。系统没有把协议失败当成证据不足，也没有写入或结束本次对话。请重试或重新检测咨询师 API。"
+      : code === "model_output_invalid"
       ? "这次回复没有完整生成，请重试。当前对话和已有记录仍会保留。"
       : code === "model_api_unavailable"
         ? "咨询师服务暂时没有返回有效内容，请稍后重试。"
@@ -5245,6 +5442,10 @@ export async function POST(request: Request) {
         phase: "failed",
         recoverable: true,
       },
-    }, { status: code === "model_output_invalid" ? 502 : code === "model_api_unavailable" ? 503 : 500 });
+    }, {
+      status: code === "model_output_invalid" || code === "model_tool_protocol_invalid"
+        ? 502
+        : code === "model_api_unavailable" ? 503 : 500,
+    });
   }
 }

@@ -119,17 +119,34 @@ const nodes: ArchitectureNode[] = [
     index: "01",
     lane: "体验层",
     title: "对话客户端",
-    subtitle: "唯一的自我理解对话入口",
+    subtitle: "稳定对话核心与关系环境场",
     health: "attention",
-    responsibility: "呈现微信式对话、六层画布和会话进度，并把页面、对话与本轮状态统一交给 ConversationRuntime。",
+    responsibility: "保持消息、输入和六层画布稳定，在外围渲染经过本地色册校验的关系环境；真实等待阶段与氛围变化彼此独立。",
     input: ["用户消息", "锁定人格", "本地会话快照"],
-    output: ["RuntimeInput", "画布修正", "交流偏好"],
-    technologies: ["React 19", "Next.js App Router", "TypeScript", "localStorage v11"],
-    code: ["app/page.tsx", "app/globals.css"],
+    output: ["RuntimeInput", "画布修正", "交流偏好", "AtmosphereObservationPacket"],
+    technologies: ["React 19", "Next.js App Router", "CSS variables", "localStorage v12"],
+    code: ["app/page.tsx", "app/components/environment/", "lib/atmosphere-ui.ts", "app/globals.css"],
     upstream: ["storage"],
-    downstream: ["runtime"],
+    downstream: ["runtime", "atmosphere"],
     risks: ["页面组件体积较大", "状态与视图耦合", "未来新增聊天页可能绕过统一运行时"],
     refinements: ["拆分会话 Hook 与画布组件", "建立聊天页运行时接入测试", "补充超时与重试状态"],
+  },
+  {
+    id: "atmosphere",
+    index: "01B",
+    lane: "模型层",
+    title: "独立氛围观察旁路",
+    subtitle: "只读观察，不进入咨询师协作链",
+    health: "stable",
+    responsibility: "读取当前人机对话、已更新工作表、正式画布和最近氛围事件，输出有原话证据边界的氛围事件；失败、超时或弃权时不阻塞主链。",
+    input: ["当前用户原话", "对话窗口", "工作表快照", "最近 12 条氛围事件"],
+    output: ["AtmosphereEvent | null", "degraded", "latency diagnostics"],
+    technologies: ["独立 OpenAI-compatible gateway", "7s 前端超时", "本地编码白名单", "fire-and-forget"],
+    code: ["app/api/atmosphere-observation/route.ts", "lib/atmosphere-observer-core.ts", "lib/atmosphere-ui.ts"],
+    upstream: ["client", "worksheet"],
+    downstream: ["client"],
+    risks: ["模型可能拒绝判断或返回非法编码", "并发请求需要严格线程隔离"],
+    refinements: ["持续评测证据归因", "记录降级率和误映射率", "保持与主咨询链的部署隔离"],
   },
   {
     id: "api",
@@ -158,7 +175,7 @@ const nodes: ArchitectureNode[] = [
     responsibility: "以 conversationId 隔离每个对话，保留最近原文并压缩较早片段；同时保存锁定人格和版本化督察检查点，新对话不会读取其他线程。",
     input: ["conversationId", "turnId", "当前线程消息", "是否需要完整历史审计"],
     output: ["ContextPacket", "recentMessages", "archivedUserEvidence", "semanticThread", "contextVersion"],
-    technologies: ["TypeScript", "thread/checkpoint 模式", "SupervisionCheckpointStore", "localStorage v11"],
+    technologies: ["TypeScript", "thread/checkpoint 模式", "SupervisionCheckpointStore", "localStorage v12"],
     code: ["lib/conversation-context.ts", "app/page.tsx", "app/api/chat/route.ts"],
     upstream: ["runtime", "storage"],
     downstream: ["api", "supervisor", "state", "summary"],
@@ -413,7 +430,7 @@ const nodes: ArchitectureNode[] = [
     responsibility: "独立保存用户原话、六层证据锚点及其向另外五层的联系状态；只输出结构化工作表，不生成咨询建议或用户话术。",
     input: ["当前用户原话", "上一版 InvestigationWorksheet", "共享六层理论快照", "当前画布"],
     output: ["证据事件", "径向跨层联系", "手册候选", "正式编码镜像"],
-    technologies: ["独立 Route Handler", "与督察共用 SUPERVISOR_* 网关但不共用系统", "radial_evidence_graph", "localStorage v11"],
+    technologies: ["独立 Route Handler", "默认可共用 SUPERVISOR_*；本地文件可单独配置", "radial_evidence_graph", "localStorage v11"],
     code: ["app/api/worksheet/route.ts", "lib/investigation-worksheet.ts", "lib/emotion-theory.ts"],
     upstream: ["client", "context"],
     downstream: ["api", "summary", "storage"],
@@ -619,7 +636,7 @@ export default function ArchitectureWorkbench() {
           <div><strong>{nodes.length}</strong><span>系统节点</span></div>
           <div><strong>173</strong><span>本体编码</span></div>
           <div><strong>npm</strong><span>回归测试</span></div>
-          <div><strong>0</strong><span>已发布专业规则</span></div>
+          <div><strong>83</strong><span>来源卡待专业审核 · 运行时 0</span></div>
         </div>
       </header>
 
@@ -633,7 +650,7 @@ export default function ArchitectureWorkbench() {
 
       {view === "roles" && (
         <div className="roleWorkbench">
-          <section className="roleFlow" aria-label="督查咨询师运行流程">
+          <section className="roleFlow" aria-label="自我理解助手运行流程">
             <div className="roleUser"><span>01 · USER</span><h3>用户与任意聊天页面</h3><p>每个 conversationId 独立，不读取其他对话。</p></div>
             <i>→</i>
             <div className="roleRuntime"><span>02 · RUNTIME</span><h3>统一对话运行时</h3><p>记录轮次，注入锁定人格，并按风险事件或每三轮调度督察。</p></div>

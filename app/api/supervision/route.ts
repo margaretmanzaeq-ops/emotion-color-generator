@@ -17,7 +17,13 @@ import {
   type SupervisionWarning,
 } from "@/lib/supervision";
 import { sanitizeRelationalProcessState } from "@/lib/relationship-process";
-import { gatewayIsConfigured, resolveModelGateway } from "@/lib/model-gateway";
+import {
+  gatewayIsConfigured,
+  modelGatewayHeaders,
+  modelGatewayRequestControls,
+  resolveModelGateway,
+} from "@/lib/model-gateway";
+import { readLocalModelGateway } from "@/lib/local-model-gateway-store";
 
 type ModelToolCall = {
   function?: {
@@ -205,6 +211,7 @@ async function getConfig(override?: unknown) {
     enabled: !/^(?:0|false|off)$/i.test(bindings.SUPERVISOR_ENABLED?.trim() || "true"),
     everyNTurns: Number.isFinite(interval) ? interval : 3,
   });
+  const local = override ? null : await readLocalModelGateway("supervision");
   return {
     ...resolveModelGateway({
       provider: genericGateway ? bindings.MODEL_PROVIDER?.trim() || "custom" : "supervisor",
@@ -216,7 +223,7 @@ async function getConfig(override?: unknown) {
         "https://api.deepseek.com"
       ).replace(/\/$/, ""),
       model: bindings.SUPERVISOR_MODEL?.trim() || (genericGateway ? bindings.MODEL_NAME?.trim() : "") || bindings.DEEPSEEK_MODEL?.trim() || "deepseek-v4-flash",
-    }, override),
+    }, override || local),
     schedule,
   };
 }
@@ -542,8 +549,8 @@ export async function POST(request: Request) {
   const requestId = crypto.randomUUID();
   const config = await getConfig();
   try {
-    const body = await request.json() as Partial<SupervisionRequest> & { modelGateway?: unknown };
-    const requestConfig = await getConfig(body.modelGateway);
+    const body = await request.json() as Partial<SupervisionRequest>;
+    const requestConfig = await getConfig();
     const conversationId = compact(body.conversationId, 120);
     const turnId = compact(body.turnId, 120);
     const turnNumber = typeof body.turnNumber === "number" ? Math.max(0, Math.floor(body.turnNumber)) : 0;
@@ -611,10 +618,7 @@ export async function POST(request: Request) {
     };
     const response = await fetch(`${requestConfig.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${requestConfig.apiKey}`,
-        "content-type": "application/json",
-      },
+      headers: modelGatewayHeaders(requestConfig),
       body: JSON.stringify({
         model: requestConfig.model,
         messages: [
@@ -637,7 +641,7 @@ export async function POST(request: Request) {
         ],
         tools: [supervisionTool],
         tool_choice: { type: "function", function: { name: "submit_supervision_review" } },
-        ...(requestConfig.supportsThinkingControl ? { thinking: { type: "disabled" as const } } : {}),
+        ...modelGatewayRequestControls(requestConfig),
         temperature: 0.25,
         max_tokens: 1_100,
       }),

@@ -7,8 +7,9 @@ async function render(pathname = "/", init = {}) {
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}-${Math.random()}`);
   const { default: worker } = await import(workerUrl.href);
 
+  const requestUrl = /^https?:\/\//i.test(pathname) ? pathname : `http://localhost${pathname}`;
   return worker.fetch(
-    new Request(`http://localhost${pathname}`, init),
+    new Request(requestUrl, init),
     {
       ASSETS: {
         fetch: async () => new Response("Not found", { status: 404 }),
@@ -27,11 +28,14 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>MoodLens AI · 情绪画布实验室<\/title>/i);
+  assert.match(html, /<title>MoodLens AI · 把一段经历说清楚，把理解留给自己<\/title>/i);
   assert.match(html, /自我理解对话/);
   assert.doesNotMatch(html, /角色扮演入口|直接记录入口/);
   assert.match(html, /编码记录/);
-  assert.match(html, /MoodLens AI · Local Lab/);
+  assert.match(html, /MoodLens AI · Relational Environment/);
+  assert.match(html, /把一段经历说清楚，把理解留给自己/);
+  assert.match(html, /userExperience/);
+  assert.match(html, /conversationEnvironment/);
   assert.doesNotMatch(html, /Your site is taking shape|Building your site|vinext-starter/i);
 });
 
@@ -39,24 +43,39 @@ test("provides a local model gateway setup page and health endpoint", async () =
   const pageResponse = await render("/settings/api");
   assert.equal(pageResponse.status, 200);
   const page = await pageResponse.text();
-  assert.match(page, /本地模型 API 部署/);
-  assert.match(page, /检测并保存/);
-  assert.match(page, /不依赖在线转接站/);
+  assert.match(page, /Agent 与混元生图，本地文件配置/);
+  assert.match(page, /咨询师 Agent/);
+  assert.match(page, /调查工作表 Agent/);
+  assert.match(page, /督察 Agent/);
+  assert.match(page, /氛围观察 Agent/);
+  assert.match(page, /检测并写入项目文件/);
+  assert.match(page, /正在读取项目配置文件/);
+  assert.match(page, /同一项目目录重启后配置会保留/);
+  assert.match(page, /\.moodlens\/model-gateways\.local\.json/);
+  assert.match(page, /\.moodlens\/atmosphere-gateway\.local\.json/);
+  const settingsSource = await readFile(new URL("../app/settings/api/page.tsx", import.meta.url), "utf8");
+  assert.match(settingsSource, /当前保存配置与实际运行状态/);
+  assert.match(settingsSource, /配置已保存，但未进入运行链路/);
 
   const statusResponse = await render("/api/model-gateway");
   assert.equal(statusResponse.status, 200);
   const status = await statusResponse.json();
-  assert.equal(status.configured, false);
-  assert.equal("apiKey" in status, false);
+  assert.deepEqual(Object.keys(status.agents), ["consultant", "worksheet", "supervision"]);
+  assert.equal(typeof status.agents.consultant.configured, "boolean");
+  assert.ok(["local_file", "environment", "none"].includes(status.agents.consultant.source));
+  assert.equal("apiKey" in status.agents.consultant.gateway, false);
+  assert.equal(typeof status.agents.consultant.gateway.hasApiKey, "boolean");
+  assert.doesNotMatch(JSON.stringify(status), /Bearer|sk-/i);
 
   const invalidResponse = await render("/api/model-gateway", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
+      role: "consultant",
       modelGateway: {
         provider: "custom",
         baseUrl: "https://example.com/v1",
-        model: "test-model",
+        model: "",
       },
     }),
   });
@@ -64,6 +83,433 @@ test("provides a local model gateway setup page and health endpoint", async () =
   const invalid = await invalidResponse.json();
   assert.equal(invalid.code, "gateway_not_configured");
   assert.doesNotMatch(JSON.stringify(invalid), /apiKey|Bearer|sk-/i);
+
+  const failedHealthResponse = await render("/api/model-gateway", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      role: "consultant",
+      modelGateway: {
+        provider: "custom",
+        baseUrl: "http://127.0.0.1:9/v1",
+        apiKey: "test-key-that-must-not-leak",
+        model: "test-model",
+      },
+    }),
+  });
+  assert.equal(failedHealthResponse.status, 502);
+  const failedHealthText = await failedHealthResponse.text();
+  assert.doesNotMatch(failedHealthText, /test-key-that-must-not-leak|Bearer/i);
+  const failedHealth = JSON.parse(failedHealthText);
+  assert.match(failedHealth.code, /^consultant_connection_/);
+  assert.equal(failedHealth.health.checks.length, 4);
+  assert.deepEqual(failedHealth.health.checks.map((check) => check.id), [
+    "connection",
+    "chat",
+    "tool_protocol",
+    "canvas_protocol",
+  ]);
+  const afterFailedHealth = await (await render("/api/model-gateway")).json();
+  assert.equal(afterFailedHealth.agents.consultant.enabled, false);
+  assert.equal(afterFailedHealth.agents.consultant.source, "local_file");
+  assert.equal(afterFailedHealth.agents.consultant.gateway.hasApiKey, true);
+  assert.equal("apiKey" in afterFailedHealth.agents.consultant.gateway, false);
+  const previousConsultantEnvironment = {
+    key: process.env.CONSULTANT_API_KEY,
+    baseUrl: process.env.CONSULTANT_BASE_URL,
+    model: process.env.CONSULTANT_MODEL,
+  };
+  try {
+    process.env.CONSULTANT_API_KEY = "environment-key-must-not-be-used";
+    process.env.CONSULTANT_BASE_URL = "https://environment-fallback.example/v1";
+    process.env.CONSULTANT_MODEL = "environment-fallback-model";
+    const failedConsultantStatus = await (await render("/api/chat")).json();
+    assert.equal(failedConsultantStatus.configured, false);
+    assert.match(failedConsultantStatus.configurationFailure.code, /^consultant_connection_/);
+    assert.notEqual(failedConsultantStatus.model, "environment-fallback-model");
+  } finally {
+    if (previousConsultantEnvironment.key === undefined) delete process.env.CONSULTANT_API_KEY;
+    else process.env.CONSULTANT_API_KEY = previousConsultantEnvironment.key;
+    if (previousConsultantEnvironment.baseUrl === undefined) delete process.env.CONSULTANT_BASE_URL;
+    else process.env.CONSULTANT_BASE_URL = previousConsultantEnvironment.baseUrl;
+    if (previousConsultantEnvironment.model === undefined) delete process.env.CONSULTANT_MODEL;
+    else process.env.CONSULTANT_MODEL = previousConsultantEnvironment.model;
+  }
+  const clearAfterHealth = await render("/api/model-gateway?role=consultant", { method: "DELETE" });
+  assert.equal(clearAfterHealth.status, 200);
+
+  const missingRoleResponse = await render("/api/model-gateway", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missingRoleResponse.status, 400);
+  assert.equal((await missingRoleResponse.json()).code, "invalid_agent_role");
+
+  const remoteResponse = await render("http://example.test/api/model-gateway");
+  assert.equal(remoteResponse.status, 403);
+  assert.equal((await remoteResponse.json()).code, "local_settings_only");
+
+  const atmosphereStatusResponse = await render("/api/atmosphere-gateway");
+  assert.equal(atmosphereStatusResponse.status, 200);
+  const atmosphereStatus = await atmosphereStatusResponse.json();
+  assert.equal(atmosphereStatus.agent.role, "atmosphere");
+  assert.equal(typeof atmosphereStatus.agent.configured, "boolean");
+  assert.ok(["local_file", "environment", "none"].includes(atmosphereStatus.agent.source));
+  assert.equal("apiKey" in atmosphereStatus.agent.gateway, false);
+  assert.equal(typeof atmosphereStatus.agent.gateway.hasApiKey, "boolean");
+  assert.doesNotMatch(JSON.stringify(atmosphereStatus), /Bearer|sk-/i);
+
+  const invalidAtmosphereResponse = await render("/api/atmosphere-gateway", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      modelGateway: {
+        provider: "custom",
+        baseUrl: "https://example.com/v1",
+        model: "",
+      },
+    }),
+  });
+  assert.equal(invalidAtmosphereResponse.status, 400);
+  assert.equal((await invalidAtmosphereResponse.json()).code, "gateway_not_configured");
+
+  const originalFetch = globalThis.fetch;
+  const atmosphereHealthRequests = [];
+  try {
+    globalThis.fetch = async (_input, init = {}) => {
+      const requestBody = JSON.parse(String(init.body));
+      atmosphereHealthRequests.push(requestBody);
+      const requestedTool = requestBody.tool_choice?.function?.name;
+      const toolCall = requestedTool === "lookup_atmosphere_codebook"
+        ? {
+            id: "health-lookup",
+            type: "function",
+            function: {
+              name: requestedTool,
+              arguments: JSON.stringify({ evidenceQuotes: ["有点担心"], layers: ["3"], limit: 6 }),
+            },
+          }
+        : {
+            id: "health-emit",
+            type: "function",
+            function: {
+              name: requestedTool,
+              arguments: JSON.stringify({
+                decision: "change",
+                changeRelation: "shift",
+                signals: [{
+                  code: "3.05.02",
+                  evidence: [{ turnId: "health-user", quote: "有点担心" }],
+                  epistemicStatus: "direct",
+                  salience: "medium",
+                }],
+                withdrawSignalIds: [],
+                semanticField: {
+                  energy: "medium",
+                  clarity: "soft",
+                  pressure: "held",
+                  motionGesture: "hover",
+                  spatialTendency: "hold",
+                },
+                uncertaintyCode: "none",
+                closureNodes: [],
+              }),
+            },
+          };
+      return Response.json({
+        model: "test-atmosphere-tool-model",
+        choices: [{ message: { content: null, tool_calls: [toolCall] } }],
+      });
+    };
+    const passedAtmosphereHealthResponse = await render("/api/atmosphere-gateway", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        modelGateway: {
+          provider: "custom",
+          baseUrl: "https://mock-atmosphere.example/v1",
+          apiKey: "test-atmosphere-key-that-must-not-leak",
+          model: "test-atmosphere-tool-model",
+        },
+      }),
+    });
+    assert.equal(passedAtmosphereHealthResponse.status, 200);
+    const passedAtmosphereHealth = await passedAtmosphereHealthResponse.json();
+    assert.equal(passedAtmosphereHealth.ok, true);
+    assert.equal(passedAtmosphereHealth.enabled, true);
+    assert.equal(passedAtmosphereHealth.code, "atmosphere_toolchain_passed");
+    assert.equal(atmosphereHealthRequests.length, 2);
+    assert.equal(atmosphereHealthRequests[0].tool_choice.function.name, "lookup_atmosphere_codebook");
+    assert.equal(atmosphereHealthRequests[1].tool_choice.function.name, "emit_atmosphere_event");
+    assert.doesNotMatch(JSON.stringify(passedAtmosphereHealth), /test-atmosphere-key-that-must-not-leak|Bearer/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const failedAtmosphereHealthResponse = await render("/api/atmosphere-gateway", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      modelGateway: {
+        provider: "custom",
+        baseUrl: "http://127.0.0.1:9/v1",
+        apiKey: "test-atmosphere-key-that-must-not-leak",
+        model: "test-atmosphere-model",
+      },
+    }),
+  });
+  assert.equal(failedAtmosphereHealthResponse.status, 502);
+  assert.doesNotMatch(await failedAtmosphereHealthResponse.text(), /test-atmosphere-key-that-must-not-leak|Bearer/i);
+  const afterFailedAtmosphereHealth = await (await render("/api/atmosphere-gateway")).json();
+  assert.equal(afterFailedAtmosphereHealth.agent.enabled, false);
+  assert.equal(afterFailedAtmosphereHealth.agent.gateway.hasApiKey, true);
+  assert.equal("apiKey" in afterFailedAtmosphereHealth.agent.gateway, false);
+  const clearAtmosphereAfterHealth = await render("/api/atmosphere-gateway", { method: "DELETE" });
+  assert.equal(clearAtmosphereAfterHealth.status, 200);
+
+  const remoteAtmosphereResponse = await render("http://example.test/api/atmosphere-gateway");
+  assert.equal(remoteAtmosphereResponse.status, 403);
+  assert.equal((await remoteAtmosphereResponse.json()).code, "local_settings_only");
+
+  const [store, atmosphereStore, chat, worksheet, supervision, packageScript, gitignore] = await Promise.all([
+    readFile(new URL("../lib/local-model-gateway-store.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/local-atmosphere-gateway-store.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/chat/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/worksheet/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/supervision/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../scripts/package-demo.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../.gitignore", import.meta.url), "utf8"),
+  ]);
+  assert.match(store, /sanitizeLocalGatewayFile/);
+  assert.match(store, /writeSidecar/);
+  assert.match(store, /writeFile\(temporary/);
+  assert.match(store, /rename\(temporary, file\)/);
+  assert.match(atmosphereStore, /atmosphere-gateway\.local\.json/);
+  assert.match(atmosphereStore, /readLocalAtmosphereModelGateway/);
+  assert.match(chat, /readLocalModelGatewayState\("consultant"\)/);
+  assert.match(chat, /consultant_configuration_failed/);
+  assert.match(chat, /readLocalModelGateway\("supervision"\)/);
+  assert.match(worksheet, /readLocalModelGateway\("worksheet"\)/);
+  assert.match(supervision, /readLocalModelGateway\("supervision"\)/);
+  assert.match(packageScript, /\.moodlens/);
+  assert.match(gitignore, /\/\.moodlens\//);
+});
+
+test("keeps Hy image generation local, bounded, and free of exposed keys", async () => {
+  const settings = await render("/api/image-generation/config");
+  assert.equal(settings.status, 200);
+  const state = await settings.json();
+  assert.equal(state.model, "hy-image-v3");
+  assert.equal(typeof state.configured, "boolean");
+  assert.equal("apiKey" in state, false);
+  assert.equal(typeof state.usage.attempts, "number");
+  assert.equal(state.usage.warningAt, Math.ceil(state.usage.dailyLimit * 0.8));
+  assert.doesNotMatch(JSON.stringify(state), /Bearer|sk-/i);
+
+  const invalid = await render("/api/image-generation", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ conversationId: "test-thread", selections: [], style: "abstract" }),
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).code, "invalid_image_selection");
+
+  const remote = await render("http://example.test/api/image-generation/config");
+  assert.equal(remote.status, 403);
+  assert.equal((await remote.json()).code, "local_image_generation_only");
+
+  const [route, configRoute, assets, page] = await Promise.all([
+    readFile(new URL("../app/api/image-generation/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/image-generation/config/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/generated-image-assets.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(route, /hy-image-v3/);
+  assert.match(route, /1024x1024/);
+  assert.match(route, /AI生成·MoodLens/);
+  assert.match(route, /maximumRequestBytes/);
+  assert.match(route, /maximumImageBytes/);
+  assert.match(route, /generationInFlight/);
+  assert.match(configRoute, /keyPreview/);
+  assert.match(assets, /indexedDB\.open/);
+  assert.match(page, /querySelectorAll\("img"\)/);
+  assert.match(page, /image_load_failed/);
+});
+
+test("uses Dots controls and bounded semantic retries for consultant health", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_input, init) => {
+    calls += 1;
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("api-key"), "dots-test-key");
+    assert.equal(headers.get("authorization"), null);
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "dots3-note-prev");
+    assert.equal(body.stream, false);
+    assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
+    assert.equal("thinking" in body, false);
+
+    if (calls === 1) {
+      return Response.json({ model: "dots3-note-prev", choices: [{ message: { role: "assistant", content: "" } }] });
+    }
+    if (calls === 2) {
+      return Response.json({ model: "dots3-note-prev", choices: [{ message: { role: "assistant", content: "MOODLENS_OK" } }] });
+    }
+    if (calls === 3) {
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: { name: "moodlens_protocol_probe", arguments: JSON.stringify({ ack: "moodlens" }) },
+      }] } }] });
+    }
+    if (calls === 4) {
+      assert.equal(body.temperature, 0.65);
+      assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), [
+        "clueIds",
+        "decisionTypes",
+        "codes",
+        "confidences",
+        "relations",
+        "relationEvidence",
+        "rationales",
+        "note",
+      ]);
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: { name: "select_theory_codes", arguments: JSON.stringify({
+          clueIds: [],
+          decisionTypes: [],
+          codes: [],
+          confidences: [],
+          relations: [],
+          relationEvidence: [],
+          rationales: [],
+        }) },
+      }] } }] });
+    }
+    if (calls === 5) {
+      assert.equal(body.temperature, 0.65);
+      assert.equal(body.tools[0].function.parameters.properties.decisions, undefined);
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: { name: "select_theory_codes", arguments: JSON.stringify({
+          clueIds: ["health-clue-1"],
+          decisionTypes: ["select"],
+          codes: ["3.05.00"],
+          confidences: ["medium"],
+          relations: ["enacted"],
+          relationEvidence: [""],
+          rationales: ["证据与唯一候选相符"],
+        }) },
+      }] } }] });
+    }
+    assert.equal(body.temperature, 0.65);
+    assert.equal(body.tool_choice, "auto");
+    assert.equal(body.tools[0].function.name, "request_emotion_canvas");
+    return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+      type: "function",
+      function: { name: "request_emotion_canvas", arguments: JSON.stringify({
+        readinessCode: "natural_pause",
+        confirmedUnderstanding: ["焦虑来源已经说清楚"],
+        remainingUnknowns: [],
+      }) },
+    }] } }] });
+  };
+
+  try {
+    const response = await render("/api/model-gateway", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        role: "consultant",
+        modelGateway: {
+          provider: "custom",
+          baseUrl: "https://note3-prev-api.askdiandian.com/v1",
+          apiKey: "dots-test-key",
+          model: "dots3-note-prev",
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.code, "consultant_four_level_check_passed");
+    assert.equal(result.enabled, true);
+    assert.equal(calls, 6);
+    assert.match(result.health.checks.find((check) => check.id === "chat").message, /重试后通过/);
+    assert.match(result.health.checks.find((check) => check.id === "canvas_protocol").message, /主动请求页面提供整理、继续和结束选项/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await render("/api/model-gateway?role=consultant", { method: "DELETE" });
+  }
+});
+
+test("checks HY3 tagged canvas arguments and autonomous closure with production consultant temperature", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_input, init) => {
+    calls += 1;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "hy3");
+    if (calls === 1) {
+      return Response.json({ model: "hy3", choices: [{ message: { role: "assistant", content: "MOODLENS_OK" } }] });
+    }
+    if (calls === 2) {
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: { name: "moodlens_protocol_probe", arguments: JSON.stringify({ ack: "moodlens" }) },
+      }] } }] });
+    }
+    assert.equal(body.temperature, 0.65);
+    if (calls === 3) {
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: {
+          name: "select_theory_codes",
+          arguments: `${JSON.stringify({ remainingClueIds: ["health-clue-1"] })}<tool_calls:hy3-test><tool_call:hy3-test>select_theory_codes<tool_sep:hy3-test><arg_key:hy3-test>decisions</arg_key:hy3-test><arg_value:hy3-test>${JSON.stringify({
+            clueId: "health-clue-1",
+            decision: "select",
+            code: "3.05.00",
+            confidence: "high",
+            rationale: "焦虑证据与唯一候选一致",
+          })}</arg_value:hy3-test></tool_call:hy3-test></tool_calls:hy3-test>`,
+        },
+      }] } }] });
+    }
+    assert.equal(body.tool_choice, "auto");
+    return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+      type: "function",
+      function: { name: "request_emotion_canvas", arguments: JSON.stringify({
+        readinessCode: "user_requested",
+        confirmedUnderstanding: ["焦虑来源已经说清楚"],
+        remainingUnknowns: [],
+      }) },
+    }] } }] });
+  };
+
+  try {
+    const response = await render("/api/model-gateway", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        role: "consultant",
+        modelGateway: {
+          provider: "tokenhub",
+          baseUrl: "https://tokenhub.tencentmaas.com/v1",
+          apiKey: "hy3-test-key",
+          model: "hy3",
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.code, "consultant_four_level_check_passed");
+    assert.equal(result.enabled, true);
+    assert.equal(calls, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await render("/api/model-gateway?role=consultant", { method: "DELETE" });
+  }
 });
 
 test("renders the interactive backend architecture workbench and professional knowledge flow", async () => {
@@ -190,10 +636,11 @@ test("runs the supervisor through an independent structured API call", async () 
   globalThis.fetch = async (_input, init) => {
     calls += 1;
     const body = JSON.parse(String(init?.body));
-    assert.equal(body.model, "supervisor-test-model");
+    assert.equal(typeof body.model, "string");
+    assert.ok(body.model.length > 0, "supervision should use the resolved local or environment model");
     assert.deepEqual(body.tool_choice, { type: "function", function: { name: "submit_supervision_review" } });
     return Response.json({
-      model: "supervisor-test-model",
+      model: body.model,
       usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
       choices: [{
         message: {
@@ -894,17 +1341,39 @@ test("lets the autonomous consultant offer canvas actions without deciding for t
 
 test("turns worksheet candidates into canvas codes only after formal theory selection", async () => {
   const originalFetch = globalThis.fetch;
-  const originalKey = process.env.CONSULTANT_API_KEY;
+  const originalEnvironment = {
+    key: process.env.CONSULTANT_API_KEY,
+    baseUrl: process.env.CONSULTANT_BASE_URL,
+    model: process.env.CONSULTANT_MODEL,
+  };
   process.env.CONSULTANT_API_KEY = "worksheet-handoff-key";
+  process.env.CONSULTANT_BASE_URL = "https://note3-prev-api.askdiandian.com/v1";
+  process.env.CONSULTANT_MODEL = "dots3-note-prev";
   let call = 0;
   globalThis.fetch = async (_input, init) => {
     call += 1;
     const body = JSON.parse(String(init?.body));
     if (call === 1) {
+      assert.equal(body.model, "dots3-note-prev");
+      assert.equal(body.stream, false);
+      assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
       assert.deepEqual(body.tool_choice, {
         type: "function",
         function: { name: "select_theory_codes" },
       });
+      assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), [
+        "clueIds",
+        "decisionTypes",
+        "codes",
+        "confidences",
+        "relations",
+        "relationEvidence",
+        "rationales",
+        "note",
+      ]);
+      assert.equal("selections" in body.tools[0].function.parameters.properties, false);
+      assert.equal("removals" in body.tools[0].function.parameters.properties, false);
+      assert.equal("abstentions" in body.tools[0].function.parameters.properties, false);
       assert.equal(body.messages.some((message) =>
         message.content?.includes("worksheet_completion_handoff_v1")), true);
       return Response.json({
@@ -918,13 +1387,11 @@ test("turns worksheet candidates into canvas codes only after formal theory sele
               function: {
                 name: "select_theory_codes",
                 arguments: JSON.stringify({
-                  decisions: [{
-                    clueId: "worksheet-evidence-1-3",
-                    decision: "select",
-                    code: "3.04.01",
-                    confidence: "high",
-                    rationale: "用户直接使用了烦躁这个情绪词",
-                  }],
+                  clueIds: ["worksheet-evidence-1-3"],
+                  decisionTypes: ["select"],
+                  codes: ["3.04.01"],
+                  confidences: ["high"],
+                  rationales: ["用户直接使用了烦躁这个情绪词"],
                 }),
               },
             }],
@@ -1034,6 +1501,96 @@ test("turns worksheet candidates into canvas codes only after formal theory sele
     assert.equal(result.canvasPresentation.coverage, 1);
     assert.equal(result.diagnostics.worksheetAfter.formalCodeCount, 1);
     assert.equal(result.traces[0].tool, "worksheet_completion_handoff");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalEnvironment.key === undefined) delete process.env.CONSULTANT_API_KEY;
+    else process.env.CONSULTANT_API_KEY = originalEnvironment.key;
+    if (originalEnvironment.baseUrl === undefined) delete process.env.CONSULTANT_BASE_URL;
+    else process.env.CONSULTANT_BASE_URL = originalEnvironment.baseUrl;
+    if (originalEnvironment.model === undefined) delete process.env.CONSULTANT_MODEL;
+    else process.env.CONSULTANT_MODEL = originalEnvironment.model;
+  }
+});
+
+test("reports empty consultant canvas decisions as a protocol failure instead of evidence insufficiency", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.CONSULTANT_API_KEY;
+  process.env.CONSULTANT_API_KEY = "empty-canvas-test-key";
+  let call = 0;
+  globalThis.fetch = async (_input, init) => {
+    call += 1;
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.tool_choice, {
+      type: "function",
+      function: { name: "select_theory_codes" },
+    });
+    return Response.json({
+      choices: [{
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: `empty-select-${call}`,
+            type: "function",
+            function: {
+              name: "select_theory_codes",
+              arguments: JSON.stringify({ decisions: [] }),
+            },
+          }],
+        },
+      }],
+    });
+  };
+  try {
+    const messages = [{ role: "user", content: "我很烦躁" }];
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        mode: "assessment",
+        turnNumber: 2,
+        sessionCommand: "finish",
+        context: {
+          conversationId: "empty-protocol-handoff",
+          turnId: "empty-protocol-turn-2",
+          contextVersion: 2,
+          recentMessages: messages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: 1,
+          estimatedCharacters: 5,
+          semanticThread: {},
+        },
+        investigationWorksheet: {
+          schemaVersion: 1,
+          conversationId: "empty-protocol-handoff",
+          revision: 1,
+          sourceThroughTurnNumber: 1,
+          evidence: [{
+            id: "evidence-1",
+            turnId: "empty-protocol-turn-1",
+            turnNumber: 1,
+            quote: "我很烦躁",
+            kind: "new",
+            status: "active",
+            layers: ["3"],
+          }],
+          anchors: [],
+          candidates: [{ evidenceId: "evidence-1", layer: "3", code: "3.04.01", status: "candidate" }],
+          formalCodes: [],
+          lastUpdate: { turnId: "empty-protocol-turn-1", status: "model" },
+        },
+      }),
+    });
+    assert.equal(response.status, 502);
+    const result = await response.json();
+    assert.equal(result.code, "model_tool_protocol_invalid");
+    assert.match(result.error, /没有返回有效的画布决定/);
+    assert.match(result.error, /没有把协议失败当成证据不足/);
+    assert.equal(result.diagnostics.phase, "failed");
+    assert.equal(call, 3);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.CONSULTANT_API_KEY;
@@ -3471,7 +4028,7 @@ test("keeps model access server-side and exposes bounded canvas tools", async ()
   assert.doesNotMatch(route, /NEXT_PUBLIC_DEEPSEEK|localStorage/);
   assert.doesNotMatch(route, /turnNumber\s*>=\s*15/);
   assert.doesNotMatch(route, /searchCodebook\([^\n]+,\s*1\)/);
-  assert.match(packageJson, /"dev": "vinext dev"/);
+  assert.match(packageJson, /"dev": "node scripts\/run-local-app\.mjs dev"/);
   assert.match(
     packageJson,
     /"ontology:generate": "node scripts\/generate-emotion-color-codebook\.mjs && node scripts\/generate-emotion-ontology\.mjs"/,
@@ -3547,6 +4104,70 @@ test("routes consultant calls to Tencent TokenHub hy3 without DeepSeek-only fiel
   }
 });
 
+test("routes Dots consultant calls with Dots-specific thinking controls", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnvironment = {
+    key: process.env.CONSULTANT_API_KEY,
+    baseUrl: process.env.CONSULTANT_BASE_URL,
+    model: process.env.CONSULTANT_MODEL,
+  };
+  process.env.CONSULTANT_API_KEY = "dots-runtime-test-key";
+  process.env.CONSULTANT_BASE_URL = "https://note3-prev-api.askdiandian.com/v1";
+  process.env.CONSULTANT_MODEL = "dots3-note-prev";
+  let calls = 0;
+
+  globalThis.fetch = async (input, init) => {
+    calls += 1;
+    assert.equal(String(input), "https://note3-prev-api.askdiandian.com/v1/chat/completions");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("api-key"), "dots-runtime-test-key");
+    assert.equal(headers.get("authorization"), null);
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "dots3-note-prev");
+    assert.equal(body.tool_choice, "none");
+    assert.equal(body.stream, false);
+    assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
+    assert.equal("thinking" in body, false);
+    return Response.json({
+      model: "dots3-note-prev",
+      choices: [{
+        message: {
+          role: "assistant",
+          content: "这条理解可以先放稳，我们再看它接下来把你带向哪里。",
+        },
+      }],
+      usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+    });
+  };
+
+  try {
+    const response = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "assistant", content: "这更像是你在保护自己的判断。" },
+          { role: "user", content: "对" },
+        ],
+        mode: "assessment",
+        turnNumber: 2,
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.model, "dots3-note-prev");
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalEnvironment.key === undefined) delete process.env.CONSULTANT_API_KEY;
+    else process.env.CONSULTANT_API_KEY = originalEnvironment.key;
+    if (originalEnvironment.baseUrl === undefined) delete process.env.CONSULTANT_BASE_URL;
+    else process.env.CONSULTANT_BASE_URL = originalEnvironment.baseUrl;
+    if (originalEnvironment.model === undefined) delete process.env.CONSULTANT_MODEL;
+    else process.env.CONSULTANT_MODEL = originalEnvironment.model;
+  }
+});
+
 test("ships the complete theory-backed emotion ontology", async () => {
   const ontology = JSON.parse(
     await readFile(new URL("../app/emotion-ontology.json", import.meta.url), "utf8"),
@@ -3565,8 +4186,9 @@ test("ships the complete theory-backed emotion ontology", async () => {
   assert.match(bodySignalRule.exclusion, /不能自动翻译/);
 });
 
-test("keeps isolated local conversation threads and supports phone chat view", async () => {
+test("keeps isolated local conversation threads and removes review and phone display modes", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /moodlens-local-workspace-v12/);
   assert.match(page, /moodlens-local-workspace-v11/);
   assert.match(page, /conversationWorkspaceRef/);
   assert.match(page, /activeConversationId/);
@@ -3574,9 +4196,13 @@ test("keeps isolated local conversation threads and supports phone chat view", a
   assert.match(page, /切换当前对话/);
   assert.match(page, /不会读取其他对话的消息、画布或总结/);
   assert.match(page, /window\.localStorage\.setItem/);
-  assert.match(page, /宽屏聊天/);
-  assert.match(page, /手机微信/);
-  assert.match(page, /chat-\$\{chatView\}/);
+  assert.match(page, /workspace-wide/);
+  assert.match(page, /chat-wide/);
+  assert.doesNotMatch(page, /setReviewMode|setChatView|visibleChatView/);
+  assert.doesNotMatch(page, /手机微信|phoneStatus/);
+  assert.match(page, /ConversationEnvironment/);
+  assert.match(page, /ResponsePresence/);
+  assert.match(page, /observeAtmosphere/);
   assert.match(page, /stageRail/);
   assert.match(page, /replyMessages/);
   assert.match(page, /closureOffer/);
@@ -3596,8 +4222,8 @@ test("keeps isolated local conversation threads and supports phone chat view", a
   assert.match(page, /本轮处理未完成/);
   assert.match(page, /showConvergenceActions/);
   assert.ok(
-    page.indexOf("!sessionComplete && showConvergenceActions") < page.indexOf("<div ref={messageEndRef}"),
-    "closure controls should render before the scroll anchor inside the message list",
+    page.indexOf("{children}") < page.indexOf("{endRef && <div ref={endRef}"),
+    "transcript children should render before the scroll anchor inside the shared message list",
   );
   assert.match(page, /\[messages, isSending, showConvergenceActions, consultantInteraction\]/);
   assert.doesNotMatch(page, /请检查本地 API 配置后重试/);

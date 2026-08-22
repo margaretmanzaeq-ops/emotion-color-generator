@@ -33,7 +33,7 @@ test("provides record inspection, revision history, and explicit summary export 
   assert.match(page, /原话作为对话证据保留，不会在画布详情中改写/);
   assert.doesNotMatch(page, /保存修正|你的修正/);
   assert.match(page, /依据旧版画布/);
-  assert.match(page, /咨询师整理（包含可修正理解）/);
+  assert.match(page, /自我理解助手整理（包含可修正理解）/);
   assert.match(page, /not_equivalent_to_confirmed_canvas_facts/);
   assert.match(page, /exportSummary, setExportSummary.*false/);
   assert.match(page, /moodlens-canvas-.*\.json/);
@@ -48,4 +48,9 @@ test("includes the emblem in visual exports and exposes download from the chat c
   assert.match(page, /drawEmblemToCanvas\(context, canvas/);
   assert.match(page, /onDownload:\s*\(\) => void/);
   assert.match(page, /<button type="button" onClick=\{onDownload\}>下载画布<\/button>/);
+  assert.match(page, /canvasGenerateImageAction/);
+  assert.match(page, /message\.id === latestCanvasMessageId \? onGenerateImage/);
+  assert.match(page, /exportGeneratedImage, setExportGeneratedImage/);
+  assert.match(page, /加入最近生成的/);
+  assert.match(page, /context\.drawImage\(image/);
 });

@@ -37,37 +37,37 @@ function sectionProgress(section: PrdSection, values: Record<string, string>) {
   return fields.length ? Math.round((completed / fields.length) * 100) : 0;
 }
 
-function Field({ field, value, onChange }: { field: PrdField; value: string; onChange: (value: string) => void }) {
+function Field({ field, value, onChange, readOnly }: { field: PrdField; value: string; onChange: (value: string) => void; readOnly: boolean }) {
   return (
     <label className={field.kind === "long" ? styles.fieldWide : styles.field}>
       <span>{field.label}{field.required && <b>必填</b>}</span>
       {field.kind === "long" ? (
-        <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={field.placeholder} rows={5} />
+        <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={field.placeholder} rows={5} readOnly={readOnly} />
       ) : field.kind === "select" ? (
-        <select value={value} onChange={(event) => onChange(event.target.value)}>
+        <select value={value} onChange={(event) => onChange(event.target.value)} disabled={readOnly}>
           <option value="">{field.placeholder}</option>
           {field.options?.map((option) => <option value={option} key={option}>{option}</option>)}
         </select>
       ) : (
-        <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={field.placeholder} />
+        <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={field.placeholder} readOnly={readOnly} />
       )}
     </label>
   );
 }
 
-function TableCell({ column, value, onChange }: { column: PrdTableColumn; value: string; onChange: (value: string) => void }) {
+function TableCell({ column, value, onChange, readOnly }: { column: PrdTableColumn; value: string; onChange: (value: string) => void; readOnly: boolean }) {
   if (column.kind === "select") {
     return (
-      <select value={value} onChange={(event) => onChange(event.target.value)} aria-label={column.label}>
+      <select value={value} onChange={(event) => onChange(event.target.value)} aria-label={column.label} disabled={readOnly}>
         <option value="">{column.placeholder}</option>
         {column.options?.map((option) => <option value={option} key={option}>{option}</option>)}
       </select>
     );
   }
   if (column.kind === "long") {
-    return <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={column.placeholder} rows={3} aria-label={column.label} />;
+    return <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={column.placeholder} rows={3} aria-label={column.label} readOnly={readOnly} />;
   }
-  return <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={column.placeholder} aria-label={column.label} />;
+  return <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={column.placeholder} aria-label={column.label} readOnly={readOnly} />;
 }
 
 function safeFileName(value: string) {
@@ -129,25 +129,49 @@ export default function PrdWorkbench() {
   const [activeSectionId, setActiveSectionId] = useState(initialSections[0].id);
   const [hydrated, setHydrated] = useState(false);
   const [sectionQuery, setSectionQuery] = useState("");
-  const [notice, setNotice] = useState("本机草稿");
+  const [notice, setNotice] = useState("正在载入当前 PRD 快照");
+  const [editMode, setEditMode] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    let nextDraft = emptyDraft();
-    try {
-      const saved = window.localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<PrdDraft>;
-        nextDraft = { ...emptyDraft(), ...parsed, rows: parsed.rows ?? {} };
+    let cancelled = false;
+    async function hydrateDraft() {
+      try {
+        const saved = window.localStorage.getItem(storageKey);
+        if (saved) {
+          const parsed = JSON.parse(saved) as Partial<PrdDraft>;
+          const localDraft = { ...emptyDraft(), ...parsed, rows: parsed.rows ?? {}, completedSections: parsed.completedSections ?? [] };
+          const hasLocalContent = Object.values(localDraft.values).some((value) => value.trim()) ||
+            Object.values(localDraft.rows).some((items) => items.length > 0);
+          if (hasLocalContent) {
+            if (!cancelled) {
+              setDraft(localDraft);
+              setNotice("当前本机修订稿 · 默认只读");
+              setHydrated(true);
+            }
+            return;
+          }
+        }
+
+        const response = await fetch("/templates/moodlens-ai-agent-prd-v1.json", { cache: "no-store" });
+        if (!response.ok) throw new Error("load_failed");
+        const imported = await response.json() as Partial<PrdDraft>;
+        if (!imported.values || typeof imported.values !== "object") throw new Error("invalid");
+        if (!cancelled) {
+          setDraft({ ...emptyDraft(), ...imported, rows: imported.rows ?? {}, completedSections: imported.completedSections ?? [] });
+          setNotice("当前完整 PRD 快照 · 默认只读");
+          setHydrated(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setDraft(emptyDraft());
+          setNotice("快照载入失败 · 可进入编辑模式后导入 JSON");
+          setHydrated(true);
+        }
       }
-    } catch {
-      // Keep a fresh local draft when stored data is invalid.
     }
-    const timer = window.setTimeout(() => {
-      setDraft(nextDraft);
-      setHydrated(true);
-    }, 0);
-    return () => window.clearTimeout(timer);
+    void hydrateDraft();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -243,7 +267,8 @@ export default function PrdWorkbench() {
       if (!imported.values || typeof imported.values !== "object") throw new Error("invalid");
       setDraft({ ...emptyDraft(), ...imported, rows: imported.rows ?? {}, completedSections: [] });
       setActiveSectionId(initialSections[0].id);
-      setNotice("已载入完整 MoodLens PRD");
+      setEditMode(false);
+      setNotice("已恢复当前完整 PRD 快照 · 默认只读");
     } catch {
       setNotice("载入失败，请改用 JSON 导入");
     }
@@ -268,10 +293,10 @@ export default function PrdWorkbench() {
       <section className={styles.tableEditor}>
         <header>
           <div><h3>{table.title}</h3><p>{table.description}</p></div>
-          <button type="button" onClick={() => addTableRow(table.id)}>新增一行</button>
+          {editMode && <button type="button" onClick={() => addTableRow(table.id)}>新增一行</button>}
         </header>
         {!rows.length ? (
-          <button className={styles.emptyTable} type="button" onClick={() => addTableRow(table.id)}>添加第一条记录</button>
+          editMode ? <button className={styles.emptyTable} type="button" onClick={() => addTableRow(table.id)}>添加第一条记录</button> : <p className={styles.emptyTable}>当前快照未填写记录</p>
         ) : (
           <div className={styles.tableWrap}>
             <table style={{ minWidth: Math.max(760, table.columns.length * 170) }}>
@@ -280,9 +305,9 @@ export default function PrdWorkbench() {
                 {rows.map((row) => (
                   <tr key={row.id}>
                     {table.columns.map((column) => (
-                      <td key={column.id}><TableCell column={column} value={row.values[column.id] ?? ""} onChange={(value) => updateTableCell(table.id, row.id, column.id, value)} /></td>
+                      <td key={column.id}><TableCell column={column} value={row.values[column.id] ?? ""} onChange={(value) => updateTableCell(table.id, row.id, column.id, value)} readOnly={!editMode} /></td>
                     ))}
-                    <td><button className={styles.deleteRow} type="button" onClick={() => removeTableRow(table.id, row.id)} aria-label={`删除${table.title}中的这一行`}>删除</button></td>
+                    <td>{editMode && <button className={styles.deleteRow} type="button" onClick={() => removeTableRow(table.id, row.id)} aria-label={`删除${table.title}中的这一行`}>删除</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -298,7 +323,7 @@ export default function PrdWorkbench() {
       <header className={styles.topbar}>
         <div>
           <p>AI Product Definition</p>
-          <h1>AI Agent PRD 工作台</h1>
+          <h1>MoodLens AI 当前产品 PRD</h1>
         </div>
         <div className={styles.topActions}>
           <span>{hydrated ? notice : "正在读取草稿"}</span>
@@ -315,18 +340,19 @@ export default function PrdWorkbench() {
         <div className={styles.progress} role="progressbar" aria-label="必填项完成度" aria-valuenow={overallProgress} aria-valuemin={0} aria-valuemax={100}>
           <i style={{ width: `${overallProgress}%` }} />
         </div>
-        <p>{initialSections.length} 个 AI Agent PRD 评审章节 · {draft.completedSections.length} 章已确认</p>
+        <p>{initialSections.length} 个 AI Agent PRD 评审章节 · 内容完成度与人工确认状态分别呈现</p>
       </section>
 
       <section className={styles.toolbar} aria-label="PRD 文件操作">
         <label><span>查找章节</span><input value={sectionQuery} onChange={(event) => setSectionQuery(event.target.value)} placeholder="工具、安全、评测……" /></label>
         <div>
-          <button className={styles.primaryAction} type="button" onClick={() => void loadMoodlensDraft()}>载入完整 PRD</button>
+          <button className={styles.primaryAction} type="button" onClick={() => setEditMode((current) => !current)}>{editMode ? "退出编辑并只读查看" : "进入编辑模式"}</button>
+          <button type="button" onClick={() => void loadMoodlensDraft()}>恢复项目 PRD</button>
           <button type="button" onClick={exportMarkdown}>导出 Markdown</button>
           <button type="button" onClick={exportJson}>导出 JSON</button>
-          <button type="button" onClick={() => importRef.current?.click()}>导入 JSON</button>
+          {editMode && <button type="button" onClick={() => importRef.current?.click()}>导入 JSON</button>}
           <input className={styles.fileInput} ref={importRef} type="file" accept="application/json,.json" onChange={(event) => event.target.files?.[0] && void importJson(event.target.files[0])} />
-          <button className={styles.resetButton} type="button" onClick={resetDraft}>清空草稿</button>
+          {editMode && <button className={styles.resetButton} type="button" onClick={resetDraft}>清空草稿</button>}
         </div>
       </section>
 
@@ -359,14 +385,14 @@ export default function PrdWorkbench() {
               <p>{activeSection.subtitle}</p>
               <small>{activeSection.basis}</small>
             </div>
-            <button type="button" onClick={() => toggleComplete(activeSection.id)} aria-pressed={draft.completedSections.includes(activeSection.id)}>
+            <button type="button" onClick={() => toggleComplete(activeSection.id)} aria-pressed={draft.completedSections.includes(activeSection.id)} disabled={!editMode}>
               {draft.completedSections.includes(activeSection.id) ? "取消确认" : "确认本章"}
             </button>
           </header>
           <div className={styles.reviewGate}><b>评审门槛</b><p>{activeSection.reviewGate}</p></div>
           <div className={styles.formGrid}>
             {activeSection.fields.map((field) => (
-              <Field field={field} value={draft.values[field.id] ?? ""} onChange={(value) => updateField(field.id, value)} key={field.id} />
+              <Field field={field} value={draft.values[field.id] ?? ""} onChange={(value) => updateField(field.id, value)} readOnly={!editMode} key={field.id} />
             ))}
           </div>
           {activeSection.tables?.map((table) => <TableEditor table={table} key={table.id} />)}

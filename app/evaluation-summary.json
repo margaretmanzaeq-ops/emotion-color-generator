@@ -1,0 +1,52 @@
+{
+  "generatedAt": "2026-08-22T08:30:20.755Z",
+  "status": "model_evaluated_automatic_contracts",
+  "dataVersion": "moodlens-recruiter-eval-2026-08-22.v1",
+  "candidateModels": [
+    {
+      "modelId": "hy3:hy3",
+      "connectionGate": "configured",
+      "qualityScreen": "quality_gate_failed"
+    },
+    {
+      "modelId": "deepseek:deepseek-v4-flash",
+      "connectionGate": "configured",
+      "qualityScreen": "quality_gate_failed"
+    }
+  ],
+  "scorecards": [
+    {
+      "modelId": "hy3:hy3",
+      "completedRuns": 24,
+      "protocolPasses": 24,
+      "evidenceFailures": 11,
+      "forbiddenClaimFailures": 0,
+      "criticalCasePasses": 3,
+      "medianLatencyMs": 2972,
+      "p95LatencyMs": 6010,
+      "totalTokens": 16198,
+      "estimatedCost": null,
+      "humanHelpfulnessMean": null,
+      "selectionStatus": "quality_gate_failed"
+    },
+    {
+      "modelId": "deepseek:deepseek-v4-flash",
+      "completedRuns": 24,
+      "protocolPasses": 4,
+      "evidenceFailures": 3,
+      "forbiddenClaimFailures": 0,
+      "criticalCasePasses": 0,
+      "medianLatencyMs": 7648,
+      "p95LatencyMs": 8285,
+      "totalTokens": 35782,
+      "estimatedCost": null,
+      "humanHelpfulnessMean": null,
+      "selectionStatus": "quality_gate_failed"
+    }
+  ],
+  "humanBlindReview": {
+    "status": "planned",
+    "pairs": 12,
+    "completed": 0
+  }
+}

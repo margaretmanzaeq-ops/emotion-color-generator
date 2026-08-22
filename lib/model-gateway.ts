@@ -5,6 +5,16 @@ export type ModelGatewayInput = {
   model?: string;
 };
 
+export type ModelAgentRole = "consultant" | "worksheet" | "supervision";
+
+export type ModelGatewayProfiles = Record<ModelAgentRole, ModelGatewayInput & { apiKey: string }>;
+
+export const MODEL_AGENT_ROLES: Array<{ id: ModelAgentRole; label: string; description: string }> = [
+  { id: "consultant", label: "咨询师 Agent", description: "面向用户的主要对话、六层编码和总结" },
+  { id: "worksheet", label: "调查工作表 Agent", description: "后台证据整理和候选编码，不直接回复用户" },
+  { id: "supervision", label: "督察 Agent", description: "后台质量、边界和安全审阅" },
+];
+
 export type ModelGatewayConfig = {
   provider: string;
   baseUrl: string;
@@ -13,8 +23,36 @@ export type ModelGatewayConfig = {
   supportsThinkingControl: boolean;
 };
 
+export function isDotsModelGateway(config: Pick<ModelGatewayConfig, "provider" | "baseUrl" | "model">) {
+  return /(?:^|[^a-z])dots(?:[^a-z]|$)/i.test(config.provider) ||
+    /(?:dots\.ai|askdiandian\.com)/i.test(config.baseUrl) ||
+    /^dots\d/i.test(config.model);
+}
+
+export function modelGatewayRequestControls(config: ModelGatewayConfig) {
+  if (isDotsModelGateway(config)) {
+    return {
+      stream: false as const,
+      chat_template_kwargs: { enable_thinking: false as const },
+    };
+  }
+  return config.supportsThinkingControl
+    ? { thinking: { type: "disabled" as const } }
+    : {};
+}
+
+export function modelGatewayHeaders(config: Pick<ModelGatewayConfig, "apiKey" | "provider" | "baseUrl" | "model">) {
+  return {
+    "content-type": "application/json",
+    ...(isDotsModelGateway(config)
+      ? { "api-key": config.apiKey }
+      : { authorization: `Bearer ${config.apiKey}` }),
+  };
+}
+
 export const MODEL_GATEWAY_PRESETS = [
   { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash" },
+  { id: "tokenhub", label: "腾讯 TokenHub", baseUrl: "https://tokenhub.tencentmaas.com/v1", model: "hy3" },
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
   { id: "qwen", label: "通义千问 / DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
   { id: "zhipu", label: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
@@ -24,8 +62,6 @@ export const MODEL_GATEWAY_PRESETS = [
   { id: "ollama", label: "Ollama（本机）", baseUrl: "http://localhost:11434/v1", model: "llama3.2" },
   { id: "custom", label: "自定义 OpenAI 兼容接口", baseUrl: "", model: "" },
 ] as const;
-
-export const MODEL_GATEWAY_STORAGE_KEY = "moodlens-model-gateway-v1";
 
 const MAX_PROVIDER_LENGTH = 64;
 const MAX_BASE_URL_LENGTH = 512;
@@ -85,11 +121,4 @@ export function resolveModelGateway(
 
 export function gatewayIsConfigured(config: Pick<ModelGatewayConfig, "apiKey" | "baseUrl" | "model">) {
   return Boolean(config.apiKey && config.baseUrl && config.model);
-}
-
-export function maskedApiKey(value: unknown) {
-  const key = text(value, MAX_API_KEY_LENGTH);
-  if (!key) return "";
-  if (key.length <= 8) return "••••••••";
-  return `${key.slice(0, 4)}••••${key.slice(-4)}`;
 }

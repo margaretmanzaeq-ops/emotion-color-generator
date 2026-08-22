@@ -11,16 +11,17 @@
 5. Completion Toolchain：只在整理、结束或咨询师主动交接时执行证据审计、候选检索、理论选择和总结。
 6. Independent Supervisor：含混边界同轮请示、默认每三轮事后审阅、风险事件即时审阅、即时危险公开接管。
 7. Observability：IndexedDB 调试日志、工具轨迹、质量诊断和版本化督察检查点。
+8. Atmosphere Sidecar：独立读取当前线程事实，fire-and-forget 输出氛围事件；不参与咨询师、工作表或督察协作。
 
 ## 状态与 Agent 边界
 
 - 咨询师使用 `CONSULTANT_*` 模型配置。
-- 工作表 Agent 和督察可以共用 `SUPERVISOR_*` 模型网关配置，但路由、系统提示、工具、状态和职责完全独立。
+- 工作表 Agent 和督察默认可以共用 `SUPERVISOR_*` 环境变量作为回退，但 `/settings/api` 中的本地项目文件可以为两者分别配置模型；路由、系统提示、工具、状态和职责完全独立。
 - 咨询师与工作表 Agent 共用同版本六层理论快照；工作表只提供证据记录，不替咨询师制定议程。
 - 普通回复不等待事后督察；异步决定迟到时标记 stale，不滚动影响更后面的轮次。
 
 ## 当前存储
 
-工作区使用浏览器 localStorage v11，调试记录使用 IndexedDB。项目当前没有 D1/Drizzle 运行实现。云端 Repository、队列、重试和跨设备同步属于演进路线。
+工作区使用浏览器 localStorage v12，包含按 conversationId 隔离的环境快照、最近 40 条事件和用户否认记录；首次迁移保留 v11 副本。调试记录使用 IndexedDB。项目当前没有 D1/Drizzle 运行实现。云端 Repository、队列、重试和跨设备同步属于演进路线。
 
 细分手册：[存储](./01-database-system.md)、[工具](./02-tools-system.md)、[咨询师](./03-consultant-agent-system.md)、[督察](./04-supervisor-agent-system.md)、[反馈](./05-feedback-system.md)。

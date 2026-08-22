@@ -9,7 +9,9 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
+import { toBlob as nodeToPngBlob } from "html-to-image";
 import {
   conversationStageIds,
   conversationStageLabels,
@@ -77,39 +79,67 @@ import {
   type CanvasInquiry,
 } from "@/lib/canvas-inquiry";
 import {
-  MODEL_GATEWAY_PRESETS,
-  MODEL_GATEWAY_STORAGE_KEY,
-  normalizeGatewayBaseUrl,
-  type ModelGatewayInput,
-} from "@/lib/model-gateway";
+  applyAtmosphereEvent,
+  buildAtmosphereObservationPacket,
+  createConversationAtmosphereState,
+  dismissAtmosphereSignal,
+  recordAtmosphereRequestDiagnostic,
+  requestAtmosphereObservation,
+  sanitizeConversationAtmosphereState,
+  setAtmosphereEchoFeedback,
+  type AtmosphereMotionPreference,
+  type ConversationAtmosphereState,
+  type ResponsePhase,
+} from "@/lib/atmosphere-ui";
+import {
+  AtmosphereDock,
+  AtmosphereEcho,
+  AtmosphereInspector,
+  ConversationEnvironment,
+  ResponsePresence,
+} from "@/app/components/environment/conversation-environment";
+import type { AtmosphereEvent, AtmosphereObservationMode } from "@/lib/atmosphere-observer-core";
+import {
+  generatedImageStyleLabels,
+  generatedImageStyles,
+  sanitizeGeneratedImageMetadata,
+  type GeneratedImageMetadata,
+  type GeneratedImageResponse,
+  type GeneratedImageSelection,
+  type GeneratedImageStyle,
+} from "@/lib/generated-image";
+import {
+  base64ImageBlob,
+  deleteGeneratedImageAssets,
+  readGeneratedImageAsset,
+  saveGeneratedImageAsset,
+} from "@/lib/generated-image-assets";
+import {
+  conversationCaptureFilename,
+  conversationCapturePlan,
+} from "@/lib/conversation-capture";
 
 type ExperienceMode = "assessment";
 type ConversationMode = "assessment";
-type ChatView = "wide" | "phone";
 
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
   sentAt?: string;
-  kind?: "text" | "canvas" | "summary" | "canvas_event";
+  kind?: "text" | "canvas" | "summary" | "canvas_event" | "image";
   canvasSnapshot?: EmotionCanvas;
   canvasStatus?: "ready" | "empty";
   speaker?: "consultant" | "safety_supervisor";
   summaryStatus?: "current" | "outdated";
   canvasVersionStatus?: "current" | "outdated";
+  generatedImage?: GeneratedImageMetadata;
 };
 
 type CanvasTombstone = {
   layer: LayerId;
   code: string;
   createdAt: string;
-};
-
-type ToolTrace = {
-  tool: string;
-  label: string;
-  detail: string;
 };
 
 type CanvasHistoryItem = {
@@ -131,6 +161,20 @@ type ApiState = {
   knowledgeChannel?: string;
   knowledgeRuleCount?: number;
   demoMode?: boolean;
+};
+
+type ImageGenerationClientState = {
+  checked: boolean;
+  configured: boolean;
+  enabled: boolean;
+  usage: {
+    attempts: number;
+    successes: number;
+    unknown: number;
+    totalTokens: number;
+    dailyLimit: number;
+    warningAt: number;
+  };
 };
 
 type ConversationSession = {
@@ -158,6 +202,7 @@ type ConversationThread = ConversationSession & {
   supervisionStatus: SupervisionCheckpointStatus;
   investigationWorksheet: InvestigationWorksheet;
   canvasInquiry: CanvasInquiry | null;
+  atmosphere: ConversationAtmosphereState;
 };
 
 type ConversationWorkspace = {
@@ -170,9 +215,6 @@ type ChatRequestError = Error & {
   code?: string;
   requestId?: string;
 };
-
-type LocalModelGateway = ModelGatewayInput & { apiKey: string };
-
 
 const supervisionCheckpointStore = createLocalWorkspaceSupervisionCheckpointStore<
   ConversationThread,
@@ -227,13 +269,18 @@ const oldestWorkspaceStorageKey = "moodlens-local-workspace-v7";
 const olderWorkspaceStorageKey = "moodlens-local-workspace-v8";
 const previousWorkspaceStorageKey = "moodlens-local-workspace-v9";
 const immediatePreviousWorkspaceStorageKey = "moodlens-local-workspace-v10";
-const workspaceStorageKey = "moodlens-local-workspace-v11";
+const v11WorkspaceStorageKey = "moodlens-local-workspace-v11";
+const v12WorkspaceStorageKey = "moodlens-local-workspace-v12";
+const workspaceStorageKey = "moodlens-local-workspace-v13";
+const atmosphereMotionStorageKey = "moodlens-atmosphere-motion-v1";
 const supersededWorkspaceStorageKeys = [
   legacyWorkspaceStorageKey,
   oldestWorkspaceStorageKey,
   olderWorkspaceStorageKey,
   previousWorkspaceStorageKey,
   immediatePreviousWorkspaceStorageKey,
+  v11WorkspaceStorageKey,
+  v12WorkspaceStorageKey,
 ];
 
 function emptyCheckpoint(): ConversationContextCheckpoint {
@@ -276,6 +323,7 @@ function createConversationThread(
     supervisionStatus: "idle",
     investigationWorksheet: createInvestigationWorksheet(id),
     canvasInquiry: null,
+    atmosphere: createConversationAtmosphereState(),
   };
 }
 
@@ -313,13 +361,16 @@ function sanitizeChatMessages(value: unknown, fallback: ChatMessage[]) {
       return [];
     }
     const isCanvasMessage = message.kind === "canvas" && message.role === "assistant";
+    const generatedImage = message.kind === "image" && message.role === "assistant"
+      ? sanitizeGeneratedImageMetadata(message.generatedImage)
+      : null;
     const kind = isCanvasMessage
       ? "canvas" as const
       : message.kind === "summary" && message.role === "assistant"
         ? "summary" as const
         : message.kind === "canvas_event" && message.role === "assistant"
           ? "canvas_event" as const
-          : "text" as const;
+          : generatedImage ? "image" as const : "text" as const;
     return [{
       id: typeof message.id === "string" ? message.id : makeId(message.role),
       role: message.role,
@@ -337,6 +388,7 @@ function sanitizeChatMessages(value: unknown, fallback: ChatMessage[]) {
       canvasVersionStatus: isCanvasMessage && message.canvasVersionStatus === "outdated"
         ? "outdated" as const
         : isCanvasMessage ? "current" as const : undefined,
+      generatedImage: generatedImage ?? undefined,
     }];
   });
   return messages.length ? messages : fallback;
@@ -524,6 +576,7 @@ function sanitizeConversationThread(
       worksheetFallback,
     ),
     canvasInquiry: sanitizeCanvasInquiry(raw.canvasInquiry, canvas),
+    atmosphere: sanitizeConversationAtmosphereState(raw.atmosphere),
   };
 }
 
@@ -585,12 +638,12 @@ function migrateLegacyWorkspace(
     canvasHistory: legacyHistory,
     canvasTombstones: [],
     canvasInquiry: null,
+    atmosphere: createConversationAtmosphereState(),
     preferences: legacyPreferences,
     title: session.userTurnCount ? "已迁移的自我理解对话" : fallback.title,
   };
   return {
     workspace,
-    chatView: value.chatView === "phone" ? "phone" as const : "wide" as const,
     activeConversationId: workspace.activeByMode.assessment,
   };
 }
@@ -605,9 +658,22 @@ function formatMessageTime(value: string) {
   return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
-function messageDelay(content: string, index: number) {
-  const base = index === 0 ? 240 : 420;
-  return Math.min(1_250, base + content.length * 9);
+function messageDelay(
+  content: string,
+  index: number,
+  count: number,
+  elapsedMs: number,
+  immediate: boolean,
+) {
+  if (immediate) return index === 0 ? 0 : 80;
+  const totalBudget = elapsedMs < 2_000 ? 1_000 : elapsedMs < 6_000 ? 700 : 400;
+  if (elapsedMs >= 6_000 && index === 0) return 0;
+  const range = elapsedMs < 2_000 ? [180, 500] : elapsedMs < 6_000 ? [120, 320] : [80, 180];
+  return Math.min(
+    Math.floor(totalBudget / Math.max(1, count)),
+    range[1],
+    Math.max(range[0], 80 + content.length * 3),
+  );
 }
 
 function wait(milliseconds: number) {
@@ -626,7 +692,6 @@ async function updateInvestigationWorksheetViaApi(input: {
   userMessage: string;
   worksheet: InvestigationWorksheet;
   canvas: EmotionCanvas;
-  modelGateway?: ModelGatewayInput;
 }) {
   const fallback = deterministicWorksheetAppend(input.worksheet, {
     conversationId: input.conversationId,
@@ -876,10 +941,14 @@ function CanvasChatSnapshot({
   message,
   onInspect,
   onDownload,
+  onGenerateImage,
+  imageGenerationPending = false,
 }: {
   message: ChatMessage;
   onInspect: (layer: LayerId, item: CanvasItem) => void;
   onDownload: () => void;
+  onGenerateImage?: () => void;
+  imageGenerationPending?: boolean;
 }) {
   const snapshot = message.canvasSnapshot ?? createEmptyCanvas();
   const coverage = layerIds.filter((layer) => snapshot[layer].length > 0).length;
@@ -928,9 +997,122 @@ function CanvasChatSnapshot({
       </div>
       <footer>
         <span>只呈现有原话证据的内容；空白层不会被推断补齐。</span>
-        <button type="button" onClick={onDownload}>下载画布</button>
+        <div className="canvasMessageActions">
+          <button type="button" onClick={onDownload}>下载画布</button>
+          {onGenerateImage && (
+            <button className="canvasGenerateImageAction" type="button" onClick={onGenerateImage} disabled={imageGenerationPending || coverage === 0}>
+              {imageGenerationPending ? "正在生成…" : "生成意象图"}
+            </button>
+          )}
+        </div>
       </footer>
     </section>
+  );
+}
+
+function GeneratedImageCard({
+  message,
+  imageUrl,
+  onDownload,
+}: {
+  message: ChatMessage;
+  imageUrl: string | null | undefined;
+  onDownload: (metadata: GeneratedImageMetadata, imageUrl: string) => void;
+}) {
+  const metadata = message.generatedImage;
+  if (!metadata) return null;
+  return (
+    <section className="generatedImageMessage" aria-label="AI 生成情绪意象图">
+      <header>
+        <div><span>AI 生成意象</span><strong>{generatedImageStyleLabels[metadata.style]}</strong></div>
+        <b>{metadata.model}</b>
+      </header>
+      {imageUrl ? (
+        // Blob URLs come from the device-local IndexedDB asset store and cannot use next/image.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={imageUrl} alt={`根据 ${metadata.selectedCodes.map((item) => item.label).join("、")} 生成的情绪意象图`} />
+      ) : imageUrl === null ? (
+        <div className="generatedImageMissing" role="status">本机图片资产已缺失，当前不会用外部临时地址替代。</div>
+      ) : (
+        <div className="generatedImageMissing" role="status">正在从本机资产库读取图片…</div>
+      )}
+      <div className="generatedImagePalette" aria-label="生成使用的颜色和编码">
+        {metadata.selectedCodes.map((item) => (
+          <span key={item.code} title={`${item.code} ${item.label}`}><i style={{ background: item.hex }} />{item.label} · {item.code}</span>
+        ))}
+      </div>
+      <footer>
+        <span>{new Date(metadata.createdAt).toLocaleString("zh-CN")} · {metadata.totalTokens.toLocaleString("zh-CN")} tokens · 不是诊断</span>
+        <button type="button" disabled={!imageUrl} onClick={() => imageUrl && onDownload(metadata, imageUrl)}>下载原图</button>
+      </footer>
+    </section>
+  );
+}
+
+function ConversationTranscript({
+  messages,
+  preferences,
+  imageUrls,
+  onInspectCanvas,
+  onDownloadCanvas,
+  onGenerateImage,
+  imageGenerationPending = false,
+  onDownloadImage,
+  endRef,
+  exportMode = false,
+  children,
+}: {
+  messages: ChatMessage[];
+  preferences: UserPreferences;
+  imageUrls: Record<string, string | null>;
+  onInspectCanvas: (layer: LayerId, item: CanvasItem) => void;
+  onDownloadCanvas: () => void;
+  onGenerateImage?: () => void;
+  imageGenerationPending?: boolean;
+  onDownloadImage: (metadata: GeneratedImageMetadata, imageUrl: string) => void;
+  endRef?: RefObject<HTMLDivElement | null>;
+  exportMode?: boolean;
+  children?: ReactNode;
+}) {
+  const latestCanvasMessageId = messages.findLast((message) => message.kind === "canvas")?.id;
+  return (
+    <div className={`messageList${exportMode ? " conversationExportMessages" : ""}`} aria-live={exportMode ? "off" : "polite"}>
+      {messages.map((message) => (
+        <article className={`message message-${message.role}${message.kind === "canvas" ? " message-canvas" : ""}${message.kind === "canvas_event" ? " message-canvas-event" : ""}${message.kind === "image" ? " message-image" : ""}${message.speaker === "safety_supervisor" ? " message-safety" : ""}`} key={message.id}>
+          <ChatAvatar role={message.role} speaker={message.speaker} />
+          <div className="messageBody">
+            <span className="messageName">
+              <span>{message.role === "assistant" ? (message.speaker === "safety_supervisor" ? "安全督察" : consultantPersonaLabels[preferences.style.preset]) : "我"}</span>
+              {message.sentAt && <time dateTime={message.sentAt}>{formatMessageTime(message.sentAt)}</time>}
+            </span>
+            <div className="messageBubble">
+              {message.kind === "canvas"
+                ? <CanvasChatSnapshot
+                    message={message}
+                    onInspect={onInspectCanvas}
+                    onDownload={onDownloadCanvas}
+                    onGenerateImage={!exportMode && message.id === latestCanvasMessageId ? onGenerateImage : undefined}
+                    imageGenerationPending={imageGenerationPending}
+                  />
+                : message.kind === "canvas_event"
+                  ? <div className="canvasRevisionMessage"><strong>画布修订</strong><p>{message.content}</p></div>
+                  : message.kind === "image"
+                    ? <GeneratedImageCard
+                        message={message}
+                        imageUrl={message.generatedImage ? imageUrls[message.generatedImage.assetId] : null}
+                        onDownload={onDownloadImage}
+                      />
+                    : <>
+                        {message.summaryStatus === "outdated" && <span className="outdatedSummaryBadge">依据旧版画布</span>}
+                        <MessageContent content={message.content} />
+                      </>}
+            </div>
+          </div>
+        </article>
+      ))}
+      {children}
+      {endRef && <div ref={endRef} />}
+    </div>
   );
 }
 
@@ -956,7 +1138,7 @@ function CanvasRecordDetail({
   const references = entry.references.map((reference) => theoryReferences[reference]).filter(Boolean);
   const confidenceLabel = item.confidence === "high"
     ? "较充分"
-    : item.confidence === "medium" ? "部分匹配" : "未经过咨询师匹配";
+    : item.confidence === "medium" ? "部分匹配" : "未经过自我理解助手匹配";
   return (
     <div className="canvasRecordDetail">
       <button className="detailBack" type="button" onClick={onBack}>返回全部编码</button>
@@ -992,7 +1174,7 @@ function CanvasRecordDetail({
       </section>
       <section>
         <h4>理论选择根据</h4>
-        <p>{item.rationale || (item.source === "user" ? "这项由你直接选择，尚未经过咨询师理论匹配。" : "没有单独保存选择理由。")}</p>
+        <p>{item.rationale || (item.source === "user" ? "这项由你直接选择，尚未经过自我理解助手的理论匹配。" : "没有单独保存选择理由。")}</p>
       </section>
       {references.length > 0 && <small className="recordReferences">理论来源：{references.slice(0, 3).join("；")}</small>}
       <div className="recordDetailActions">
@@ -1007,7 +1189,6 @@ function CanvasRecordDetail({
 }
 
 export default function Home() {
-  const [chatView, setChatView] = useState<ChatView>("wide");
   const [messages, setMessages] = useState<ChatMessage[]>(assessmentWelcome);
   const [input, setInput] = useState("");
   const [canvas, setCanvas] = useState<EmotionCanvas>(() => createEmptyCanvas());
@@ -1021,11 +1202,17 @@ export default function Home() {
   const [userTurnCount, setUserTurnCount] = useState(0);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [deliveryStatus, setDeliveryStatus] = useState<"thinking" | "typing">("thinking");
+  const [responsePhase, setResponsePhase] = useState<ResponsePhase>("idle");
+  const [responseStartedAt, setResponseStartedAt] = useState<number | null>(null);
+  const [atmosphere, setAtmosphere] = useState<ConversationAtmosphereState>(
+    createConversationAtmosphereState,
+  );
+  const [atmosphereInspectorOpen, setAtmosphereInspectorOpen] = useState(false);
+  const [atmospherePendingEventIds, setAtmospherePendingEventIds] = useState<string[]>([]);
+  const [atmosphereMotion, setAtmosphereMotion] = useState<AtmosphereMotionPreference>("gentle");
   const [showConvergenceActions, setShowConvergenceActions] = useState(false);
   const [consultantInteraction, setConsultantInteraction] = useState<ConsultantInteraction | null>(null);
   const [failedCanvasCommand, setFailedCanvasCommand] = useState<"checkpoint" | "finish" | null>(null);
-  const [traces, setTraces] = useState<ToolTrace[]>([]);
   const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryItem[]>([]);
   const [canvasTombstones, setCanvasTombstones] = useState<CanvasTombstone[]>([]);
   const [canvasInquiry, setCanvasInquiry] = useState<CanvasInquiry | null>(null);
@@ -1037,20 +1224,27 @@ export default function Home() {
   const [exportDetails, setExportDetails] = useState(true);
   const [exportHistory, setExportHistory] = useState(false);
   const [exportSummary, setExportSummary] = useState(false);
-  const [exportConversation, setExportConversation] = useState(false);
+  const [exportGeneratedImage, setExportGeneratedImage] = useState(false);
+  const [conversationExportOpen, setConversationExportOpen] = useState(false);
+  const [conversationExportRendering, setConversationExportRendering] = useState(false);
+  const [conversationExportMirrorOpen, setConversationExportMirrorOpen] = useState(false);
+  const [imageGenerationDialogOpen, setImageGenerationDialogOpen] = useState(false);
+  const [imageGenerationStyle, setImageGenerationStyle] = useState<GeneratedImageStyle>("abstract");
+  const [imageGenerationSelections, setImageGenerationSelections] = useState<string[]>([]);
+  const [imageGenerationPending, setImageGenerationPending] = useState(false);
+  const [generatedImageUrls, setGeneratedImageUrls] = useState<Record<string, string | null>>({});
+  const [imageGenerationState, setImageGenerationState] = useState<ImageGenerationClientState>({
+    checked: false,
+    configured: false,
+    enabled: false,
+    usage: { attempts: 0, successes: 0, unknown: 0, totalTokens: 0, dailyLimit: 10, warningAt: 8 },
+  });
   const [unseenCanvasUpdates, setUnseenCanvasUpdates] = useState(0);
   const [apiState, setApiState] = useState<ApiState>({
     checked: false,
     configured: false,
     model: "deepseek-v4-flash",
   });
-  const [modelGateway, setModelGateway] = useState<LocalModelGateway>({
-    provider: "",
-    baseUrl: "",
-    apiKey: "",
-    model: "",
-  });
-  const [modelGatewayOpen, setModelGatewayOpen] = useState(false);
   const [notice, setNotice] = useState("每个对话都有独立画布与上下文");
   const [workspaceHydrated, setWorkspaceHydrated] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState("assessment-default");
@@ -1058,11 +1252,30 @@ export default function Home() {
     createConversationWorkspace,
   );
   const messageEndRef = useRef<HTMLDivElement>(null);
+  const conversationExportRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const conversationWorkspaceRef = useRef<ConversationWorkspace>(conversationWorkspace);
   const activeConversationIdRef = useRef(activeConversationId);
+  const activeAtmosphereRef = useRef(atmosphere);
   const sendingRef = useRef(false);
   const startedTurnNumbersRef = useRef<Record<string, number>>({});
+  const atmosphereRequestControllersRef = useRef<Record<string, AbortController>>({});
+  const responseSettleTimerRef = useRef<number | null>(null);
+  const responsePhaseRef = useRef<ResponsePhase>("idle");
+
+  useEffect(() => {
+    activeAtmosphereRef.current = atmosphere;
+  }, [atmosphere]);
+
+  function setResponseStage(phase: ResponsePhase) {
+    responsePhaseRef.current = phase;
+    setResponsePhase(phase);
+  }
+
+  useEffect(() => () => {
+    Object.values(atmosphereRequestControllersRef.current).forEach((controller) => controller.abort());
+    if (responseSettleTimerRef.current !== null) window.clearTimeout(responseSettleTimerRef.current);
+  }, []);
 
   const conversationThreads = useMemo(() => {
     return conversationWorkspace.order
@@ -1101,6 +1314,7 @@ export default function Home() {
       canvas,
       canvasHistory,
       canvasTombstones,
+      atmosphere,
       preferences,
       updatedAt: new Date().toISOString(),
     };
@@ -1135,8 +1349,10 @@ export default function Home() {
     setCanvas(thread.canvas);
     setCanvasHistory(thread.canvasHistory);
     setCanvasTombstones(thread.canvasTombstones);
+    activeAtmosphereRef.current = thread.atmosphere;
+    setAtmosphere(thread.atmosphere);
+    setAtmosphereInspectorOpen(false);
     setPreferences(thread.preferences);
-    setTraces([]);
     setCanvasInspectorOpen(false);
     setSelectedCanvasRecord(null);
     setShowConvergenceActions(thread.consultantInteraction?.type === "closure_offer");
@@ -1154,11 +1370,47 @@ export default function Home() {
     if (!selectedCanvasRecord) return null;
     return canvas[selectedCanvasRecord.layer].find((item) => item.code === selectedCanvasRecord.code) ?? null;
   }, [canvas, selectedCanvasRecord]);
+  const generatedAssetIds = useMemo(() => messages.flatMap((message) =>
+    message.kind === "image" && message.generatedImage ? [message.generatedImage.assetId] : []), [messages]);
+  const generatedAssetKey = generatedAssetIds.join("|");
+  const latestGeneratedImage = useMemo(() =>
+    messages.findLast((message) => message.kind === "image" && Boolean(message.generatedImage))?.generatedImage,
+  [messages]);
+  const latestGeneratedImageUrl = latestGeneratedImage
+    ? generatedImageUrls[latestGeneratedImage.assetId]
+    : undefined;
+  const imageGenerationCandidates = useMemo(() => layerIds.flatMap((layer) =>
+    canvas[layer].filter((item) => item.status !== "user_rejected").map((item) => ({ layer, item }))), [canvas]);
+
+  async function refreshImageGenerationState() {
+    try {
+      const response = await fetch("/api/image-generation/config", { cache: "no-store" });
+      const body = await response.json().catch(() => ({})) as Partial<ImageGenerationClientState>;
+      if (!response.ok || !body.usage) throw new Error("image_generation_status_unavailable");
+      setImageGenerationState({
+        checked: true,
+        configured: Boolean(body.configured),
+        enabled: Boolean(body.enabled),
+        usage: body.usage,
+      });
+    } catch {
+      setImageGenerationState((current) => ({ ...current, checked: true, configured: false, enabled: false }));
+    }
+  }
+
   useEffect(() => {
+    const storedMotion = window.localStorage.getItem(atmosphereMotionStorageKey);
+    const restoredMotion = storedMotion === "full" || storedMotion === "gentle" || storedMotion === "off"
+      ? storedMotion
+      : "gentle";
+    queueMicrotask(() => setAtmosphereMotion(restoredMotion));
+    window.localStorage.removeItem("moodlens-review-mode-v1");
     const currentStoredWorkspace = window.localStorage.getItem(workspaceStorageKey);
     const previousStoredWorkspace = currentStoredWorkspace
       ? null
-      : window.localStorage.getItem(immediatePreviousWorkspaceStorageKey) ??
+      : window.localStorage.getItem(v12WorkspaceStorageKey) ??
+        window.localStorage.getItem(v11WorkspaceStorageKey) ??
+        window.localStorage.getItem(immediatePreviousWorkspaceStorageKey) ??
         window.localStorage.getItem(previousWorkspaceStorageKey) ??
         window.localStorage.getItem(olderWorkspaceStorageKey) ??
         window.localStorage.getItem(oldestWorkspaceStorageKey);
@@ -1167,7 +1419,6 @@ export default function Home() {
       try {
         const saved = JSON.parse(storedWorkspace) as Record<string, unknown>;
         const workspace = sanitizeConversationWorkspace(saved.workspace);
-        const savedView: ChatView = saved.chatView === "phone" ? "phone" : "wide";
         const requestedId = typeof saved.activeConversationId === "string"
           ? saved.activeConversationId
           : workspace.activeByMode.assessment;
@@ -1178,7 +1429,6 @@ export default function Home() {
         conversationWorkspaceRef.current = workspace;
         queueMicrotask(() => {
           setConversationWorkspace(workspace);
-          setChatView(savedView);
           loadConversationThread(thread);
           setWorkspaceHydrated(true);
           setNotice(previousStoredWorkspace
@@ -1202,7 +1452,6 @@ export default function Home() {
           const thread = migrated.workspace.threads[migrated.activeConversationId];
           queueMicrotask(() => {
             setConversationWorkspace(migrated.workspace);
-            setChatView(migrated.chatView);
             loadConversationThread(thread);
             setWorkspaceHydrated(true);
             setNotice("旧工作区已迁移为相互隔离的对话线程");
@@ -1215,74 +1464,15 @@ export default function Home() {
       }
     }
 
-    const savedGateway = window.localStorage.getItem(MODEL_GATEWAY_STORAGE_KEY);
-    let hasSavedGateway = false;
-    if (savedGateway) {
-      try {
-        const parsed = JSON.parse(savedGateway) as Partial<LocalModelGateway>;
-        const restoredGateway = {
-          provider: typeof parsed.provider === "string" ? parsed.provider : "",
-          baseUrl: normalizeGatewayBaseUrl(parsed.baseUrl),
-          apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.slice(0, 2048) : "",
-          model: typeof parsed.model === "string" ? parsed.model.slice(0, 256) : "",
-        };
-        queueMicrotask(() => setModelGateway(restoredGateway));
-        if (parsed.apiKey && parsed.baseUrl && parsed.model) {
-          hasSavedGateway = true;
-          queueMicrotask(() => setApiState((current) => ({
-              ...current,
-              checked: true,
-              configured: true,
-              model: String(parsed.model).slice(0, 256),
-              provider: typeof parsed.provider === "string" ? parsed.provider : "custom",
-              baseUrl: normalizeGatewayBaseUrl(parsed.baseUrl),
-            })));
-        }
-      } catch {
-        window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
-      }
-    }
-    if (!hasSavedGateway) {
-      getConsultantStatus()
-        .then((state) => setApiState({ ...state, checked: true }))
-        .catch(() => setApiState((current) => ({ ...current, checked: true })));
-    }
+    getConsultantStatus()
+      .then((state) => setApiState({ ...state, checked: true }))
+      .catch(() => setApiState((current) => ({ ...current, checked: true })));
+    queueMicrotask(() => void refreshImageGenerationState());
   }, []);
 
-  function updateModelGateway(next: Partial<LocalModelGateway>) {
-    setModelGateway((current) => ({ ...current, ...next }));
-  }
-
-  function saveModelGateway() {
-    const normalized = {
-      ...modelGateway,
-      baseUrl: normalizeGatewayBaseUrl(modelGateway.baseUrl),
-      apiKey: modelGateway.apiKey.trim().slice(0, 2048),
-      model: modelGateway.model.trim().slice(0, 256),
-    };
-    setModelGateway(normalized);
-    window.localStorage.setItem(MODEL_GATEWAY_STORAGE_KEY, JSON.stringify(normalized));
-    setModelGatewayOpen(false);
-    setApiState((current) => ({
-      ...current,
-      checked: true,
-      configured: Boolean(normalized.apiKey && normalized.baseUrl && normalized.model),
-      model: normalized.model || current.model,
-      provider: normalized.provider || current.provider,
-      baseUrl: normalized.baseUrl || current.baseUrl,
-    }));
-    setNotice("模型 API 配置已保存；密钥只保存在当前浏览器，并通过服务端请求使用");
-    void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
-  }
-
-  function clearModelGateway() {
-    const empty = { provider: "", baseUrl: "", apiKey: "", model: "" };
-    setModelGateway(empty);
-    window.localStorage.removeItem(MODEL_GATEWAY_STORAGE_KEY);
-    setModelGatewayOpen(false);
-    void getConsultantStatus().then((state) => setApiState({ ...state, checked: true })).catch(() => undefined);
-    setNotice("已清除浏览器中的自定义模型 API 配置，将恢复服务端默认配置");
-  }
+  useEffect(() => {
+    window.localStorage.setItem(atmosphereMotionStorageKey, atmosphereMotion);
+  }, [atmosphereMotion]);
 
   useEffect(() => {
     if (!workspaceHydrated) return;
@@ -1303,6 +1493,7 @@ export default function Home() {
       canvas,
       canvasHistory,
       canvasTombstones,
+      atmosphere,
       preferences,
       updatedAt: new Date().toISOString(),
     };
@@ -1316,8 +1507,7 @@ export default function Home() {
       window.localStorage.setItem(
         workspaceStorageKey,
         JSON.stringify({
-          version: 11,
-          chatView,
+          version: 13,
           activeConversationId,
           workspace,
         }),
@@ -1327,10 +1517,10 @@ export default function Home() {
     return () => window.clearTimeout(saveTimer);
   }, [
     workspaceHydrated,
-    chatView,
     canvas,
     canvasHistory,
     canvasTombstones,
+    atmosphere,
     messages,
     input,
     userTurnCount,
@@ -1345,6 +1535,32 @@ export default function Home() {
     activeConversationId,
     conversationWorkspace,
   ]);
+
+  useEffect(() => {
+    let active = true;
+    const objectUrls: string[] = [];
+    if (!generatedAssetIds.length) {
+      queueMicrotask(() => active && setGeneratedImageUrls({}));
+      return () => { active = false; };
+    }
+    void Promise.all(generatedAssetIds.map(async (assetId) => {
+      try {
+        const asset = await readGeneratedImageAsset(assetId);
+        if (!asset) return [assetId, null] as const;
+        const url = URL.createObjectURL(asset.blob);
+        objectUrls.push(url);
+        return [assetId, url] as const;
+      } catch {
+        return [assetId, null] as const;
+      }
+    })).then((entries) => {
+      if (active) setGeneratedImageUrls(Object.fromEntries(entries));
+    });
+    return () => {
+      active = false;
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [generatedAssetIds, generatedAssetKey]);
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1418,9 +1634,16 @@ export default function Home() {
   }
 
   function openCanvasInspector(tab: "current" | "history" = "current") {
+    setAtmosphereInspectorOpen(false);
     setCanvasInspectorTab(tab);
     setCanvasInspectorOpen(true);
     setUnseenCanvasUpdates(0);
+  }
+
+  function openAtmosphereInspector() {
+    setCanvasInspectorOpen(false);
+    setSelectedCanvasRecord(null);
+    setAtmosphereInspectorOpen(true);
   }
 
   function inspectCanvasItem(layer: LayerId, item: CanvasItem) {
@@ -1538,7 +1761,7 @@ export default function Home() {
       { status: "user_confirmed" },
       `确认 ${canvasRelationDisplayLabel(layer, item.relation)} · ${entryByCode.get(item.code)?.label || item.code}`,
     );
-    setNotice("这条记录已确认；后续咨询师会使用确认后的画布");
+    setNotice("这条记录已确认；后续自我理解助手会使用确认后的画布");
   }
 
   function switchConversation(threadId: string) {
@@ -1574,6 +1797,13 @@ export default function Home() {
     if (isSending || !activeThread) return;
     if (!window.confirm(`删除“${activeThread.title}”及其本地上下文？此操作无法撤销。`)) return;
     const deletedConversationId = activeThread.id;
+    const deletedImageAssetIds = activeThread.messages.flatMap((message) =>
+      message.kind === "image" && message.generatedImage ? [message.generatedImage.assetId] : []);
+    Object.entries(atmosphereRequestControllersRef.current).forEach(([eventId, controller]) => {
+      if (!eventId.startsWith(`${deletedConversationId}:`)) return;
+      controller.abort();
+      delete atmosphereRequestControllersRef.current[eventId];
+    });
     delete startedTurnNumbersRef.current[deletedConversationId];
     const deleteDebugLogs = window.confirm("同时删除这个对话的调试日志？\n\n选择“确定”删除日志；选择“取消”仅删除正式对话。");
     const workspace = commitActiveThread();
@@ -1597,9 +1827,125 @@ export default function Home() {
     installConversationWorkspace(nextWorkspace);
     loadConversationThread(replacement);
     if (deleteDebugLogs) void deleteConversationDebugLogs(deletedConversationId);
+    if (deletedImageAssetIds.length) void deleteGeneratedImageAssets(deletedImageAssetIds);
     setNotice(deleteDebugLogs
       ? "该对话、上下文及关联调试日志已从本机删除"
       : "该对话及上下文已删除；调试日志仍保留");
+  }
+
+  function applyAtmosphereToConversation(conversationId: string, event: AtmosphereEvent) {
+    const workspace = conversationWorkspaceRef.current;
+    const target = workspace.threads[conversationId];
+    if (!target || event.conversationId !== conversationId) return;
+    const base = activeConversationIdRef.current === conversationId
+      ? activeAtmosphereRef.current
+      : target.atmosphere;
+    const nextAtmosphere = applyAtmosphereEvent(base, event);
+    if (nextAtmosphere === base) return;
+    const nextThread = { ...target, atmosphere: nextAtmosphere, updatedAt: new Date().toISOString() };
+    installConversationWorkspace({
+      ...workspace,
+      threads: { ...workspace.threads, [conversationId]: nextThread },
+    });
+    if (activeConversationIdRef.current === conversationId) {
+      activeAtmosphereRef.current = nextAtmosphere;
+      setAtmosphere(nextAtmosphere);
+    }
+  }
+
+  function recordAtmosphereDegradation(
+    conversationId: string,
+    diagnostic: Parameters<typeof recordAtmosphereRequestDiagnostic>[1],
+  ) {
+    const workspace = conversationWorkspaceRef.current;
+    const target = workspace.threads[conversationId];
+    if (!target) return;
+    const base = activeConversationIdRef.current === conversationId
+      ? activeAtmosphereRef.current
+      : target.atmosphere;
+    const nextAtmosphere = recordAtmosphereRequestDiagnostic(base, diagnostic);
+    installConversationWorkspace({
+      ...workspace,
+      threads: {
+        ...workspace.threads,
+        [conversationId]: { ...target, atmosphere: nextAtmosphere, updatedAt: diagnostic.recordedAt },
+      },
+    });
+    if (activeConversationIdRef.current === conversationId) {
+      activeAtmosphereRef.current = nextAtmosphere;
+      setAtmosphere(nextAtmosphere);
+    }
+  }
+
+  function observeAtmosphere(input: {
+    mode: AtmosphereObservationMode;
+    conversationId: string;
+    turnId: string;
+    turnNumber: number;
+    currentUserTurn?: { content: string; sentAt: string };
+    conversationWindow: ChatMessage[];
+    worksheet: InvestigationWorksheet;
+    canvas: EmotionCanvas;
+    closureSnapshot?: {
+      fullUserEvidence: Array<{ turnId: string; quote: string }>;
+      finalCanvasRevision: number;
+    };
+  }) {
+    const target = conversationWorkspaceRef.current.threads[input.conversationId];
+    const sourceAtmosphere = activeConversationIdRef.current === input.conversationId
+      ? activeAtmosphereRef.current
+      : target?.atmosphere ?? createConversationAtmosphereState();
+    const packet = buildAtmosphereObservationPacket({
+      ...input,
+      conversationWindow: input.conversationWindow.flatMap((message) =>
+        message.kind === "canvas" || message.kind === "canvas_event" || message.kind === "image"
+          ? []
+          : [{
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              sentAt: message.sentAt,
+            }],
+      ),
+      recentEvents: sourceAtmosphere.events,
+    });
+    const controller = new AbortController();
+    atmosphereRequestControllersRef.current[packet.eventId]?.abort();
+    atmosphereRequestControllersRef.current[packet.eventId] = controller;
+    setAtmospherePendingEventIds((current) => [...new Set([...current, packet.eventId])]);
+    const requestStartedAt = Date.now();
+    void requestAtmosphereObservation(
+      packet,
+      input.mode === "closure" ? 20_000 : 14_000,
+      controller.signal,
+    ).then((result) => {
+      if (result.event) applyAtmosphereToConversation(input.conversationId, result.event);
+      else recordAtmosphereDegradation(input.conversationId, {
+        eventId: packet.eventId,
+        code: result.code,
+        degraded: result.degraded,
+        latencyMs: result.diagnostics?.latencyMs ?? Date.now() - requestStartedAt,
+        recordedAt: new Date().toISOString(),
+      });
+    }).finally(() => {
+      setAtmospherePendingEventIds((current) => current.filter((eventId) => eventId !== packet.eventId));
+      if (atmosphereRequestControllersRef.current[packet.eventId] === controller) {
+        delete atmosphereRequestControllersRef.current[packet.eventId];
+      }
+    });
+  }
+
+  function dismissActiveAtmosphereSignal(signalId: string) {
+    const next = dismissAtmosphereSignal(activeAtmosphereRef.current, signalId);
+    activeAtmosphereRef.current = next;
+    setAtmosphere(next);
+    setNotice("已撤下这条不贴近的环境观察；正式画布没有改变");
+  }
+
+  function updateAtmosphereEchoFeedback(feedback: "accepted" | "rejected" | "undecided") {
+    const next = setAtmosphereEchoFeedback(activeAtmosphereRef.current, feedback);
+    activeAtmosphereRef.current = next;
+    setAtmosphere(next);
   }
 
   async function runTurn(
@@ -1608,6 +1954,11 @@ export default function Home() {
   ) {
     const content = text.trim();
     if (!content || sendingRef.current || sessionComplete || !preferences.style.locked) return;
+    const turnStartedAt = Date.now();
+    if (responseSettleTimerRef.current !== null) {
+      window.clearTimeout(responseSettleTimerRef.current);
+      responseSettleTimerRef.current = null;
+    }
     const command = options.command ?? (
       /^(?:请)?(?:调用|生成|整理)(?:一下|当前|六层|情绪|编码)*画布(?:并)?(?:继续|不要结束)?[。！!？?，,\s]*$/.test(content)
         ? "checkpoint" as const
@@ -1625,7 +1976,7 @@ export default function Home() {
     };
     const nextMessages = [...messages, userMessage];
     const contextMessages = nextMessages.filter(
-      (message) => message.kind !== "canvas" && message.kind !== "canvas_event",
+      (message) => message.kind !== "canvas" && message.kind !== "canvas_event" && message.kind !== "image",
     );
     const nextTurn = command ? userTurnCount : userTurnCount + 1;
     const runtimeTurnNumber = contextMessages.filter((message) => message.role === "user").length;
@@ -1662,9 +2013,12 @@ export default function Home() {
     setMessages(nextMessages);
     setInput("");
     setIsSending(true);
-    setDeliveryStatus("thinking");
+    setResponseStartedAt(turnStartedAt);
+    setResponseStage("received");
+    window.setTimeout(() => {
+      if (responsePhaseRef.current === "received") setResponseStage("contextualizing");
+    }, 280);
     setSupervisionStatus("pending");
-    setTraces([]);
     setShowConvergenceActions(false);
     setConsultantInteraction(null);
     setNotice(
@@ -1672,7 +2026,7 @@ export default function Home() {
         ? "正在核对证据并生成最终完整描述…"
         : command === "checkpoint"
           ? "正在按当前证据生成阶段完整描述，不会结束对话…"
-          : "咨询师正在根据六层理论理解这段话…",
+          : "自我理解助手正在根据六层理论理解这段话…",
     );
 
     try {
@@ -1684,7 +2038,6 @@ export default function Home() {
         userMessage: content,
         worksheet: investigationWorksheet,
         canvas,
-        modelGateway: modelGateway.apiKey && modelGateway.baseUrl && modelGateway.model ? modelGateway : undefined,
       });
       const nextWorksheet = worksheetUpdate.worksheet;
       setInvestigationWorksheet(nextWorksheet);
@@ -1700,6 +2053,19 @@ export default function Home() {
               updatedAt: new Date().toISOString(),
             },
           },
+        });
+      }
+      setResponseStage("forming_response");
+      if (!command) {
+        observeAtmosphere({
+          mode: "user_turn",
+          conversationId: turnConversationId,
+          turnId: userMessage.id,
+          turnNumber: runtimeTurnNumber,
+          currentUserTurn: { content, sentAt: userMessage.sentAt! },
+          conversationWindow: contextMessages,
+          worksheet: nextWorksheet,
+          canvas,
         });
       }
       const consultantReadsWorksheet = Boolean(command) || (nextTurn > 0 && nextTurn % 2 === 0);
@@ -1731,7 +2097,6 @@ export default function Home() {
           investigationWorksheet: consultantReadsWorksheet ? nextWorksheet : undefined,
           worksheetReadRevision: consultantReadsWorksheet ? nextWorksheet.revision : null,
           canvasInquiry: runtimeCanvasInquiry,
-          modelGateway: modelGateway.apiKey && modelGateway.baseUrl && modelGateway.model ? modelGateway : undefined,
         },
         onSupervision: async (supervision: SupervisionResponse) => {
           const workspace = conversationWorkspaceRef.current;
@@ -1772,6 +2137,8 @@ export default function Home() {
       });
       if (!result.reply) throw new Error("这次没有收到有效回复");
 
+      setResponseStage("reply_ready");
+
       setUserTurnCount(nextTurn);
       const worksheetAfterTurn = result.canvas
         ? syncWorksheetFormalCodes(nextWorksheet, result.canvas)
@@ -1796,7 +2163,6 @@ export default function Home() {
       }
       if (result.canvas) setCanvas(result.canvas);
       const nextTraces = result.traces ?? [];
-      setTraces(nextTraces);
       recordCanvasEvents(nextTraces);
       setApiState((current) => ({
         ...current,
@@ -1806,10 +2172,18 @@ export default function Home() {
       const replyMessages = (result.replyMessages?.length ? result.replyMessages : [result.reply])
         .filter((message): message is string => typeof message === "string" && Boolean(message.trim()))
         .slice(0, 4);
-      setDeliveryStatus("typing");
+      setResponseStage("revealing");
+      const responseElapsedMs = Date.now() - turnStartedAt;
+      const revealImmediately = result.speaker === "safety_supervisor" || atmosphereMotion === "off";
       for (let index = 0; index < replyMessages.length; index += 1) {
         const messageContent = replyMessages[index].trim();
-        await wait(messageDelay(messageContent, index));
+        await wait(messageDelay(
+          messageContent,
+          index,
+          replyMessages.length,
+          responseElapsedMs,
+          revealImmediately,
+        ));
         setMessages((current) => [
           ...current,
           {
@@ -1856,6 +2230,24 @@ export default function Home() {
         result.convergenceReminder || nextInteraction?.type === "closure_offer",
       ));
       setSessionComplete(Boolean(result.sessionComplete));
+      if (command === "checkpoint" || command === "finish") {
+        const controlFreeWindow = contextMessages.filter((message) => message.id !== userMessage.id);
+        observeAtmosphere({
+          mode: command === "finish" ? "closure" : "canvas_commit",
+          conversationId: turnConversationId,
+          turnId: userMessage.id,
+          turnNumber: runtimeTurnNumber,
+          conversationWindow: controlFreeWindow,
+          worksheet: worksheetAfterTurn,
+          canvas: result.canvas ?? canvas,
+          closureSnapshot: command === "finish" ? {
+            fullUserEvidence: worksheetAfterTurn.evidence.flatMap((evidence) =>
+              evidence.status === "active" ? [{ turnId: evidence.turnId, quote: evidence.quote }] : [],
+            ),
+            finalCanvasRevision: worksheetAfterTurn.revision,
+          } : undefined,
+        });
+      }
       setNotice(
         result.canvasPresentation?.status === "empty"
           ? "整理已完成，但没有足够证据写入六层编码；空白层已如实展示"
@@ -1866,11 +2258,17 @@ export default function Home() {
             : nextConversationState.closureReadiness === "nearly_ready"
               ? "当前话题接近阶段稳定；仍可继续补充或直接整理"
           : nextTraces.some((trace) => trace.tool === "consultant_autonomy")
-            ? "咨询师已回应；本轮未动态编码，选择整理后会生成六层画布"
+            ? "自我理解助手已回应；本轮未动态编码，选择整理后会生成六层画布"
           : result.traces?.length
             ? `已写入本轮线索 · 当前覆盖 ${result.coverage ?? coverage}/6 层`
             : "本轮没有足够依据写入新线索",
       );
+      setResponseStage("settling");
+      responseSettleTimerRef.current = window.setTimeout(() => {
+        setResponseStage("idle");
+        setResponseStartedAt(null);
+        responseSettleTimerRef.current = null;
+      }, atmosphereMotion === "off" ? 120 : 1_000);
     } catch (error) {
       if (command === "checkpoint" || command === "finish") setFailedCanvasCommand(command);
       setSupervisionStatus("failed");
@@ -1880,6 +2278,8 @@ export default function Home() {
       const diagnostic = requestError?.requestId ? `\n\n诊断编号：${requestError.requestId}` : "";
       const failureCopy = code === "not_configured"
         ? `【尚未配置模型 API】\n${message}\n\n请先完成本地 API 配置，再重新发送。${diagnostic}`
+        : code === "consultant_configuration_failed"
+          ? `【主对话 API 配置未通过检测】\n${message}\n\n系统没有回退到其它模型；请在本地 API 配置页查看失败代码并重新检测。${diagnostic}`
         : code === "model_api_unavailable"
           ? `【模型服务暂时不可用】\n${message}\n\n本轮没有更新画布，稍后可以直接重试。${diagnostic}`
           : `【本轮处理未完成】\n${message}\n\n已经保留此前的对话和画布记录，你可以直接重试。${diagnostic}`;
@@ -1892,11 +2292,20 @@ export default function Home() {
           sentAt: new Date().toISOString(),
         },
       ]);
-      setNotice(code === "not_configured" ? "需要先配置模型 API" : "本轮未完成，已有记录保持不变");
+      setNotice(
+        code === "not_configured" || code === "consultant_configuration_failed"
+          ? "需要先修复主对话模型 API 配置"
+          : "本轮未完成，已有记录保持不变",
+      );
+      setResponseStage("failed");
+      responseSettleTimerRef.current = window.setTimeout(() => {
+        setResponseStage("idle");
+        setResponseStartedAt(null);
+        responseSettleTimerRef.current = null;
+      }, 2_400);
     } finally {
       sendingRef.current = false;
       setIsSending(false);
-      setDeliveryStatus("thinking");
     }
   }
 
@@ -2009,6 +2418,11 @@ export default function Home() {
     setNotice("本次结构化记录已复制");
   }
 
+  function openCanvasExportDialog() {
+    setExportGeneratedImage(false);
+    setExportDialogOpen(true);
+  }
+
   function latestConsultantSummary() {
     const canvasIndex = messages.findLastIndex((message) => message.kind === "canvas");
     if (canvasIndex < 0) return "";
@@ -2052,15 +2466,10 @@ export default function Home() {
       ...(exportHistory ? { revisionHistory: canvasHistory, deletedRecords: canvasTombstones } : {}),
       ...(exportSummary ? {
         consultantSummary: {
-          label: "咨询师整理（包含可修正理解）",
+          label: "自我理解助手整理（包含可修正理解）",
           status: "not_equivalent_to_confirmed_canvas_facts",
           text: latestConsultantSummary(),
         },
-      } : {}),
-      ...(exportConversation ? {
-        conversation: messages
-          .filter((message) => message.kind !== "canvas")
-          .map(({ role, content, sentAt, kind }) => ({ role, content, sentAt, kind })),
       } : {}),
     };
   }
@@ -2072,6 +2481,159 @@ export default function Home() {
     link.download = filename;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+
+  function downloadGeneratedImage(metadata: GeneratedImageMetadata, imageUrl: string) {
+    void fetch(imageUrl)
+      .then((response) => response.blob())
+      .then((blob) => downloadBlob(blob, `MoodLens-意象图-${metadata.createdAt.slice(0, 10)}.${metadata.mimeType === "image/jpeg" ? "jpg" : "png"}`))
+      .catch(() => setNotice("本机图片资产暂时无法读取，请刷新后重试"));
+  }
+
+  function openImageGenerationDialog() {
+    if (!imageGenerationState.checked || !imageGenerationState.enabled) {
+      setNotice("请先在产品说明 → Agent API 配置中检测并启用 TokenHub 生图");
+      return;
+    }
+    if (!imageGenerationCandidates.length) {
+      setNotice("当前画布还没有可用于生成意象图的编码");
+      return;
+    }
+    const defaultCodes = imageGenerationCandidates
+      .filter(({ item }) => item.status === "user_confirmed" || item.status === "user_corrected")
+      .map(({ item }) => item.code)
+      .slice(0, 12);
+    setImageGenerationSelections(defaultCodes);
+    setImageGenerationStyle("abstract");
+    setCanvasInspectorOpen(false);
+    setSelectedCanvasRecord(null);
+    setImageGenerationDialogOpen(true);
+  }
+
+  function toggleImageGenerationSelection(code: string) {
+    setImageGenerationSelections((current) => current.includes(code)
+      ? current.filter((item) => item !== code)
+      : current.length >= 12 ? current : [...current, code]);
+  }
+
+  async function generateMoodImage() {
+    if (imageGenerationPending || !imageGenerationSelections.length) return;
+    const selections = imageGenerationCandidates.flatMap(({ layer, item }) =>
+      imageGenerationSelections.includes(item.code)
+        ? [{
+            layer,
+            code: item.code,
+            status: item.status === "user_confirmed" || item.status === "user_corrected"
+              ? item.status
+              : "proposed",
+          } satisfies GeneratedImageSelection]
+        : []);
+    if (!selections.length || selections.length > 12) {
+      setNotice("请选择 1–12 条当前画布编码");
+      return;
+    }
+    setImageGenerationPending(true);
+    setNotice("正在根据你选择的颜色与编码生成一张意象图…");
+    try {
+      const response = await fetch("/api/image-generation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: activeConversationId, selections, style: imageGenerationStyle }),
+      });
+      const body = await response.json().catch(() => ({})) as Partial<GeneratedImageResponse> & {
+        error?: string;
+        code?: string;
+        usage?: ImageGenerationClientState["usage"];
+      };
+      if (!response.ok || !body.ok || !body.metadata || !body.imageBase64) {
+        if (body.usage) setImageGenerationState((current) => ({ ...current, usage: body.usage! }));
+        throw new Error(`${body.code ? `[${body.code}] ` : ""}${body.error || "意象图没有完成生成"}`);
+      }
+      const blob = base64ImageBlob(body.imageBase64, body.metadata.mimeType);
+      await saveGeneratedImageAsset({ id: body.metadata.assetId, blob, metadata: body.metadata });
+      setMessages((current) => [...current, {
+        id: makeId("image"),
+        role: "assistant",
+        kind: "image",
+        content: "AI 生成意象图",
+        sentAt: body.metadata!.createdAt,
+        speaker: "consultant",
+        generatedImage: body.metadata,
+      }]);
+      setImageGenerationState((current) => ({ ...current, enabled: true, configured: true, usage: body.usage! }));
+      setImageGenerationDialogOpen(false);
+      setNotice(body.usage!.attempts >= body.usage!.warningAt
+        ? `意象图已保存到本机 · 今日已尝试 ${body.usage!.attempts}/${body.usage!.dailyLimit} 次，已进入预警区间`
+        : "意象图已保存到本机，并加入当前对话");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "意象图没有完成生成");
+      await refreshImageGenerationState();
+    } finally {
+      setImageGenerationPending(false);
+    }
+  }
+
+  async function exportConversationLongImage() {
+    if (conversationExportRendering) return;
+    const missingAssets = generatedAssetIds.filter((assetId) => !generatedImageUrls[assetId]);
+    if (missingAssets.length) {
+      setNotice("对话中的本机图片尚未载入或已经缺失；为避免生成缺图记录，本次没有导出");
+      setConversationExportOpen(false);
+      return;
+    }
+    setConversationExportRendering(true);
+    setConversationExportMirrorOpen(true);
+    try {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      if (document.fonts?.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("font_load_timeout")), 5_000)),
+        ]);
+      }
+      const target = conversationExportRef.current;
+      if (!target) throw new Error("export_surface_unavailable");
+      const exportImages = [...target.querySelectorAll("img")];
+      await Promise.all(exportImages.map(async (image) => {
+        if (image.complete && image.naturalWidth > 0) return;
+        try {
+          await Promise.race([
+            image.decode(),
+            new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("image_load_failed")), 8_000)),
+          ]);
+        } catch {
+          throw new Error("image_load_failed");
+        }
+        if (!image.complete || image.naturalWidth <= 0) throw new Error("image_load_failed");
+      }));
+      const width = Math.ceil(target.scrollWidth);
+      const height = Math.ceil(target.scrollHeight);
+      const plan = conversationCapturePlan(width, height);
+      if (!plan) throw new Error("conversation_too_long");
+      const blob = await nodeToPngBlob(target, {
+        width,
+        height,
+        pixelRatio: plan.pixelRatio,
+        backgroundColor: "#f4f6f2",
+        cacheBust: true,
+      });
+      if (!blob) throw new Error("conversation_export_failed");
+      downloadBlob(blob, conversationCaptureFilename(activeThread?.title || "本次对话"));
+      setConversationExportOpen(false);
+      setNotice(`对话长图已下载 · ${plan.outputWidth} × ${plan.outputHeight}px`);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "conversation_export_failed";
+      setNotice(code === "conversation_too_long"
+        ? "这段对话超过单张 PNG 的浏览器安全尺寸；根据你的设置，本次不会分页或降低到不可读清晰度"
+        : code === "image_load_failed"
+          ? "对话中的图片没有完整载入；为避免生成缺图记录，本次没有导出"
+        : code === "font_load_timeout"
+          ? "字体没有在 5 秒内准备完成；为避免长图排版错位，本次没有导出"
+          : "对话长图生成失败；原对话和图片资产仍完整保留");
+    } finally {
+      setConversationExportMirrorOpen(false);
+      setConversationExportRendering(false);
+    }
   }
 
   function exportCanvasJson() {
@@ -2089,6 +2651,9 @@ export default function Home() {
 
   function exportCanvasPdf() {
     const summary = latestConsultantSummary();
+    const includedImagery = exportGeneratedImage && latestGeneratedImage && typeof latestGeneratedImageUrl === "string"
+      ? { metadata: latestGeneratedImage, url: latestGeneratedImageUrl }
+      : null;
     const sections = layerIds.map((layer) => `
       <section><h2>${layer} ${escapeExportHtml(layerLabels[layer])}</h2>
       ${canvas[layer].length ? canvas[layer].map((item) => {
@@ -2104,11 +2669,11 @@ export default function Home() {
       return;
     }
     printWindow.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>MoodLens 六层画布</title><style>
-      @page{size:A4;margin:15mm}body{font-family:system-ui,sans-serif;color:#263936;font-size:12px;line-height:1.65}.printHeader{display:grid;grid-template-columns:1fr 145px;align-items:center;gap:20px;border-bottom:2px solid #456d68;margin-bottom:18px;padding-bottom:12px}.printHeader p,.empty{color:#74817e}.printEmblem{display:block;width:145px;height:145px}.printEmblem path{stroke:rgba(29,42,44,.76);stroke-width:1.5;stroke-linejoin:bevel}.printEmblemCenter{fill:#fafbf7;stroke:#315f5a;stroke-width:2}.grid{display:grid;grid-template-columns:1fr 1fr;border:1px solid #c8d4d1}.grid>section{min-height:130px;border-right:1px solid #d8e0de;border-bottom:1px solid #d8e0de;padding:12px}.grid>section:nth-child(2n){border-right:0}h1{font-size:22px}h2{font-size:14px;color:#3d6863}h3{font-size:12px}h3 span{border:1px solid #a9bcb8;padding:2px 5px;font-size:9px}article{border-left:3px solid #72958f;padding-left:9px}article p{margin:4px 0}.summary{page-break-before:auto;margin-top:20px;border-top:2px solid #b6c6c2}.summary pre{white-space:pre-wrap;font:inherit}.note{color:#7c6251}
+      @page{size:A4;margin:15mm}body{font-family:system-ui,sans-serif;color:#263936;font-size:12px;line-height:1.65}.printHeader{display:grid;grid-template-columns:1fr 145px;align-items:center;gap:20px;border-bottom:2px solid #456d68;margin-bottom:18px;padding-bottom:12px}.printHeader p,.empty{color:#74817e}.printEmblem{display:block;width:145px;height:145px}.printEmblem path{stroke:rgba(29,42,44,.76);stroke-width:1.5;stroke-linejoin:bevel}.printEmblemCenter{fill:#fafbf7;stroke:#315f5a;stroke-width:2}.grid{display:grid;grid-template-columns:1fr 1fr;border:1px solid #c8d4d1}.grid>section{min-height:130px;border-right:1px solid #d8e0de;border-bottom:1px solid #d8e0de;padding:12px}.grid>section:nth-child(2n){border-right:0}h1{font-size:22px}h2{font-size:14px;color:#3d6863}h3{font-size:12px}h3 span{border:1px solid #a9bcb8;padding:2px 5px;font-size:9px}article{border-left:3px solid #72958f;padding-left:9px}article p{margin:4px 0}.summary,.imagery{page-break-before:auto;margin-top:20px;border-top:2px solid #b6c6c2;padding-top:14px}.summary pre{white-space:pre-wrap;font:inherit}.note{color:#7c6251}.imageryGrid{display:grid;grid-template-columns:minmax(0,320px) 1fr;align-items:start;gap:18px}.imagery img{display:block;width:100%;height:auto;border:1px solid #c8d4d1}.imageryCodes{color:#60716d}
     </style></head><body><header class="printHeader"><div><h1>MoodLens 六层情绪画布</h1><p>${new Date().toLocaleString("zh-CN")} · ${coverage}/6 层 · ${selectedCount} 条记录</p></div>${emblemSvgMarkup(canvas)}</header><main class="grid">${sections}</main>
     ${exportHistory ? `<section class="summary"><h2>修订记录</h2>${canvasHistory.map((item) => `<p>${escapeExportHtml(item.createdAt)} · ${escapeExportHtml(item.label)} · ${escapeExportHtml(item.detail)}</p>`).join("")}</section>` : ""}
-    ${exportSummary && summary ? `<section class="summary"><h2>咨询师整理（包含可修正理解）</h2><p class="note">该部分不等同于经过确认的画布事实。</p><pre>${escapeExportHtml(summary)}</pre></section>` : ""}
-    ${exportConversation ? `<section class="summary"><h2>原始对话</h2>${messages.filter((message) => message.kind !== "canvas").map((message) => `<p><b>${message.role === "user" ? "用户" : "咨询师"}：</b>${escapeExportHtml(message.content)}</p>`).join("")}</section>` : ""}
+    ${exportSummary && summary ? `<section class="summary"><h2>自我理解助手整理（包含可修正理解）</h2><p class="note">该部分不等同于经过确认的画布事实。</p><pre>${escapeExportHtml(summary)}</pre></section>` : ""}
+    ${includedImagery ? `<section class="imagery"><h2>AI 生成意象图</h2><p class="note">开放的视觉转译，不代表诊断或人格画像。</p><div class="imageryGrid"><img src="${escapeExportHtml(includedImagery.url)}" alt="AI 生成意象图"><div><p><b>视觉方式：</b>${escapeExportHtml(generatedImageStyleLabels[includedImagery.metadata.style])}</p><p class="imageryCodes"><b>使用编码：</b>${escapeExportHtml(includedImagery.metadata.selectedCodes.map((item) => `${item.label} ${item.code}`).join("、"))}</p><p>${escapeExportHtml(new Date(includedImagery.metadata.createdAt).toLocaleString("zh-CN"))} · AI生成·MoodLens</p></div></div></section>` : ""}
     <script>window.addEventListener('load',()=>window.print())<\/script></body></html>`);
     printWindow.document.close();
   }
@@ -2128,11 +2693,23 @@ export default function Home() {
     return cursorY + lineHeight;
   }
 
-  function exportCanvasPng() {
+  function loadCanvasExportImage(imageUrl: string) {
+    return new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("generated_image_load_failed"));
+      image.src = imageUrl;
+    });
+  }
+
+  async function exportCanvasPng() {
     const summary = exportSummary ? latestConsultantSummary() : "";
+    const includedImagery = exportGeneratedImage && latestGeneratedImage && typeof latestGeneratedImageUrl === "string"
+      ? { metadata: latestGeneratedImage, url: latestGeneratedImageUrl }
+      : null;
     const pngCanvas = document.createElement("canvas");
     pngCanvas.width = 1500;
-    pngCanvas.height = summary ? 2300 : 1600;
+    pngCanvas.height = 1600 + (summary ? 700 : 0) + (includedImagery ? 720 : 0);
     const context = pngCanvas.getContext("2d");
     if (!context) return;
     context.fillStyle = "#f7f9f6";
@@ -2174,7 +2751,7 @@ export default function Home() {
     if (summary) {
       context.fillStyle = "#29443f";
       context.font = "700 28px system-ui";
-      context.fillText("咨询师整理（包含可修正理解）", 80, 1570);
+      context.fillText("自我理解助手整理（包含可修正理解）", 80, 1570);
       context.fillStyle = "#7c6251";
       context.font = "18px system-ui";
       context.fillText("该部分不等同于经过确认的画布事实。", 80, 1605);
@@ -2182,17 +2759,52 @@ export default function Home() {
       context.font = "19px system-ui";
       wrapCanvasText(context, summary, 80, 1650, 1340, 28);
     }
-    pngCanvas.toBlob((blob) => {
-      if (blob) downloadBlob(blob, `moodlens-canvas-${new Date().toISOString().slice(0, 10)}.png`);
-    }, "image/png");
+    if (includedImagery) {
+      const sectionTop = summary ? 2300 : 1600;
+      const image = await loadCanvasExportImage(includedImagery.url);
+      context.fillStyle = "#29443f";
+      context.font = "700 28px system-ui";
+      context.fillText("AI 生成意象图", 80, sectionTop + 45);
+      context.fillStyle = "#7c6251";
+      context.font = "18px system-ui";
+      context.fillText("开放的视觉转译，不代表诊断或人格画像。", 80, sectionTop + 78);
+      context.drawImage(image, 80, sectionTop + 110, 540, 540);
+      context.fillStyle = "#455a56";
+      context.font = "700 22px system-ui";
+      context.fillText(generatedImageStyleLabels[includedImagery.metadata.style], 690, sectionTop + 145);
+      context.font = "18px system-ui";
+      let codeY = sectionTop + 195;
+      for (const item of includedImagery.metadata.selectedCodes.slice(0, 12)) {
+        context.fillStyle = item.hex;
+        context.fillRect(690, codeY - 16, 18, 18);
+        context.fillStyle = "#455a56";
+        context.fillText(`${item.label} · ${item.code}`, 722, codeY);
+        codeY += 34;
+      }
+      context.fillStyle = "#71817e";
+      context.font = "16px system-ui";
+      context.fillText(`${new Date(includedImagery.metadata.createdAt).toLocaleString("zh-CN")} · AI生成·MoodLens`, 690, sectionTop + 620);
+    }
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      pngCanvas.toBlob((value) => value ? resolve(value) : reject(new Error("canvas_png_failed")), "image/png");
+    });
+    downloadBlob(blob, `moodlens-canvas-${new Date().toISOString().slice(0, 10)}.png`);
   }
 
-  function completeCanvasExport() {
-    if (exportFormat === "json") exportCanvasJson();
-    else if (exportFormat === "png") exportCanvasPng();
-    else exportCanvasPdf();
-    setExportDialogOpen(false);
-    setNotice(exportFormat === "pdf" ? "已打开打印视图，可在系统打印窗口中保存为 PDF" : "画布已下载");
+  async function completeCanvasExport() {
+    if (exportGeneratedImage && exportFormat !== "json" && (!latestGeneratedImage || typeof latestGeneratedImageUrl !== "string")) {
+      setNotice("当前意象图尚未完整载入，暂时不能加入画布下载");
+      return;
+    }
+    try {
+      if (exportFormat === "json") exportCanvasJson();
+      else if (exportFormat === "png") await exportCanvasPng();
+      else exportCanvasPdf();
+      setExportDialogOpen(false);
+      setNotice(exportFormat === "pdf" ? "已打开打印视图，可在系统打印窗口中保存为 PDF" : "画布已下载");
+    } catch {
+      setNotice("意象图没有完整载入，画布未下载；请稍后重试或取消勾选意象图");
+    }
   }
 
   function conversationControls(compact = false) {
@@ -2233,6 +2845,15 @@ export default function Home() {
         >
           ×
         </button>
+        <button
+          className="threadExportButton"
+          type="button"
+          onClick={() => setConversationExportOpen(true)}
+          disabled={isSending || conversationExportRendering || !messages.length}
+          title="下载包含全部聊天气泡的单张长图"
+        >
+          下载对话长图
+        </button>
         {!compact && activeThread && (
           <small>
             检查点 v{activeThread.checkpoint.contextVersion} · 已压缩 {activeThread.checkpoint.compactedMessageCount} 条
@@ -2242,76 +2863,77 @@ export default function Home() {
     );
   }
 
+  function conversationUtilityButtons(location: "rail" | "header") {
+    return (
+      <div className={`conversationUtilityButtons utilityButtons-${location}`}>
+        <button
+          className="floatingCanvasTrigger"
+          type="button"
+          onClick={() => openCanvasInspector("current")}
+          aria-label={`打开编码记录，当前 ${selectedCount} 个线索`}
+        >
+          <span className="miniEmblem"><Emblem canvas={canvas} /></span>
+          <span><strong>编码</strong><small>{selectedCount} 线索 · {coverage}/6</small></span>
+          {unseenCanvasUpdates > 0 && <b>{unseenCanvasUpdates > 9 ? "9+" : unseenCanvasUpdates}</b>}
+        </button>
+        {preferences.style.locked && (
+          <AtmosphereDock
+            atmosphere={atmosphere}
+            observing={atmospherePendingEventIds.some((eventId) => eventId.startsWith(`${activeConversationId}:`))}
+            onOpen={openAtmosphereInspector}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
-    <main className="appShell">
+    <ConversationEnvironment
+      atmosphere={atmosphere}
+      phase={responsePhase}
+      motionPreference={atmosphereMotion}
+      safetyActive={conversationState.safety.supervisorActive}
+    >
+    <main className={`appShell userExperience ${preferences.style.locked ? "conversationStarted" : "conversationThreshold"}`}>
       <header className="topBar">
         <div className="brandBlock">
           <span className="brandMark" aria-hidden="true">M</span>
           <div>
-            <p className="eyebrow">MoodLens AI · Local Lab</p>
-            <h1>选择一种方式，看清此刻感受</h1>
+            <p className="eyebrow">MoodLens AI · Relational Environment</p>
+            <h1>把一段经历说清楚，把理解留给自己</h1>
           </div>
         </div>
         <div className="topStatus">
           {apiState.demoMode && (
-            <span className="demoBadge">招聘演示 · 非医疗产品 · {apiState.knowledgeRuleCount ?? 0} 条规则</span>
+            <span className="demoBadge">招聘演示 · 非医疗研究原型 · 83 张来源卡待审核，运行时 0 条</span>
           )}
-          <span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} />
-          <span>
-            {apiState.checked
-              ? apiState.configured
-                ? `${apiState.model} 已连接`
-                : "等待本地 API 配置"
-              : "正在检查连接"}
-          </span>
-          <button className="textButton" type="button" onClick={() => setModelGatewayOpen(true)}>
-            模型 API
-          </button>
-          <Link className="architectureLink" href="/settings/api">本地部署</Link>
-          <Link className="architectureLink" href="/architecture">对话逻辑图</Link>
-          <Link className="architectureLink" href="/debug">调试日志</Link>
-          <Link className="architectureLink" href="/prd">Agent PRD</Link>
+          <details className="productMenu">
+            <summary>产品说明</summary>
+            <div>
+              <span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} />
+              <span>{apiState.checked ? apiState.configured ? `${apiState.model} 已连接` : "等待本地 API 配置" : "正在检查连接"}</span>
+              <Link href="/settings/api">Agent API 配置</Link>
+              <Link href="/architecture">对话逻辑图</Link>
+              <Link href="/debug">调试日志</Link>
+              <Link href="/prd">Agent PRD</Link>
+            </div>
+          </details>
           <button className="textButton" type="button" onClick={resetAll}>新建对话</button>
         </div>
       </header>
 
-      {modelGatewayOpen && (
-        <section className="modelGatewayPanel" role="dialog" aria-modal="true" aria-labelledby="model-gateway-title">
-          <header>
-            <div>
-              <p className="eyebrow">Model gateway</p>
-              <h2 id="model-gateway-title">连接你的模型 API</h2>
-            </div>
-            <button type="button" aria-label="关闭模型 API 配置" onClick={() => setModelGatewayOpen(false)}>×</button>
-          </header>
-          <p>支持 OpenAI-compatible 的服务：OpenAI、DeepSeek、通义、智谱、Kimi、硅基流动、OpenRouter、Ollama，也可以填写自己的网关。</p>
-          <label><span>服务商</span><select value={modelGateway.provider || "custom"} onChange={(event) => {
-            const preset = MODEL_GATEWAY_PRESETS.find((item) => item.id === event.target.value);
-            updateModelGateway(preset ? { provider: preset.id, baseUrl: preset.baseUrl, model: preset.model } : { provider: "custom" });
-          }}>
-            {MODEL_GATEWAY_PRESETS.map((preset) => <option value={preset.id} key={preset.id}>{preset.label}</option>)}
-          </select></label>
-          <label><span>Base URL</span><input value={modelGateway.baseUrl} onChange={(event) => updateModelGateway({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" /></label>
-          <label><span>模型名称</span><input value={modelGateway.model} onChange={(event) => updateModelGateway({ model: event.target.value })} placeholder="gpt-4o-mini" /></label>
-          <label><span>API Key</span><input type="password" value={modelGateway.apiKey} onChange={(event) => updateModelGateway({ apiKey: event.target.value })} placeholder="sk-..." autoComplete="off" /></label>
-          <small>自定义配置只保存在本机浏览器 localStorage，不会写入源码或发送到第三方配置服务。每次调用仍由当前应用服务端代理。</small>
-          <Link className="gatewayPageLink" href="/settings/api">打开完整的本地部署与检测页</Link>
-          <footer><button type="button" onClick={clearModelGateway}>恢复服务端默认</button><button type="button" className="primary" onClick={saveModelGateway}>保存并使用</button></footer>
-        </section>
-      )}
-
-      <section className="modeChooser" aria-label="当前体验方式">
+      {!preferences.style.locked && <section className="modeChooser" aria-label="当前体验方式">
         <div className="modeCard modeActive">
           <span>{modeMeta.assessment.index}</span>
           <strong>{modeMeta.assessment.title}</strong>
           <small>{modeMeta.assessment.description}</small>
         </div>
-      </section>
+      </section>}
 
-      <section className="productNote">
+      {!preferences.style.locked && <section className="productNote">
         <p>AI 会先分辨这是情绪、关系还是事务内容，再决定是否推进；编码只在有用户证据时写入。</p>
         <span>{notice}</span>
-      </section>
+      </section>}
 
       {apiState.checked && !apiState.configured && (
         <section className="builtInDemoCallout" aria-label="无 API 配置演示">
@@ -2320,9 +2942,9 @@ export default function Home() {
         </section>
       )}
 
-      <div className={`workspace workspaceChat workspace-${chatView}`}>
-        <section className={`conversationPanel conversation-${chatView}`} aria-label="情绪记录工作区">
-            <div className={`chatFlow chat-${chatView}`}>
+      <div className="workspace workspaceChat workspace-wide">
+        <section className="conversationPanel conversation-wide" aria-label="情绪记录工作区">
+            <div className="chatFlow chat-wide">
               <div className="conversationHeader">
                 <div>
                   <p className="eyebrow">Guided assessment</p>
@@ -2330,10 +2952,7 @@ export default function Home() {
                 </div>
                 <div className="chatHeaderActions">
                   {conversationControls()}
-                  <div className="viewSwitch" aria-label="切换聊天显示方式">
-                    <button className={chatView === "wide" ? "viewActive" : ""} type="button" onClick={() => setChatView("wide")}>宽屏聊天</button>
-                    <button className={chatView === "phone" ? "viewActive" : ""} type="button" onClick={() => setChatView("phone")}>手机微信</button>
-                  </div>
+                  {conversationUtilityButtons("header")}
                   <div className="sessionProgress">
                     <span>
                       {sessionComplete
@@ -2384,11 +3003,11 @@ export default function Home() {
               {!preferences.style.locked ? (
                 <div className="consultantStyleSetup">
                   <div className="styleSetupLead">
-                    <span>CONSULTANT VOICE</span>
-                    <h3>这次想和怎样的咨询师聊</h3>
+                    <span>GUIDE VOICE</span>
+                    <h3>这次想和怎样的自我理解助手聊</h3>
                     <p>人格只改变说话方式。六层理论、证据边界和安全原则保持不变。</p>
                   </div>
-                  <div className="personaSelector" role="group" aria-label="选择咨询师人格">
+                  <div className="personaSelector" role="group" aria-label="选择自我理解助手的表达风格">
                     {consultantPersonaIds.map((preset) => (
                       <button
                         className={preferences.style.preset === preset ? "personaActive" : ""}
@@ -2401,6 +3020,8 @@ export default function Home() {
                       </button>
                     ))}
                   </div>
+                  <details className="styleAdvanced">
+                    <summary>更多交流偏好</summary>
                   <div className="styleControlGrid">
                     <label><span>语言</span><select value={preferences.style.colloquiality} onChange={(event) => updateConsultantStyle({ colloquiality: event.target.value as ConsultantStyleProfile["colloquiality"] })}><option value="conversational">口语</option><option value="natural">自然</option><option value="professional">专业</option></select></label>
                     <label><span>温度</span><select value={preferences.style.warmth} onChange={(event) => updateConsultantStyle({ warmth: event.target.value as ConsultantStyleProfile["warmth"] })}><option value="warm">温暖</option><option value="contained">克制</option><option value="cool">冷静</option></select></label>
@@ -2415,6 +3036,7 @@ export default function Home() {
                     <span>其他交流偏好</span>
                     <textarea value={preferences.customInstruction} onChange={(event) => updatePreferences({ customInstruction: event.target.value })} placeholder="例如：少用专业词，发现矛盾时直接告诉我。" />
                   </label>
+                  </details>
                   <div className="styleSetupFooter">
                     <span>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义版本" : ""}</span>
                     <button type="button" onClick={startAssessmentConversation}>以此风格开始</button>
@@ -2424,19 +3046,21 @@ export default function Home() {
                 <>
                   <div className="chatViewport">
                   <div className="wechatFrame">
-                    {chatView === "phone" && (
-                      <div className="phoneStatus" aria-hidden="true">
-                        <span>9:41</span>
-                        <span>● Wi-Fi ▰</span>
-                      </div>
-                    )}
                     <div className="wechatTitlebar">
-                      <span>{chatView === "phone" ? "‹" : ""} {safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
+                      <span>{safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
                       <small>
                         {sessionComplete
                           ? "本次访谈已结束"
                           : isSending
-                            ? deliveryStatus === "typing" ? "对方正在输入…" : "正在想…"
+                            ? responsePhase === "received"
+                              ? "这句话已经留在这里"
+                              : responsePhase === "contextualizing"
+                                ? "正在把这一轮放回前面的对话"
+                                : responsePhase === "forming_response"
+                                  ? "回应正在形成"
+                                  : responsePhase === "reply_ready" || responsePhase === "revealing"
+                                    ? "回应正在出现"
+                                    : "本轮已保存"
                             : conversationState.closureReadiness === "ready"
                               ? "数据已收敛，可生成描述"
                               : conversationState.closureReadiness === "nearly_ready"
@@ -2444,39 +3068,23 @@ export default function Home() {
                               : `正在谈：${conversationStageLabels[conversationState.stage]}`}
                       </small>
                     </div>
-                    <div className="messageList" aria-live="polite">
-                      {messages.map((message) => (
-                        <article className={`message message-${message.role}${message.kind === "canvas" ? " message-canvas" : ""}${message.kind === "canvas_event" ? " message-canvas-event" : ""}${message.speaker === "safety_supervisor" ? " message-safety" : ""}`} key={message.id}>
-                          <ChatAvatar role={message.role} speaker={message.speaker} />
-                          <div className="messageBody">
-                            <span className="messageName">
-                              <span>{message.role === "assistant" ? (message.speaker === "safety_supervisor" ? "安全督察" : consultantPersonaLabels[preferences.style.preset]) : "我"}</span>
-                              {message.sentAt && <time dateTime={message.sentAt}>{formatMessageTime(message.sentAt)}</time>}
-                            </span>
-                            <div className="messageBubble">
-                              {message.kind === "canvas"
-                                ? <CanvasChatSnapshot message={message} onInspect={inspectCanvasItem} onDownload={() => setExportDialogOpen(true)} />
-                                : message.kind === "canvas_event"
-                                  ? <div className="canvasRevisionMessage"><strong>画布修订</strong><p>{message.content}</p></div>
-                                  : <>
-                                      {message.summaryStatus === "outdated" && <span className="outdatedSummaryBadge">依据旧版画布</span>}
-                                      <MessageContent content={message.content} />
-                                    </>}
-                            </div>
-                          </div>
-                        </article>
-                      ))}
+                    <ConversationTranscript
+                      messages={messages}
+                      preferences={preferences}
+                      imageUrls={generatedImageUrls}
+                      onInspectCanvas={inspectCanvasItem}
+                      onDownloadCanvas={openCanvasExportDialog}
+                      onGenerateImage={openImageGenerationDialog}
+                      imageGenerationPending={imageGenerationPending}
+                      onDownloadImage={downloadGeneratedImage}
+                      endRef={messageEndRef}
+                    >
                       {isSending && (
-                        <article className="message message-assistant messageThinking">
-                          <ChatAvatar role="assistant" speaker={conversationState.safety.supervisorActive ? "safety_supervisor" : "consultant"} />
-                          <div className="messageBody">
-                            <span className="messageName">{conversationState.safety.supervisorActive ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
-                            <div className="messageBubble">
-                              <i /><i /><i />
-                              <span>{deliveryStatus === "typing" ? " 对方正在输入" : " 正在想"}</span>
-                            </div>
-                          </div>
-                        </article>
+                        <ResponsePresence
+                          phase={responsePhase}
+                          startedAt={responseStartedAt}
+                          safetyActive={conversationState.safety.supervisorActive}
+                        />
                       )}
                       {!sessionComplete && showConvergenceActions && !canvasInquiry && (
                         <aside className="closureOffer">
@@ -2530,21 +3138,8 @@ export default function Home() {
                           </div>
                         </aside>
                       )}
-                      <div ref={messageEndRef} />
-                    </div>
+                    </ConversationTranscript>
                   </div>
-
-                  {traces.length > 0 && (
-                    <aside className="toolTrail" aria-label="本轮编码活动">
-                      <span>本轮已记录</span>
-                      {traces.map((trace, index) => (
-                        <div key={`${trace.tool}-${index}`}>
-                          <b>{trace.label}</b>
-                          <small>{trace.detail}</small>
-                        </div>
-                      ))}
-                    </aside>
-                  )}
 
                   {failedCanvasCommand && !isSending && (
                     <aside className="closureOffer canvasRetryOffer" role="alert">
@@ -2573,8 +3168,9 @@ export default function Home() {
                       </div>
                     </aside>
                   )}
-
                   {sessionComplete ? (
+                    <>
+                    <AtmosphereEcho atmosphere={atmosphere} onFeedback={updateAtmosphereEchoFeedback} />
                     <div className="sessionCompleteCard">
                       <strong>{conversationState.safety.supervisorPhase === "close"
                         ? "安全流程已结束，本对话保持关闭"
@@ -2588,6 +3184,7 @@ export default function Home() {
                         : "完整描述和六层画布已留在上方；右侧编码仍可修正。"}</p>
                       <button type="button" onClick={resetAll}>重新开始</button>
                     </div>
+                    </>
                   ) : (
                     <form className="composer" onSubmit={submitMessage}>
                       {canvasInquiry && (
@@ -2604,16 +3201,19 @@ export default function Home() {
                         onKeyDown={handleComposerKeyDown}
                         placeholder={canvasInquiry
                           ? `说说“${canvasInquiry.label}”哪里不贴近，或你还想弄清什么…`
-                          : "回答当前问题，也可以直接纠正 AI 的理解…"}
+                          : isSending
+                            ? "本轮已经保存，回应出现后可以继续说…"
+                            : "回答当前问题，也可以直接纠正 AI 的理解…"}
                         aria-label="输入对话内容"
-                        disabled={isSending}
+                        aria-disabled={isSending}
+                        readOnly={isSending}
                       />
                       <div className="composerFooter">
                         <div className="conversationControls">
                           <button type="button" onClick={createCheckpoint} disabled={isSending || userTurnCount === 0}>整理并继续</button>
                           <button className="finishButton" type="button" onClick={finishConversation} disabled={isSending || userTurnCount === 0}>整理并结束</button>
                         </div>
-                        <span>Enter 发送 · Shift + Enter 换行</span>
+                        <span>{isSending ? "本轮已保存 · 不需要重复发送" : "Enter 发送 · Shift + Enter 换行"}</span>
                         <button className="sendButton" type="submit" disabled={isSending || !input.trim()}>
                           {isSending ? "记录中" : "发送"}
                         </button>
@@ -2623,7 +3223,7 @@ export default function Home() {
                   </div>
 
                   {preferences.style.locked && (
-                    <div className="lockedStyleSummary" aria-label="本次咨询师人格">
+                    <div className="lockedStyleSummary" aria-label="本次自我理解助手表达风格">
                       <span>本次人格</span>
                       <strong>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义" : ""}</strong>
                       <small>已锁定；新建对话可重新设置</small>
@@ -2638,17 +3238,9 @@ export default function Home() {
       </div>
 
       <>
-          <button
-            className={`floatingCanvasTrigger floatingCanvasTrigger-${chatView}`}
-            type="button"
-            onClick={() => openCanvasInspector("current")}
-            aria-label={`打开编码记录，当前 ${selectedCount} 个线索`}
-          >
-            <span className="miniEmblem"><Emblem canvas={canvas} /></span>
-            <strong>编码</strong>
-            <small>{selectedCount} 线索 · {coverage}/6</small>
-            {unseenCanvasUpdates > 0 && <b>{unseenCanvasUpdates > 9 ? "9+" : unseenCanvasUpdates}</b>}
-          </button>
+          <aside className="conversationUtilityRail" aria-label="对话记录工具">
+            {conversationUtilityButtons("rail")}
+          </aside>
 
           {canvasInspectorOpen && (
             <>
@@ -2734,7 +3326,7 @@ export default function Home() {
 
                 <footer className="inspectorActions">
                   <button type="button" onClick={copyCanvas}>复制结构</button>
-                  <button type="button" onClick={() => setExportDialogOpen(true)}>下载画布</button>
+                  <button type="button" onClick={openCanvasExportDialog}>下载画布</button>
                 </footer>
               </aside>
             </>
@@ -2752,23 +3344,136 @@ export default function Home() {
             <div className="exportFormats" role="group" aria-label="下载格式">
               <button className={exportFormat === "pdf" ? "exportFormatActive" : ""} type="button" onClick={() => setExportFormat("pdf")}>打印 / PDF</button>
               <button className={exportFormat === "png" ? "exportFormatActive" : ""} type="button" onClick={() => setExportFormat("png")}>PNG 图片</button>
-              <button className={exportFormat === "json" ? "exportFormatActive" : ""} type="button" onClick={() => setExportFormat("json")}>JSON 数据</button>
+              <button className={exportFormat === "json" ? "exportFormatActive" : ""} type="button" onClick={() => { setExportFormat("json"); setExportGeneratedImage(false); }}>JSON 数据</button>
             </div>
             <div className="exportOptions">
               <label className="exportRequired"><input type="checkbox" checked disabled /><span><b>六层画布</b><small>始终包含当前编码与发生关系</small></span></label>
               <label><input type="checkbox" checked={exportDetails} onChange={(event) => setExportDetails(event.target.checked)} /><span><b>编码详情与证据</b><small>理论描述、匹配状况和选择根据</small></span></label>
               <label><input type="checkbox" checked={exportHistory} onChange={(event) => setExportHistory(event.target.checked)} /><span><b>确认与修改记录</b><small>包含撤回记录</small></span></label>
-              <label className="summaryExportOption"><input type="checkbox" checked={exportSummary} onChange={(event) => setExportSummary(event.target.checked)} /><span><b>咨询师整理</b><small>包含可修正理解，不等同于已确认的编码事实</small></span></label>
-              <label><input type="checkbox" checked={exportConversation} onChange={(event) => setExportConversation(event.target.checked)} /><span><b>原始聊天</b><small>包含隐私内容，默认不下载</small></span></label>
+              <label className="summaryExportOption"><input type="checkbox" checked={exportSummary} onChange={(event) => setExportSummary(event.target.checked)} /><span><b>自我理解助手整理</b><small>包含可修正理解，不等同于已确认的编码事实</small></span></label>
+              <label className="imageryExportOption">
+                <input
+                  type="checkbox"
+                  checked={exportGeneratedImage}
+                  disabled={exportFormat === "json" || !latestGeneratedImage || typeof latestGeneratedImageUrl !== "string"}
+                  onChange={(event) => setExportGeneratedImage(event.target.checked)}
+                />
+                <span>
+                  <b>AI 生成意象图</b>
+                  <small>{exportFormat === "json"
+                    ? "仅适用于打印 / PDF 与 PNG 图片"
+                    : !latestGeneratedImage
+                      ? "当前对话还没有生成过意象图"
+                      : typeof latestGeneratedImageUrl !== "string"
+                        ? "最近一张意象图尚未从本机资产库载入"
+                        : `加入最近生成的${generatedImageStyleLabels[latestGeneratedImage.style]}，默认不勾选`}</small>
+                </span>
+              </label>
             </div>
             {exportSummary && !latestConsultantSummary() && <p className="exportWarning">当前对话还没有可加入的阶段或最终整理。</p>}
             <footer>
               <button type="button" onClick={() => setExportDialogOpen(false)}>取消</button>
-              <button className="primaryExportAction" type="button" onClick={completeCanvasExport}>{exportFormat === "pdf" ? "打开打印视图" : "下载"}</button>
+              <button className="primaryExportAction" type="button" onClick={() => void completeCanvasExport()}>{exportFormat === "pdf" ? "打开打印视图" : "下载"}</button>
             </footer>
           </section>
         </>
       )}
+
+      {conversationExportOpen && (
+        <>
+          <button className="canvasScrim exportScrim" type="button" onClick={() => !conversationExportRendering && setConversationExportOpen(false)} aria-label="关闭对话长图下载确认" />
+          <section className="conversationExportDialog" role="dialog" aria-modal="true" aria-labelledby="conversation-export-title">
+            <header>
+              <div><p className="eyebrow">Private export</p><h2 id="conversation-export-title">下载当前对话长图</h2></div>
+              <button type="button" disabled={conversationExportRendering} onClick={() => setConversationExportOpen(false)} aria-label="关闭">×</button>
+            </header>
+            <div>
+              <strong>这张 PNG 会包含当前对话的全部原始内容</strong>
+              <p>聊天气泡、时间、画布卡片和本机生成图片都会保留。输入框草稿、对话管理按钮和悬浮工具不会进入图片。</p>
+              <p className="conversationExportPrivacy">内容可能包含隐私，请确认保存位置和后续分享对象。</p>
+            </div>
+            <footer>
+              <button type="button" disabled={conversationExportRendering} onClick={() => setConversationExportOpen(false)}>取消</button>
+              <button className="primaryExportAction" type="button" disabled={conversationExportRendering} onClick={() => void exportConversationLongImage()}>
+                {conversationExportRendering ? "正在生成单张长图…" : "确认并下载 PNG"}
+              </button>
+            </footer>
+          </section>
+        </>
+      )}
+
+      {imageGenerationDialogOpen && (
+        <>
+          <button className="canvasScrim imageGenerationScrim" type="button" onClick={() => !imageGenerationPending && setImageGenerationDialogOpen(false)} aria-label="关闭意象图设置" />
+          <section className="imageGenerationDialog" role="dialog" aria-modal="true" aria-labelledby="image-generation-title">
+            <header>
+              <div><p className="eyebrow">Hy-Image-3.0 · Local</p><h2 id="image-generation-title">生成情绪意象图</h2></div>
+              <button type="button" disabled={imageGenerationPending} onClick={() => setImageGenerationDialogOpen(false)} aria-label="关闭">×</button>
+            </header>
+            <section className="imageGenerationBoundary">
+              <strong>只发送你勾选的编码与固定色值</strong>
+              <p>不会发送聊天原文、证据摘录或自由 Prompt。图片是一种开放的视觉转译，不代表诊断或人格画像。</p>
+            </section>
+            <section className="imageStyleOptions" aria-label="选择视觉方式">
+              {generatedImageStyles.map((style) => (
+                <button className={imageGenerationStyle === style ? "active" : ""} type="button" onClick={() => setImageGenerationStyle(style)} key={style}>
+                  {generatedImageStyleLabels[style]}
+                </button>
+              ))}
+            </section>
+            <section className="imageCodeOptions" aria-label="选择用于生图的画布编码">
+              {imageGenerationCandidates.map(({ layer, item }) => {
+                const entry = entryByCode.get(item.code);
+                if (!entry) return null;
+                const selected = imageGenerationSelections.includes(item.code);
+                return (
+                  <label className={selected ? "selected" : ""} key={item.code}>
+                    <input type="checkbox" checked={selected} onChange={() => toggleImageGenerationSelection(item.code)} disabled={!selected && imageGenerationSelections.length >= 12} />
+                    <i style={{ background: entry.hex }} />
+                    <span><strong>{entry.label}</strong><small>{layerLabels[layer]} · {item.status === "proposed" ? "尚未确认，需你主动加入" : canvasStatusLabels[item.status]}</small></span>
+                    <code>{item.code}</code>
+                  </label>
+                );
+              })}
+            </section>
+            <footer>
+              <span>已选 {imageGenerationSelections.length}/12 · 今日 {imageGenerationState.usage.attempts}/{imageGenerationState.usage.dailyLimit} 次 · 参考约 ¥0.20/张，以控制台账单为准</span>
+              <button className="primaryExportAction" type="button" disabled={imageGenerationPending || !imageGenerationSelections.length} onClick={() => void generateMoodImage()}>
+                {imageGenerationPending ? "正在生成并保存…" : "生成 1 张意象图"}
+              </button>
+            </footer>
+          </section>
+        </>
+      )}
+
+      {conversationExportMirrorOpen && (
+        <div className="conversationExportStage" aria-hidden="true">
+          <div className="conversationExportFrame" ref={conversationExportRef}>
+            <div className="wechatTitlebar">
+              <span>{safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
+              <small>{activeThread?.title || "自我理解对话"}</small>
+            </div>
+            <ConversationTranscript
+              messages={messages}
+              preferences={preferences}
+              imageUrls={generatedImageUrls}
+              onInspectCanvas={() => undefined}
+              onDownloadCanvas={() => undefined}
+              onDownloadImage={() => undefined}
+              exportMode
+            />
+          </div>
+        </div>
+      )}
     </main>
+    <AtmosphereInspector
+      open={atmosphereInspectorOpen}
+      atmosphere={atmosphere}
+      motionPreference={atmosphereMotion}
+      onClose={() => setAtmosphereInspectorOpen(false)}
+      onMotionPreference={setAtmosphereMotion}
+      onDismissSignal={dismissActiveAtmosphereSignal}
+    />
+    </ConversationEnvironment>
   );
 }

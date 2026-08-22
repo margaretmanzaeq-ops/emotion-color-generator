@@ -6,11 +6,12 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "vinext dev",
+    "dev": "node scripts/run-local-app.mjs dev",
     "build": "vinext build",
-    "start": "vinext start",
-    "test": "npm run knowledge:validate && npm run dialogue:compile && npm run build && node --test tests/*.test.mjs",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
+    "start": "node scripts/run-local-app.mjs start",
+    "test": "npm run knowledge:validate && npm run dialogue:compile && npm run atmosphere:ui:test && npm run build && node --test tests/*.test.mjs",
+    "atmosphere:ui:test": "tsx --test tests/*.test.ts",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern work",
     "ontology:generate": "node scripts/generate-emotion-color-codebook.mjs && node scripts/generate-emotion-ontology.mjs",
     "knowledge:import:who": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/who-2024-lmm-health/import.json",
     "knowledge:import:mi": "node scripts/import-mineru-source.mjs --config knowledge/dialogue/sources/miller-rollnick-2023-mi4/import.json",
@@ -26,16 +27,21 @@
     "demo:prepare": "node scripts/compile-dialogue-knowledge.mjs --channel test-only --output app/dialogue-knowledge.json",
     "dialogue:review": "node scripts/generate-dialogue-review-board.mjs",
     "dialogue:review:apply": "node scripts/apply-dialogue-review.mjs",
+    "eval:models": "node scripts/run-model-evaluation.mjs",
+    "eval:models:verify": "node scripts/run-model-evaluation.mjs --dry-run",
+    "eval:ablation": "node scripts/run-architecture-ablation.mjs",
+    "demo:verify": "node scripts/verify-demo.mjs",
     "demo:package": "node scripts/package-demo.mjs"
   },
   "dependencies": {
-    "next": "16.2.6",
-    "react": "19.2.6",
-    "react-dom": "19.2.6"
+    "html-to-image": "^1.11.13",
+    "next": "16.3.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.37.1",
-    "@cloudflare/workers-types": "^4.20260702.1",
+    "@cloudflare/vite-plugin": "1.53.1",
+    "@cloudflare/workers-types": "5.20260822.1",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
@@ -43,13 +49,14 @@
     "@vitejs/plugin-react": "6.0.2",
     "@vitejs/plugin-rsc": "0.5.26",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.2.6",
-    "react-server-dom-webpack": "19.2.6",
+    "eslint-config-next": "16.3.2",
+    "react-server-dom-webpack": "19.2.8",
     "tailwindcss": "4.2.1",
+    "tsx": "4.23.12",
     "typescript": "5.9.3",
     "vinext": "0.0.50",
-    "vite": "8.0.13",
-    "wrangler": "4.92.0"
+    "vite": "8.2.2",
+    "wrangler": "4.125.0"
   },
   "type": "module"
 }
