@@ -9,8 +9,12 @@ test("keeps a challenged canvas record in the same conversation instead of editi
   assert.match(page, /setCanvasInquiry\(sameInquiry \? canvasInquiry : createCanvasInquiry/);
   assert.match(page, /canvasInquiry: runtimeCanvasInquiry/);
   assert.match(page, /正在讨论/);
-  assert.match(page, /更新画布/);
-  assert.match(page, /继续讨论/);
+  assert.match(page, /function updateCanvasFromInquiry\(trigger: "agreement" \| "user_end"/);
+  assert.match(page, /结束并更新画布/);
+  assert.match(page, /hideUserMessage: true/);
+  assert.match(page, /skipWorksheetUpdate: true/);
+  assert.match(page, /automaticCanvasUpdatesRef\.current\.add/);
+  assert.match(page, /canvasInquiryUpdateRunnerRef\.current\("agreement"\)/);
   assert.doesNotMatch(page, /function saveCanvasItemCorrection/);
   assert.doesNotMatch(page, /userNote: note|evidence: note/);
 });
@@ -23,16 +27,24 @@ test("sanitizes inquiry evidence from the formal canvas and exposes only a focus
   assert.match(source, /continuity: "same_conversation"/);
   assert.match(source, /worksheetGapsCreateAgenda: false/);
   assert.match(source, /unrelatedCodingProbes: false/);
-  assert.match(source, /canvasUpdateRequiresUserAction: true/);
+  assert.match(source, /must_signal_in_same_turn_before_opening_another_topic/);
+  assert.match(source, /do_not_ask_an_unrelated_followup_question/);
+  assert.match(source, /canvasUpdateAfterValidatedConsensus: "automatic"/);
+  assert.match(source, /userEndingDiscussionTriggersUpdate: true/);
+  assert.match(source, /canvasUpdateRequiresUserAction: false/);
+  assert.match(source, /raw\.status === "updating"[\s\S]*\? "open"/);
 });
 
-test("lets the consultant signal inquiry readiness without changing the canvas", async () => {
+test("automatically updates only after a validated inquiry agreement", async () => {
   const route = await readFile(new URL("../app/api/chat/route.ts", import.meta.url), "utf8");
   assert.match(route, /name: "mark_canvas_inquiry_ready"/);
   assert.match(route, /sanitizeCanvasInquiry\(payload\.canvasInquiry, initialCanvas\)/);
   assert.match(route, /evidenceAppearsInUserMessages\(quote, evidenceMessages\)/);
   assert.match(route, /canvas: currentCanvas/);
-  assert.match(route, /actions: \["update_canvas", "continue_inquiry"\]/);
+  assert.match(route, /actions: \["auto_update_canvas"\]/);
+  assert.match(route, /tell_user_current_understanding_while_canvas_updates_automatically/);
+  assert.match(route, /页面将自动在旧画布基础上更新/);
+  assert.doesNotMatch(route, /wait_for_canvas_update_choice/);
   assert.match(route, /phase: "canvas_inquiry_ready"/);
 });
 

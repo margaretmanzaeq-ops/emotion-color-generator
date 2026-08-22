@@ -8,7 +8,7 @@ import {
   type LayerId,
 } from "@/lib/emotion-canvas";
 
-export const canvasInquiryStatuses = ["open", "ready_to_update"] as const;
+export const canvasInquiryStatuses = ["open", "ready_to_update", "updating"] as const;
 export type CanvasInquiryStatus = (typeof canvasInquiryStatuses)[number];
 
 export type CanvasInquiry = {
@@ -82,9 +82,11 @@ export function sanitizeCanvasInquiry(
     relation: item.relation,
     evidenceQuotes: item.evidenceQuotes.slice(0, 8),
     rationale: item.rationale,
-    status: canvasInquiryStatuses.includes(raw.status as CanvasInquiryStatus)
-      ? raw.status as CanvasInquiryStatus
-      : "open",
+    status: raw.status === "updating"
+      ? "open"
+      : canvasInquiryStatuses.includes(raw.status as CanvasInquiryStatus)
+        ? raw.status as CanvasInquiryStatus
+        : "open",
     startedAt: compactText(raw.startedAt, 40) || now,
     startedTurnNumber: typeof raw.startedTurnNumber === "number"
       ? Math.max(0, Math.min(1_000_000, Math.floor(raw.startedTurnNumber)))
@@ -103,6 +105,19 @@ export function markCanvasInquiryReady(
     ...inquiry,
     status: "ready_to_update",
     readinessReason: compactText(reason, 300) || undefined,
+    updatedAt: now,
+  };
+}
+
+export function markCanvasInquiryUpdating(
+  inquiry: CanvasInquiry,
+  reason: unknown,
+  now = new Date().toISOString(),
+): CanvasInquiry {
+  return {
+    ...inquiry,
+    status: "updating",
+    readinessReason: compactText(reason, 300) || inquiry.readinessReason,
     updatedAt: now,
   };
 }
@@ -134,7 +149,11 @@ export function canvasInquiryModelContract(inquiry: CanvasInquiry | null) {
     completion: {
       question: "whether_target_should_be_retained_removed_replaced_or_supplemented",
       signalTool: "mark_canvas_inquiry_ready",
-      canvasUpdateRequiresUserAction: true,
+      whenAgreementIsClear: "must_signal_in_same_turn_before_opening_another_topic",
+      afterAgreement: "do_not_ask_an_unrelated_followup_question",
+      canvasUpdateAfterValidatedConsensus: "automatic",
+      userEndingDiscussionTriggersUpdate: true,
+      canvasUpdateRequiresUserAction: false,
     },
   };
 }

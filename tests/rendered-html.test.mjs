@@ -4219,7 +4219,8 @@ test("keeps isolated local conversation threads and removes review and phone dis
   assert.match(page, /canvasSnapshot/);
   assert.match(page, /message\.kind !== "canvas"/);
   assert.match(page, /当前话题已经稳定，可以整理、继续或结束/);
-  assert.match(page, /runtimeTurnNumber = contextMessages\.filter/);
+  assert.match(page, /runtimeTurnNumber = Math\.max/);
+  assert.match(page, /options\.hideUserMessage \? 1 : 0/);
   assert.doesNotMatch(page, /六个信息域均已评估，最近的数据更新已经收敛/);
   assert.doesNotMatch(page, /更新趋势/);
   assert.match(page, /模型服务暂时不可用/);

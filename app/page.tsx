@@ -74,6 +74,7 @@ import {
 import {
   createCanvasInquiry,
   markCanvasInquiryReady,
+  markCanvasInquiryUpdating,
   sanitizeCanvasInquiry,
   type CanvasInquiry,
 } from "@/lib/canvas-inquiry";
@@ -404,6 +405,7 @@ function sanitizeConsultantInteraction(value: unknown): ConsultantInteraction | 
     "generate_and_finish",
     "update_canvas",
     "continue_inquiry",
+    "auto_update_canvas",
   ]);
   return {
     type: raw.type,
@@ -1199,7 +1201,7 @@ export default function Home() {
   const [atmosphereMotion, setAtmosphereMotion] = useState<AtmosphereMotionPreference>("gentle");
   const [showConvergenceActions, setShowConvergenceActions] = useState(false);
   const [consultantInteraction, setConsultantInteraction] = useState<ConsultantInteraction | null>(null);
-  const [failedCanvasCommand, setFailedCanvasCommand] = useState<"checkpoint" | "finish" | null>(null);
+  const [failedCanvasCommand, setFailedCanvasCommand] = useState<"checkpoint" | "finish" | "inquiry" | null>(null);
   const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryItem[]>([]);
   const [canvasTombstones, setCanvasTombstones] = useState<CanvasTombstone[]>([]);
   const [canvasInquiry, setCanvasInquiry] = useState<CanvasInquiry | null>(null);
@@ -1245,6 +1247,8 @@ export default function Home() {
   const activeConversationIdRef = useRef(activeConversationId);
   const activeAtmosphereRef = useRef(atmosphere);
   const sendingRef = useRef(false);
+  const automaticCanvasUpdatesRef = useRef<Set<string>>(new Set());
+  const canvasInquiryUpdateRunnerRef = useRef<(trigger: "agreement" | "user_end") => void>(() => undefined);
   const startedTurnNumbersRef = useRef<Record<string, number>>({});
   const atmosphereRequestControllersRef = useRef<Record<string, AbortController>>({});
   const responseSettleTimerRef = useRef<number | null>(null);
@@ -1658,24 +1662,6 @@ export default function Home() {
     window.requestAnimationFrame(() => composerRef.current?.focus());
   }
 
-  function continueCanvasInquiry() {
-    if (!canvasInquiry) return;
-    setCanvasInquiry({ ...canvasInquiry, status: "open", readinessReason: undefined, updatedAt: new Date().toISOString() });
-    setConsultantInteraction(null);
-    setShowConvergenceActions(false);
-    setNotice(`继续讨论“${canvasInquiry.label}”；画布保持不变`);
-    window.requestAnimationFrame(() => composerRef.current?.focus());
-  }
-
-  function cancelCanvasInquiry() {
-    if (!canvasInquiry) return;
-    setCanvasInquiry(null);
-    if (consultantInteraction?.type === "canvas_inquiry_ready") setConsultantInteraction(null);
-    setShowConvergenceActions(false);
-    setNotice("已退出这条编码的集中讨论，当前画布没有改变");
-    window.requestAnimationFrame(() => composerRef.current?.focus());
-  }
-
   function appendCanvasRevisionMessage(content: string) {
     setMessages((current) => [
       ...current.map((message) => (
@@ -1937,7 +1923,13 @@ export default function Home() {
 
   async function runTurn(
     text: string,
-    options: { command?: "start" | "checkpoint" | "finish"; displayText?: string } = {},
+    options: {
+      command?: "start" | "checkpoint" | "finish";
+      displayText?: string;
+      hideUserMessage?: boolean;
+      skipWorksheetUpdate?: boolean;
+      canvasInquiryUpdate?: boolean;
+    } = {},
   ) {
     const content = text.trim();
     if (!content || sendingRef.current || sessionComplete || !preferences.style.locked) return;
@@ -1961,12 +1953,16 @@ export default function Home() {
       content: shownContent,
       sentAt: new Date().toISOString(),
     };
-    const nextMessages = [...messages, userMessage];
-    const contextMessages = nextMessages.filter(
+    const requestMessages = [...messages, userMessage];
+    const nextMessages = options.hideUserMessage ? messages : requestMessages;
+    const contextMessages = requestMessages.filter(
       (message) => message.kind !== "canvas" && message.kind !== "canvas_event" && message.kind !== "image",
     );
     const nextTurn = command ? userTurnCount : userTurnCount + 1;
-    const runtimeTurnNumber = contextMessages.filter((message) => message.role === "user").length;
+    const runtimeTurnNumber = Math.max(
+      0,
+      contextMessages.filter((message) => message.role === "user").length - (options.hideUserMessage ? 1 : 0),
+    );
     startedTurnNumbersRef.current[activeConversationId] = runtimeTurnNumber;
     const currentThread = conversationWorkspaceRef.current.threads[activeConversationId];
     // The latest completed review may contribute one versioned directive to
@@ -1994,7 +1990,9 @@ export default function Home() {
     setShowConvergenceActions(false);
     setConsultantInteraction(null);
     setNotice(
-      command === "finish"
+      options.canvasInquiryUpdate
+        ? `正在根据刚才的一致结果更新“${runtimeCanvasInquiry?.label || "当前词条"}”及关联画布…`
+        : command === "finish"
         ? "正在核对证据并生成最终完整描述…"
         : command === "checkpoint"
           ? "正在按当前证据生成阶段完整描述，不会结束对话…"
@@ -2003,14 +2001,16 @@ export default function Home() {
 
     try {
       const turnConversationId = activeConversationId;
-      const worksheetUpdate = await updateInvestigationWorksheetViaApi({
-        conversationId: turnConversationId,
-        turnId: userMessage.id,
-        turnNumber: runtimeTurnNumber,
-        userMessage: content,
-        worksheet: investigationWorksheet,
-        canvas,
-      });
+      const worksheetUpdate = options.skipWorksheetUpdate
+        ? { worksheet: investigationWorksheet }
+        : await updateInvestigationWorksheetViaApi({
+            conversationId: turnConversationId,
+            turnId: userMessage.id,
+            turnNumber: runtimeTurnNumber,
+            userMessage: content,
+            worksheet: investigationWorksheet,
+            canvas,
+          });
       const nextWorksheet = worksheetUpdate.worksheet;
       setInvestigationWorksheet(nextWorksheet);
       const worksheetThread = conversationWorkspaceRef.current.threads[turnConversationId];
@@ -2221,7 +2221,9 @@ export default function Home() {
         });
       }
       setNotice(
-        result.canvasPresentation?.status === "empty"
+        options.canvasInquiryUpdate && result.canvasPresentation
+          ? `“${runtimeCanvasInquiry?.label || "当前词条"}”的讨论结果已写入新版画布`
+          : result.canvasPresentation?.status === "empty"
           ? "整理已完成，但没有足够证据写入六层编码；空白层已如实展示"
           : result.sessionComplete
           ? "本次信息收集已结束；你仍可修正右侧画布"
@@ -2242,7 +2244,8 @@ export default function Home() {
         responseSettleTimerRef.current = null;
       }, atmosphereMotion === "off" ? 120 : 1_000);
     } catch (error) {
-      if (command === "checkpoint" || command === "finish") setFailedCanvasCommand(command);
+      if (options.canvasInquiryUpdate) setFailedCanvasCommand("inquiry");
+      else if (command === "checkpoint" || command === "finish") setFailedCanvasCommand(command);
       setSupervisionStatus("failed");
       const requestError = error as ChatRequestError;
       const message = error instanceof Error ? error.message : "这轮处理没有完成";
@@ -2311,15 +2314,36 @@ export default function Home() {
     });
   }
 
-  function updateCanvasFromInquiry() {
-    if (!canvasInquiry || canvasInquiry.status !== "ready_to_update") return;
+  function updateCanvasFromInquiry(trigger: "agreement" | "user_end" = "user_end") {
+    if (!canvasInquiry || sendingRef.current) return;
+    const reason = trigger === "agreement"
+      ? "用户与咨询师已形成有原话支持的一致结果"
+      : "用户主动结束当前词条讨论并要求同步画布";
+    setCanvasInquiry(markCanvasInquiryUpdating(canvasInquiry, reason));
     setConsultantInteraction(null);
     setShowConvergenceActions(false);
-    void runTurn("请核对当前讨论与原对话，重新判断被质疑的编码应当保留、撤下、替换还是补充，并生成更新后的画布。", {
+    void runTurn("请核对当前词条讨论、原对话与现有画布，重新判断被质疑的编码应当保留、撤下、替换还是补充，并在原画布基础上生成更新后的画布；证据不足时保留原记录或明确留空，不要强行改码。", {
       command: "checkpoint",
-      displayText: `更新“${canvasInquiry.label}”讨论后的六层画布`,
+      hideUserMessage: true,
+      skipWorksheetUpdate: true,
+      canvasInquiryUpdate: true,
     });
   }
+
+  useEffect(() => {
+    canvasInquiryUpdateRunnerRef.current = updateCanvasFromInquiry;
+  });
+
+  useEffect(() => {
+    if (
+      isSending || canvasInquiry?.status !== "ready_to_update" ||
+      consultantInteraction?.type !== "canvas_inquiry_ready" ||
+      !consultantInteraction.actions?.includes("auto_update_canvas") ||
+      automaticCanvasUpdatesRef.current.has(canvasInquiry.id)
+    ) return;
+    automaticCanvasUpdatesRef.current.add(canvasInquiry.id);
+    queueMicrotask(() => canvasInquiryUpdateRunnerRef.current("agreement"));
+  }, [canvasInquiry, consultantInteraction, isSending]);
 
   function continueAfterClosureOffer() {
     setShowConvergenceActions(false);
@@ -3036,15 +3060,11 @@ export default function Home() {
                         </aside>
                       )}
 
-                      {!sessionComplete && canvasInquiry?.status === "ready_to_update" && (
-                        <aside className="closureOffer canvasInquiryReadyOffer" aria-label="编码讨论已经可以更新画布">
+                      {!sessionComplete && canvasInquiry?.status === "updating" && (
+                        <aside className="closureOffer canvasInquiryReadyOffer" role="status" aria-label="正在根据词条讨论更新画布">
                           <div>
-                            <strong>“{canvasInquiry.label}”这部分已经可以重新整理</strong>
-                            <span>更新会重新核对原对话和刚才的讨论；旧画布仍会保留，并标记为已有新版。</span>
-                          </div>
-                          <div>
-                            <button type="button" onClick={updateCanvasFromInquiry}>更新画布</button>
-                            <button type="button" onClick={continueCanvasInquiry}>继续讨论</button>
+                            <strong>正在把“{canvasInquiry.label}”的一致结果写回画布</strong>
+                            <span>系统会核对原对话、刚才的讨论与旧画布；旧版仍会保留，并标记为已有新版。</span>
                           </div>
                         </aside>
                       )}
@@ -3071,8 +3091,19 @@ export default function Home() {
                         <span>对话、内部原话记录和现有画布都已保留，可以按原选择直接重试。</span>
                       </div>
                       <div>
-                        <button type="button" onClick={failedCanvasCommand === "finish" ? finishConversation : createCheckpoint}>
-                          {failedCanvasCommand === "finish" ? "重试整理并结束" : "重试整理并继续"}
+                        <button
+                          type="button"
+                          onClick={failedCanvasCommand === "finish"
+                            ? finishConversation
+                            : failedCanvasCommand === "inquiry"
+                              ? () => updateCanvasFromInquiry("user_end")
+                              : createCheckpoint}
+                        >
+                          {failedCanvasCommand === "finish"
+                            ? "重试整理并结束"
+                            : failedCanvasCommand === "inquiry"
+                              ? "重试词条更新"
+                              : "重试整理并继续"}
                         </button>
                       </div>
                     </aside>
@@ -3114,7 +3145,13 @@ export default function Home() {
                         <div className="canvasInquiryFocus" aria-label={`正在讨论编码 ${canvasInquiry.code} ${canvasInquiry.label}`}>
                           <span>正在讨论</span>
                           <strong><code>{canvasInquiry.code}</code>{canvasInquiry.label}</strong>
-                          <button type="button" onClick={cancelCanvasInquiry}>结束讨论</button>
+                          <button
+                            type="button"
+                            onClick={() => updateCanvasFromInquiry("user_end")}
+                            disabled={isSending}
+                          >
+                            {canvasInquiry.status === "updating" ? "正在更新" : "结束并更新画布"}
+                          </button>
                         </div>
                       )}
                       <textarea

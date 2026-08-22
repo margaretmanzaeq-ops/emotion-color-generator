@@ -874,7 +874,7 @@ const tools = [
     function: {
       name: "mark_canvas_inquiry_ready",
       description:
-        "仅在用户正在质疑某条画布编码，且继续讨论已经足以判断该记录应保留、撤下、替换或补充时调用。它只通知页面可以让用户选择更新画布，不直接改码、不结束对话。",
+        "仅在用户正在质疑某条画布编码，且双方已经基于用户原话形成一致结果，足以判断该记录应保留、撤下、替换或补充时调用。服务端验证处理方向和原话后，页面会自动在旧画布基础上重新整理；不结束整段对话。",
       parameters: {
         type: "object",
         properties: {
@@ -2512,8 +2512,8 @@ function canvasInquiryInteraction(inquiry: CanvasInquiry, args: Record<string, u
     reason: reason || `关于“${inquiry.label}”的讨论已经可以重新核对画布。`,
     confirmedItems: resolution === "undetermined" ? [] : [resolution],
     unresolvedItems: [],
-    suggestedAction: "update_canvas",
-    actions: ["update_canvas", "continue_inquiry"],
+    suggestedAction: "auto_update_canvas",
+    actions: ["auto_update_canvas"],
   };
 }
 
@@ -3747,7 +3747,7 @@ export async function POST(request: Request) {
               tool_call_id: inquiryReadyCall.id,
               content: JSON.stringify({
                 accepted: true,
-                next: "tell_user_current_understanding_and_wait_for_canvas_update_choice",
+                next: "tell_user_current_understanding_while_canvas_updates_automatically",
               }),
             },
           ];
@@ -3779,7 +3779,7 @@ export async function POST(request: Request) {
             traces: [{
               tool: "canvas_inquiry_focus",
               label: `完成“${canvasInquiry.label}”的集中探讨`,
-              detail: "画布保持不变，等待用户选择更新或继续讨论",
+              detail: "一致结果已通过原话校验，页面将自动在旧画布基础上更新",
             }],
             conversationState: {
               ...conversationState,
@@ -3935,13 +3935,8 @@ export async function POST(request: Request) {
         completionTokens: autonomousUsage.completionTokens + styleResult.usage.completionTokens,
         totalTokens: autonomousUsage.totalTokens + styleResult.usage.totalTokens,
       };
-      const interaction = suggestsClosureOffer(rawReply)
-        ? canvasInquiry
-          ? canvasInquiryInteraction(canvasInquiry, {
-              resolution: "undetermined",
-              reason: `关于“${canvasInquiry.label}”的当前讨论已经适合重新核对画布。`,
-            })
-          : closureInteraction({})
+      const interaction = suggestsClosureOffer(rawReply) && !canvasInquiry
+        ? closureInteraction({})
         : null;
       const traces: ToolTrace[] = [{
         tool: "consultant_autonomy",
@@ -3949,9 +3944,7 @@ export async function POST(request: Request) {
           ? `完成“${canvasInquiry?.label || "当前编码"}”的集中探讨`
           : interaction ? "咨询师建议进入整理" : "自主咨询师回应",
         detail: interaction
-          ? interaction.type === "canvas_inquiry_ready"
-            ? "画布保持不变，页面提供更新或继续讨论的选择"
-            : "咨询师已经表达收束意图，页面同步提供整理、继续和结束选择"
+          ? "咨询师已经表达收束意图，页面同步提供整理、继续和结束选择"
           : "六层理论以内置技能包提供方向，本轮未调用动态编码或督查工具",
       }];
       const asksQuestion = replyMessages.some((item) => /[？?]/.test(item));
