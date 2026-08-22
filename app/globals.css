@@ -83,6 +83,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .apiSettingsForm label > span { color: #526b66; font-size: 11px; font-weight: 700; }
 .apiSettingsForm input, .apiSettingsForm select { width: 100%; border: 1px solid #b9c9c5; padding: 11px 12px; color: #294b48; background: #fff; font-size: 13px; }
 .apiSettingsForm input::placeholder { color: #a1aeab; }
+.apiSettingsForm input:disabled, .apiSettingsForm select:disabled, .apiFormUtility button:disabled { cursor: wait; opacity: .58; }
 .apiFormActions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 4px; }
 .apiFormActions button { border: 1px solid #9db1ac; padding: 10px 14px; color: #4c6863; background: #fff; font-size: 11px; font-weight: 700; }
 .apiFormActions button.primaryAction { border-color: var(--teal); color: #fff; background: var(--teal); }
@@ -95,9 +96,9 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .healthEmpty p, .healthResult > p { max-width: 340px; margin: 8px 0 0; color: #71817e; font-size: 11px; line-height: 1.7; }
 .healthResult .healthIcon { border-color: #8ab8aa; color: #2e7c6c; background: #e8f4ef; }
 .healthFailure .healthIcon { border-color: #d2a29d; color: #a04f49; background: #fff0ed; }
-.healthResult dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 12px; margin: 24px 0 0; border-top: 1px solid #d3ddda; padding-top: 16px; }
-.healthResult dt { color: #869490; font-size: 9px; }
-.healthResult dd { margin: 4px 0 0; overflow-wrap: anywhere; color: #3a5e59; font: 700 11px ui-monospace, monospace; }
+.apiRuntimeSnapshot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 12px; margin: 24px 0 0; border-top: 1px solid #d3ddda; padding-top: 16px; }
+.apiRuntimeSnapshot dt { color: #869490; font-size: 9px; }
+.apiRuntimeSnapshot dd { margin: 4px 0 0; overflow-wrap: anywhere; color: #3a5e59; font: 700 11px ui-monospace, monospace; }
 .consultantCapabilityChecks { display: grid; width: 100%; gap: 8px; margin-top: 18px; }
 .consultantCapabilityChecks article { display: grid; grid-template-columns: auto 1fr; gap: 10px; border: 1px solid #d3ddda; padding: 10px; background: #fff; }
 .consultantCapabilityChecks article > span { color: #7c918c; font: 700 11px ui-monospace, monospace; }
@@ -189,7 +190,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .debugTechnicalGrid pre { max-height: 420px; overflow: auto; margin-top: 12px; padding: 14px; color: #304b49; background: #edf2ef; font: 10px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
 .debugEmpty { margin: 0; padding: 40px 20px; color: #71817e; font-size: 11px; text-align: center; }
 .roleWorkbench { display: grid; gap: 24px; padding: 28px max(34px, calc((100vw - 1612px) / 2)) 36px; background: #f8f9f7; }
-.roleFlow { display: grid; grid-template-columns: minmax(140px, 1fr) 28px minmax(150px, 1.1fr) 28px minmax(160px, 1.15fr) 28px minmax(160px, 1.15fr); gap: 8px; align-items: center; }
+.roleFlow { display: grid; grid-template-columns: minmax(132px, 1fr) 24px minmax(142px, 1.05fr) 24px minmax(148px, 1.08fr) 24px minmax(148px, 1.08fr) 24px minmax(148px, 1.08fr); gap: 8px; align-items: center; }
 .roleFlow > div { min-height: 145px; border: 1px solid #bdc8c5; border-top: 3px solid #477873; padding: 16px; background: #fff; }
 .roleFlow .roleUser { border-top-color: #b48b42; }
 .roleFlow .roleSupervisor { border-top-color: #799590; }
@@ -604,6 +605,29 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .portfolioDemoHeader p:not(.eyebrow) { max-width: 720px; margin: 0; color: #657572; font-size: 12px; line-height: 1.7; }
 .portfolioDemoHeader nav { display: flex; gap: 8px; flex-wrap: wrap; }
 .portfolioDemoHeader nav a { border: 1px solid #7f9994; padding: 8px 11px; color: #315d59; background: #fff; font-size: 10px; font-weight: 700; text-decoration: none; }
+.demoReviewIntro { display: grid; grid-template-columns: minmax(280px, .82fr) minmax(520px, 1.18fr); gap: 40px; max-width: 1352px; margin: 0 auto; padding: 54px 34px 42px; }
+.demoReviewClaim h2 { max-width: 650px; margin: 8px 0 14px; font: 600 clamp(28px, 3vw, 46px)/1.16 Georgia, "Songti SC", serif; }
+.demoReviewClaim > p:last-child { max-width: 650px; margin: 0; color: #5f716e; font-size: 13px; line-height: 1.85; }
+.demoReviewFacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border-top: 1px solid #9fb2ad; border-left: 1px solid #c2ceca; background: rgba(255, 255, 255, .72); }
+.demoReviewFacts > div { min-height: 116px; border-right: 1px solid #c2ceca; border-bottom: 1px solid #c2ceca; padding: 17px; }
+.demoReviewFacts dt { margin-bottom: 10px; color: #2d6861; font: 700 9px ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; }
+.demoReviewFacts dd { margin: 0; color: #3f5552; font-size: 11px; line-height: 1.7; }
+.demoEvidenceBand { border-block: 1px solid #aebfbb; padding: 42px max(34px, calc((100vw - 1352px) / 2)); background: #e5ece8; }
+.demoEvidenceBand > header { display: grid; grid-template-columns: minmax(280px, .75fr) minmax(320px, 1fr); gap: 30px; align-items: end; margin-bottom: 24px; }
+.demoEvidenceBand h2 { margin: 6px 0 0; font-size: 25px; }
+.demoEvidenceBand > header > p { max-width: 660px; margin: 0; color: #61716e; font-size: 11px; line-height: 1.75; }
+.demoEvidenceGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 2px solid #517972; border-left: 1px solid #b5c4c0; background: #fff; }
+.demoEvidenceGrid article { min-height: 156px; border-right: 1px solid #c4cfcc; border-bottom: 1px solid #c4cfcc; padding: 17px; }
+.demoEvidenceGrid article > span { display: inline-flex; border: 1px solid #98aaa5; border-radius: 999px; padding: 4px 7px; color: #496762; background: #f2f6f3; font-size: 8px; font-weight: 800; }
+.demoEvidenceGrid article[data-status="evaluating"] > span { border-color: #bda86e; color: #765e2d; background: #faf6e8; }
+.demoEvidenceGrid article[data-status="unvalidated"] > span { border-color: #c39b91; color: #844d43; background: #fbf0ed; }
+.demoEvidenceGrid strong { display: block; margin-top: 15px; color: #2b4744; font-size: 14px; }
+.demoEvidenceGrid p { margin: 9px 0 0; color: #687875; font-size: 10px; line-height: 1.7; }
+.demoDecisionBand { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 1352px; margin: 0 auto; padding: 34px; }
+.demoDecisionBand > div { min-height: 128px; border-left: 2px solid #8da7a1; padding: 2px 18px 10px; }
+.demoDecisionBand span { color: #7a8c88; font: 700 9px ui-monospace, monospace; }
+.demoDecisionBand strong { display: block; margin-top: 12px; color: #315e59; font-size: 13px; }
+.demoDecisionBand p { margin: 8px 0 0; color: #667673; font-size: 10px; line-height: 1.7; }
 .demoBand { padding: 42px max(34px, calc((100vw - 1352px) / 2)); }
 .demoBandMuted { border-block: 1px solid #c4cfcc; background: #e9efec; }
 .demoSectionTitle { display: grid; grid-template-columns: 64px minmax(0, 680px); gap: 18px; margin-bottom: 24px; }
@@ -819,11 +843,18 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .nodeInspector { position: static; }
   .loopWorkbench { grid-template-columns: 1fr 1fr; }
   .loopContract { grid-column: 1 / -1; }
+  .demoReviewIntro { grid-template-columns: 1fr; gap: 28px; }
+  .demoEvidenceGrid, .demoDecisionBand { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roleFlow { grid-template-columns: 1fr; }
+  .roleFlow > i { transform: rotate(90deg); }
 }
 
 @media (max-width: 760px) {
   .builtInDemoCallout, .portfolioDemoHeader { align-items: flex-start; flex-direction: column; }
   .portfolioDemoHeader, .demoBand { padding: 24px 16px; }
+  .demoReviewIntro, .demoEvidenceBand, .demoDecisionBand { padding-left: 16px; padding-right: 16px; }
+  .demoReviewFacts, .demoEvidenceBand > header, .demoEvidenceGrid, .demoDecisionBand { grid-template-columns: 1fr; }
+  .demoDecisionBand > div { min-height: auto; }
   .demoSectionTitle, .demoRuntimeGrid { grid-template-columns: 1fr; }
   .demoWorksheetGrid, .demoCanvasGrid { grid-template-columns: 1fr; }
   .demoMessage { max-width: 92%; }
@@ -1062,6 +1093,10 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .atmosphereDock strong { font-size: 10px; }
 .atmosphereDock small { color: #7b8986; font-size: 7px; }
 .atmosphereDock b { border: 1px solid #98ada8; border-radius: 999px; padding: 2px 5px; color: #5f7772; font-size: 7px; }
+.atmosphereDock[data-status="observing"] { border-color: rgba(87, 142, 132, .88); background: rgba(241, 249, 246, .94); }
+.atmosphereDock[data-status="observing"] small { color: #3e766d; }
+.atmosphereDock[data-status="degraded"] { border-color: rgba(177, 139, 106, .78); background: rgba(250, 246, 238, .94); }
+.atmosphereDock[data-status="degraded"] small { color: #85654f; }
 .atmosphereScrim { position: fixed; z-index: 49; inset: 0; border: 0; background: rgba(27, 42, 39, .17); backdrop-filter: blur(2px); }
 .atmosphereInspector { position: fixed; z-index: 50; top: 20px; bottom: 20px; left: 20px; display: flex; flex-direction: column; width: min(410px, calc(100vw - 40px)); overflow: hidden; border: 1px solid #9fb3ae; border-radius: 22px; color: #294743; background: rgba(250, 251, 247, .98); box-shadow: 0 28px 80px rgba(24, 45, 41, .28); }
 .atmosphereInspector > header { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid #d3ddda; padding: 19px 20px 15px; }
@@ -1141,126 +1176,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .demoAtmosphereContent dt { color: #7e8b88; font-size: 8px; }
 .demoAtmosphereContent dd { margin: 5px 0 0; color: #345752; font: 700 10px ui-monospace, monospace; }
 
-/* Relational scene v1 · character, dialogue current, ambient window, user input */
-.sceneSetupLead { border-left: 3px solid #98aaa5; padding-left: 15px; }
-.sceneSetupLead > span { color: #758681; font: 700 9px ui-monospace, monospace; letter-spacing: .12em; }
-.sceneSetupLead h4 { margin: 5px 0; color: #345752; font: 600 18px Georgia, "Songti SC", serif; }
-.sceneSetupLead p { margin: 0; color: #6d7d79; font-size: 10px; line-height: 1.65; }
-.personaSelector button { overflow: hidden; padding: 0 13px 14px; background: rgba(252, 252, 248, .84); }
-.personaSelector .personaActive { color: #365d57; background: rgba(240, 246, 242, .96); }
-.personaPortrait { display: block; width: calc(100% + 26px); height: 154px; margin: 0 -13px 12px !important; border-bottom: 1px solid rgba(164, 180, 175, .46); background-image: linear-gradient(180deg, rgba(246, 241, 230, .12), rgba(246, 241, 230, .84)), url('/characters/moodlens-persona-lineup-v1.webp'); background-repeat: no-repeat; background-size: 400% auto; background-position-y: 21%; mix-blend-mode: multiply; }
-.personaSelector button[data-persona="warm_close"] .personaPortrait { background-position-x: 0%; }
-.personaSelector button[data-persona="calm_analyst"] .personaPortrait { background-position-x: 33.333%; }
-.personaSelector button[data-persona="candid_partner"] .personaPortrait { background-position-x: 66.667%; }
-.personaSelector button[data-persona="perceptive_inquirer"] .personaPortrait { background-position-x: 100%; }
-.personaSelector .personaActive .personaPortrait { border-bottom-color: rgba(71, 122, 114, .38); }
-.sceneSelector { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
-.sceneSelector button { display: grid; gap: 7px; min-width: 0; overflow: hidden; border: 1px solid #bdc9c5; border-radius: 14px; padding: 0 11px 12px; color: #455d59; background: rgba(253, 253, 249, .82); text-align: left; transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
-.sceneSelector button:hover { transform: translateY(-2px); border-color: #7f9c95; }
-.sceneSelector button.sceneActive { border-color: #477a72; box-shadow: inset 0 -3px 0 #d1ad75, 0 9px 24px rgba(42, 77, 71, .1); }
-.sceneSelector strong { font-size: 11px; }
-.sceneSelector small { min-height: 28px; color: #71817d; font-size: 8px; line-height: 1.45; }
-.scenePreview { position: relative; display: block; width: calc(100% + 22px); height: 76px; margin: 0 -11px 2px; overflow: hidden; border-bottom: 1px solid rgba(165, 180, 176, .45); background: #efece2; isolation: isolate; }
-.scenePreview::before, .scenePreview::after, .scenePreview i { position: absolute; display: block; content: ""; }
-.sceneSelector button[data-scene="consulting_room"] .scenePreview { background: linear-gradient(150deg, #f4ecdc 0 52%, #e4d7c1 53% 100%); }
-.sceneSelector button[data-scene="consulting_room"] .scenePreview::before { inset: 8px auto 0 13%; width: 36%; border: 1px solid rgba(125, 104, 75, .28); background: linear-gradient(90deg, transparent 47%, rgba(119, 100, 73, .26) 48% 51%, transparent 52%), linear-gradient(180deg, transparent 49%, rgba(119, 100, 73, .22) 50% 52%, transparent 53%); }
-.sceneSelector button[data-scene="consulting_room"] .scenePreview::after { right: 13%; bottom: 9px; width: 28%; height: 38%; border-radius: 50% 50% 8px 8px; background: rgba(209, 150, 109, .34); filter: blur(7px); }
-.sceneSelector button[data-scene="quiet_cafe"] .scenePreview { background: linear-gradient(180deg, #d9e4df 0 53%, #8f7561 54% 61%, #665245 62%); }
-.sceneSelector button[data-scene="quiet_cafe"] .scenePreview::before { inset: 9px 14% 26px; border: 1px solid rgba(67, 81, 75, .28); background: radial-gradient(circle at 22% 35%, #f0d49c 0 5%, transparent 6%), linear-gradient(90deg, transparent 49%, rgba(75, 93, 86, .18) 50% 52%, transparent 53%); }
-.sceneSelector button[data-scene="low_tide_beach"] .scenePreview { background: linear-gradient(180deg, #dbe6e2 0 47%, #a9c3c1 48% 52%, #ddcfb1 53% 74%, #b9c9c3 75%); }
-.sceneSelector button[data-scene="low_tide_beach"] .scenePreview::before { right: 13%; top: 16px; width: 21px; height: 21px; border-radius: 50%; background: rgba(238, 202, 143, .66); filter: blur(2px); }
-.sceneSelector button[data-scene="bamboo_courtyard"] .scenePreview { background: linear-gradient(180deg, #e5eadf, #cbd8c6); }
-.sceneSelector button[data-scene="bamboo_courtyard"] .scenePreview::before { inset: 0; background: repeating-linear-gradient(88deg, transparent 0 17px, rgba(75, 113, 83, .29) 18px 22px, transparent 23px 37px); }
-.sceneSelector button[data-scene="bamboo_courtyard"] .scenePreview::after { inset: 5px; background: radial-gradient(ellipse at 25% 28%, rgba(79, 118, 84, .2) 0 7%, transparent 8%), radial-gradient(ellipse at 69% 43%, rgba(79, 118, 84, .18) 0 8%, transparent 9%); }
-
-.relationalStageViewport { width: 100%; max-width: 1440px !important; }
-.relationalStage { --scene-paper: #f2eee3; --scene-paper-deep: #dfd5c3; --scene-wood: #a28569; --scene-leaf: rgba(93, 119, 92, .2); position: relative; display: grid; grid-template-columns: minmax(250px, .82fr) minmax(420px, 1.5fr) minmax(280px, .9fr); min-height: clamp(650px, calc(100dvh - 215px), 830px); overflow: hidden; border: 1px solid rgba(153, 171, 165, .65); border-radius: 30px; color: #2f4d48; background: var(--scene-paper); box-shadow: 0 30px 90px rgba(37, 61, 56, .16); isolation: isolate; }
-.relationalStage[data-scene="quiet_cafe"] { --scene-paper: #e8e3d8; --scene-paper-deep: #c7b6a0; --scene-wood: #705948; --scene-leaf: rgba(65, 94, 83, .18); }
-.relationalStage[data-scene="low_tide_beach"] { --scene-paper: #e8ebe4; --scene-paper-deep: #c7d6d1; --scene-wood: #c3ad87; --scene-leaf: rgba(90, 124, 120, .16); }
-.relationalStage[data-scene="bamboo_courtyard"] { --scene-paper: #e7ebe1; --scene-paper-deep: #cbd6c4; --scene-wood: #8b8065; --scene-leaf: rgba(68, 105, 72, .24); }
-.relationalRoom { position: absolute; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; }
-.relationalRoom i { position: absolute; display: block; }
-.roomPaperGrain { inset: 0; background-image: radial-gradient(circle at 17% 29%, rgba(255,255,255,.6), transparent 25%), repeating-linear-gradient(8deg, rgba(88, 73, 52, .025) 0 1px, transparent 1px 7px), repeating-linear-gradient(96deg, rgba(255,255,255,.13) 0 1px, transparent 1px 9px); opacity: .8; }
-.roomWindowLight { top: 0; bottom: 22%; left: 0; width: 32%; border-right: 1px solid rgba(130, 111, 81, .14); background: linear-gradient(124deg, rgba(255, 252, 237, .92), rgba(255, 245, 220, .18) 58%, transparent 59%), repeating-linear-gradient(90deg, transparent 0 72px, rgba(120, 100, 70, .12) 73px 75px); }
-.roomFloor { right: 0; bottom: 0; left: 0; height: 23%; border-top: 1px solid rgba(126, 103, 73, .18); background: repeating-linear-gradient(94deg, rgba(118, 91, 63, .06) 0 1px, transparent 1px 68px), linear-gradient(180deg, rgba(206, 188, 157, .2), rgba(167, 139, 105, .1)); transform: perspective(500px) rotateX(4deg); transform-origin: bottom; }
-.roomPlantShadow { top: 3%; right: 1%; width: 29%; height: 64%; background: radial-gradient(ellipse at 20% 25%, var(--scene-leaf) 0 5%, transparent 6%), radial-gradient(ellipse at 46% 39%, var(--scene-leaf) 0 6%, transparent 7%), radial-gradient(ellipse at 74% 23%, var(--scene-leaf) 0 5%, transparent 6%), radial-gradient(ellipse at 61% 59%, var(--scene-leaf) 0 7%, transparent 8%), linear-gradient(102deg, transparent 45%, color-mix(in oklab, var(--scene-leaf) 70%, transparent) 46% 47%, transparent 48%); opacity: .62; filter: blur(8px); transform: rotate(-5deg); }
-.relationalStage[data-scene="quiet_cafe"] .roomWindowLight { width: 36%; background: linear-gradient(124deg, rgba(222, 231, 224, .9), rgba(236, 216, 181, .16) 58%, transparent 59%), repeating-linear-gradient(90deg, transparent 0 70px, rgba(73, 63, 53, .18) 71px 75px); }
-.relationalStage[data-scene="quiet_cafe"] .roomFloor { height: 27%; background: repeating-linear-gradient(94deg, rgba(67, 47, 34, .09) 0 2px, transparent 2px 58px), linear-gradient(180deg, rgba(117, 88, 64, .25), rgba(80, 59, 45, .18)); }
-.relationalStage[data-scene="low_tide_beach"] .roomWindowLight { right: 0; bottom: 35%; width: auto; border: 0; background: linear-gradient(180deg, rgba(219, 231, 228, .94) 0 68%, rgba(134, 174, 171, .4) 69% 73%, rgba(231, 220, 192, .58) 74%); }
-.relationalStage[data-scene="low_tide_beach"] .roomFloor { height: 36%; background: repeating-linear-gradient(176deg, transparent 0 22px, rgba(99, 139, 134, .14) 23px 25px), linear-gradient(180deg, rgba(220, 204, 169, .44), rgba(164, 190, 184, .22)); }
-.relationalStage[data-scene="bamboo_courtyard"] .roomWindowLight { right: 0; bottom: 0; width: auto; border: 0; background: repeating-linear-gradient(88deg, transparent 0 74px, rgba(71, 98, 66, .13) 75px 82px), linear-gradient(130deg, rgba(247, 244, 222, .72), transparent 58%); }
-.relationalStage[data-scene="bamboo_courtyard"] .roomPlantShadow { inset: 0; width: auto; height: auto; background: repeating-linear-gradient(89deg, transparent 0 57px, var(--scene-leaf) 58px 64px, transparent 65px 102px); opacity: .48; filter: blur(3px); transform: none; }
-
-.companionPresence { position: relative; z-index: 2; grid-column: 1; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow: hidden; border-right: 1px solid rgba(130, 109, 80, .12); padding: 18px 2px 20px 14px; }
-.companionSpriteViewport { position: relative; min-height: 0; overflow: hidden; mask-image: linear-gradient(180deg, transparent 0, #000 7%, #000 89%, transparent 99%); }
-.companionSprite { position: absolute; top: -13%; right: -3%; bottom: -12%; left: -3%; display: block; background-image: var(--companion-image); background-repeat: no-repeat; background-size: var(--companion-sprite-size); background-position: var(--companion-sprite-position); filter: saturate(.86) contrast(.97); mix-blend-mode: multiply; transform: translate3d(0, 0, 0); transition: background-position 1ms linear, transform .9s cubic-bezier(.2,.65,.2,1), filter 1.2s ease; }
-.companionLocalLight { position: absolute; z-index: -1; top: 16%; right: 2%; bottom: 17%; left: 0; border-radius: 50%; background: radial-gradient(circle, rgba(255, 246, 224, .58), transparent 66%); opacity: .3; filter: blur(18px); transition: opacity 1.2s ease, transform 1.2s ease; }
-.relationalStage[data-presence="receiving"] .companionLocalLight, .relationalStage[data-presence="gathering"] .companionLocalLight { opacity: .58; transform: scale(.94); }
-.relationalStage[data-presence="speaking"] .companionLocalLight { opacity: .72; transform: translateX(7%) scale(1.04); }
-.relationalStage[data-presence="settling"] .companionLocalLight { opacity: .34; transform: scale(1.08); }
-.companionPresenceCaption { position: relative; z-index: 2; display: grid; gap: 4px; margin: -28px 14px 0 8px; border-top: 1px solid rgba(128, 110, 82, .2); padding: 14px 4px 0; text-shadow: 0 1px rgba(255,255,255,.66); }
-.companionPresenceCaption span { color: #856f55; font: 700 8px ui-monospace, monospace; letter-spacing: .1em; }
-.companionPresenceCaption strong { color: #405d57; font: 600 14px Georgia, "Songti SC", serif; }
-.companionPresenceCaption small { color: #78847f; font-size: 7px; line-height: 1.5; }
-
-.relationalDialogue { position: relative; z-index: 3; grid-column: 2; display: flex; min-width: 0; flex-direction: column; padding: 22px 8px 25px; background: radial-gradient(ellipse at 50% 48%, rgba(255, 254, 248, .58), rgba(255, 254, 248, .2) 58%, transparent 78%); }
-.relationalStage .wechatFrame { display: flex; min-height: 0; flex: 1; flex-direction: column; margin: 0; overflow: hidden; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.relationalStage .wechatTitlebar { flex: 0 0 auto; border: 0; border-bottom: 1px solid rgba(133, 151, 145, .28); padding: 8px 12px 13px; background: transparent; }
-.relationalStage .wechatTitlebar span { font-size: 13px; }
-.relationalStage .messageList { height: clamp(525px, calc(100dvh - 330px), 700px); min-height: 0; flex: 1; gap: 15px; padding: 25px 17px 36px; background: transparent; scroll-padding-block: 26px; }
-.relationalStage .message { width: min(90%, 620px); gap: 0; transform-origin: center; transition: opacity .7s ease, transform .7s ease, filter .7s ease; }
-.relationalStage .messageList > article.message:not(:nth-last-of-type(-n + 4)) { opacity: .66; filter: saturate(.78); transform: scale(.965); }
-.relationalStage .message-user { align-self: flex-end; }
-.relationalStage .chatAvatar { display: none; }
-.relationalStage .messageBody { width: 100%; }
-.relationalStage .messageName { padding-inline: 6px; color: #7f8d88; }
-.relationalStage .messageBubble { position: relative; border: 1px solid rgba(169, 180, 175, .58); border-left: 2px solid rgba(193, 132, 111, .72); border-radius: 5px 13px 9px 4px; padding: 12px 15px; color: #3c514d; background: rgba(255, 254, 249, .9); box-shadow: 0 9px 22px rgba(55, 69, 63, .055); backdrop-filter: blur(6px); }
-.relationalStage .message-user .messageBubble { border: 1px solid rgba(169, 183, 178, .58); border-right: 2px solid rgba(92, 139, 130, .68); border-radius: 13px 5px 4px 9px; color: #3c514d; background: rgba(251, 251, 245, .9); }
-.relationalStage .message-safety .messageBubble { border: 1px solid #cbb4a8; border-left: 3px solid #9b625b; background: rgba(255, 251, 246, .96); }
-.relationalStage .message-canvas { width: 100%; }
-.relationalStage .responsePresence { margin: 4px 0 0; border: 0; border-left: 2px solid rgba(191, 132, 111, .56); border-radius: 0; padding: 9px 12px; background: linear-gradient(90deg, rgba(255, 248, 233, .64), transparent); box-shadow: none; backdrop-filter: none; }
-.relationalStage .presenceGlyph { width: 28px; height: 28px; background: rgba(219, 181, 140, .16); }
-.relationalStage .toolTrail, .relationalStage .closureOffer, .relationalStage .safetySupervisorActions { position: relative; z-index: 5; margin: 10px 12px 0; }
-
-.relationalUserSide { position: relative; z-index: 2; grid-column: 3; display: flex; min-width: 0; align-items: flex-end; overflow: hidden; border-left: 1px solid rgba(132, 112, 82, .14); padding: 24px 22px 32px 12px; }
-.relationalAmbientWindow { position: absolute; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; }
-.relationalAmbientWindow i { position: absolute; display: block; }
-.ambientWindowWash { inset: 0; background: linear-gradient(180deg, color-mix(in oklab, var(--atmosphere-primary) calc(7% + var(--atmosphere-density) * 13%), transparent), transparent 68%), radial-gradient(circle at 62% 74%, rgba(255, 224, 174, calc(.12 + var(--atmosphere-luminance) * .2)), transparent 36%); opacity: calc(.58 + var(--atmosphere-density) * .28); transition: background 3.4s ease, opacity 3.4s ease; }
-.ambientWindowPanel { top: 0; bottom: 0; width: 34%; border-left: 1px solid rgba(139, 116, 79, .18); background: linear-gradient(90deg, rgba(255,255,255,.14), transparent 70%); }
-.ambientWindowPanelOne { left: 0; }
-.ambientWindowPanelTwo { left: 33%; }
-.ambientWindowPanelThree { right: 0; border-right: 1px solid rgba(139, 116, 79, .14); }
-.ambientWindowLeaves { inset: 4% -8% 22% 0; background: radial-gradient(ellipse at 23% 22%, color-mix(in oklab, var(--atmosphere-secondary) 18%, transparent) 0 5%, transparent 6%), radial-gradient(ellipse at 54% 37%, color-mix(in oklab, var(--atmosphere-primary) 16%, transparent) 0 7%, transparent 8%), radial-gradient(ellipse at 77% 23%, color-mix(in oklab, var(--atmosphere-secondary) 17%, transparent) 0 6%, transparent 7%), radial-gradient(ellipse at 66% 62%, color-mix(in oklab, var(--atmosphere-primary) 15%, transparent) 0 8%, transparent 9%), linear-gradient(105deg, transparent 47%, rgba(86, 112, 92, .09) 48% 49%, transparent 50%); opacity: calc(.22 + var(--atmosphere-density) * .42); filter: blur(calc(7px - var(--atmosphere-focus) * 3px)); transform: translate3d(0,0,0) scale(calc(.96 + var(--atmosphere-depth) * .08)); transition: opacity 3.6s ease, filter 3.6s ease, transform 3.6s ease; animation: ambientLeafDrift calc(34s - var(--atmosphere-motion) * 12s) ease-in-out infinite alternate; }
-.ambientWindowPresence { right: -8%; bottom: -6%; width: 70%; height: 30%; border-radius: 50%; background: rgba(91, 77, 61, .07); opacity: .36; filter: blur(25px); transform: rotate(-8deg); }
-.relationalStage[data-phase="received"] .ambientWindowWash, .relationalStage[data-phase="contextualizing"] .ambientWindowWash, .relationalStage[data-phase="forming_response"] .ambientWindowWash, .relationalStage[data-phase="reply_ready"] .ambientWindowWash, .relationalStage[data-phase="revealing"] .ambientWindowWash { background: radial-gradient(circle at 42% 75%, rgba(255, 244, 218, .44), transparent 42%), linear-gradient(180deg, color-mix(in oklab, var(--atmosphere-primary) 8%, transparent), transparent 70%); }
-.relationalStage[data-safety="active"] .ambientWindowLeaves { opacity: .12; animation: none; }
-.relationalStage[data-safety="active"] .ambientWindowWash { opacity: .52; }
-@keyframes ambientLeafDrift { from { transform: translate3d(-1.5%, -.5%, 0) scale(calc(.96 + var(--atmosphere-depth) * .08)); } to { transform: translate3d(1.2%, 1%, 0) scale(calc(.98 + var(--atmosphere-depth) * .08)); } }
-.relationalUserContent { position: relative; z-index: 3; width: 100%; }
-.relationalStage .relationalUserContent .composer { margin: 0; overflow: visible; border: 1px solid rgba(150, 166, 159, .7); border-radius: 18px 18px 7px 16px; background: rgba(255, 253, 247, .88); box-shadow: 0 18px 45px rgba(55, 64, 57, .13), 0 3px 0 rgba(255,255,255,.56) inset; backdrop-filter: blur(9px); transform: translateY(0); transition: box-shadow .5s ease, transform .5s ease, background .5s ease; }
-.relationalStage .relationalUserContent .composer::after { position: absolute; right: 12px; bottom: -9px; left: 12px; height: 14px; border-radius: 0 0 50% 50%; background: rgba(216, 205, 184, .42); content: ""; filter: blur(1px); clip-path: polygon(0 0, 100% 0, 96% 65%, 72% 48%, 48% 86%, 24% 54%, 4% 72%); }
-.relationalStage .composer:focus-within { background: rgba(255, 254, 249, .96); box-shadow: 0 20px 48px rgba(49, 76, 68, .17), 0 0 0 2px rgba(82, 128, 119, .12); transform: translateY(-3px); }
-.relationalStage .composer textarea { min-height: 156px; padding: 17px 16px 10px; font: 14px/1.72 Georgia, "Songti SC", serif; }
-.relationalStage .composer textarea[readonly] { color: #61706d; background: linear-gradient(180deg, rgba(244, 242, 234, .72), rgba(240, 242, 236, .52)); }
-.relationalStage .composerFooter { grid-template-columns: 1fr auto; gap: 8px; padding: 8px 9px 10px 11px; }
-.relationalStage .composerFooter > span { display: none; }
-.relationalStage .conversationControls { display: flex; flex-wrap: wrap; gap: 5px; }
-.relationalStage .conversationControls button { padding: 7px 8px; font-size: 8px; }
-.relationalStage .composerFooter .sendButton { min-width: 52px; width: 42px; height: 42px; overflow: hidden; border: 0; border-radius: 50%; padding: 0; color: transparent; background: #557f77; box-shadow: 0 6px 16px rgba(54, 91, 83, .22); }
-.relationalStage .composerFooter .sendButton::before { display: block; color: #fff; content: "↗"; font: 600 21px Georgia, serif; }
-.relationalStage .composerFooter .sendButton:disabled { color: transparent; background: #b9c3bf; }
-.relationalStage .sessionCompleteCard, .relationalStage .atmosphereEcho { margin: 0; background: rgba(252, 252, 247, .9); backdrop-filter: blur(8px); }
-.relationalStage[data-motion="off"] .companionSprite, .relationalStage[data-motion="off"] .companionLocalLight, .relationalStage[data-motion="off"] .ambientWindowLeaves, .relationalStage[data-motion="off"] .ambientWindowWash { animation: none !important; transition-duration: 1ms !important; }
-
 @media (max-width: 980px) {
-  .sceneSelector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .relationalStage { grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(620px, auto) auto; min-height: 930px; }
-  .companionPresence { grid-column: 1; grid-row: 1; }
-  .relationalDialogue { grid-column: 2; grid-row: 1; }
-  .relationalUserSide { grid-column: 1 / -1; grid-row: 2; min-height: 270px; border-top: 1px solid rgba(132, 112, 82, .14); border-left: 0; padding: 28px; }
-  .relationalAmbientWindow { background: linear-gradient(90deg, transparent, rgba(255,255,255,.2)); }
-  .relationalUserContent { width: min(440px, 100%); margin-left: auto; }
-  .relationalStage .messageList { height: 560px; }
   .conversationStarted .topBar { align-items: flex-start; flex-direction: column; }
   .conversationStarted .topStatus { width: 100%; justify-content: flex-start; }
   .conversationStarted .conversationPanel { min-height: auto; }
@@ -1282,9 +1198,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .conversationThreshold .conversationPanel { padding: 0; }
   .consultantStyleSetup { margin: 16px auto; border-radius: 18px; padding: 20px 16px; }
   .personaSelector { grid-template-columns: 1fr 1fr; }
-  .personaPortrait { height: 126px; }
-  .sceneSelector { grid-template-columns: 1fr 1fr; }
-  .scenePreview { height: 64px; }
   .styleControlGrid { grid-template-columns: 1fr 1fr; }
   .conversationStarted .workspace { margin-top: 10px; }
   .conversationStarted .conversationPanel { min-height: calc(100dvh - 126px); border-radius: 20px; padding: 12px; }
@@ -1296,19 +1209,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .experienceMode .sessionProgress { display: none; }
   .experienceMode .wechatFrame { border-radius: 15px; }
   .experienceMode .messageList { height: max(440px, calc(100dvh - 370px)); padding: 20px 12px 28px; }
-  .relationalStageViewport { max-width: 100% !important; }
-  .relationalStage { display: grid; grid-template-columns: 1fr; grid-template-rows: 218px auto auto; min-height: 0; border-radius: 20px; }
-  .companionPresence { grid-column: 1; grid-row: 1; grid-template-columns: minmax(150px, 42%) 1fr; grid-template-rows: 1fr; border-right: 0; border-bottom: 1px solid rgba(130, 109, 80, .14); padding: 7px 14px 0; }
-  .companionSpriteViewport { grid-column: 1; height: 218px; }
-  .companionSprite { top: -19%; right: -15%; bottom: -35%; left: -15%; }
-  .companionLocalLight { top: 4%; right: 52%; bottom: 4%; left: -5%; }
-  .companionPresenceCaption { grid-column: 2; align-self: center; margin: 0; padding: 12px 0 12px 16px; }
-  .relationalDialogue { grid-column: 1; grid-row: 2; padding: 10px 7px 16px; }
-  .relationalStage .messageList { height: max(470px, calc(100dvh - 330px)); padding: 20px 10px 28px; }
-  .relationalStage .message { width: 94%; }
-  .relationalUserSide { grid-column: 1; grid-row: 3; min-height: 250px; padding: 26px 14px 31px; }
-  .relationalUserContent { width: 100%; }
-  .relationalStage .composer textarea { min-height: 118px; }
   .responsePresence { margin-inline: 2px; }
   .composerFooter { grid-template-columns: 1fr auto; }
   .atmosphereDock { left: 12px; bottom: 12px; min-width: 0; grid-template-columns: 32px; border-radius: 50%; padding: 7px; }
@@ -1325,6 +1225,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ambientLayer, .presenceGlyph i, .responsePresence, .atmosphereDockSwatch, .companionSprite, .companionLocalLight, .ambientWindowLeaves, .ambientWindowWash { animation: none !important; transition-duration: 1ms !important; }
+  .ambientLayer, .presenceGlyph i, .responsePresence, .atmosphereDockSwatch { animation: none !important; transition-duration: 1ms !important; }
   .messageList { scroll-behavior: auto; }
 }

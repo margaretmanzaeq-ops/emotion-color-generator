@@ -1,0 +1,563 @@
+{
+  "release": "moodlens-ai-recruiter-demo-2026-08-22",
+  "generatedAt": "2026-08-22T08:59:00.537Z",
+  "evidenceDataVersion": "moodlens-recruiter-eval-2026-08-22.v1",
+  "files": [
+    {
+      "path": ".env.example",
+      "bytes": 1495
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 791
+    },
+    {
+      "path": ".openai/hosting.json",
+      "bytes": 91
+    },
+    {
+      "path": "app/api/atmosphere-gateway/route.ts",
+      "bytes": 12162
+    },
+    {
+      "path": "app/api/atmosphere-observation/route.ts",
+      "bytes": 9931
+    },
+    {
+      "path": "app/api/chat/route.ts",
+      "bytes": 240146
+    },
+    {
+      "path": "app/api/model-gateway/route.ts",
+      "bytes": 27576
+    },
+    {
+      "path": "app/api/supervision/route.ts",
+      "bytes": 31053
+    },
+    {
+      "path": "app/api/worksheet/route.ts",
+      "bytes": 14134
+    },
+    {
+      "path": "app/architecture/page.tsx",
+      "bytes": 12890
+    },
+    {
+      "path": "app/architecture/workbench.tsx",
+      "bytes": 45194
+    },
+    {
+      "path": "app/chatgpt-auth.ts",
+      "bytes": 2490
+    },
+    {
+      "path": "app/color-codebook.json",
+      "bytes": 25100
+    },
+    {
+      "path": "app/components/environment/conversation-environment.tsx",
+      "bytes": 13400
+    },
+    {
+      "path": "app/debug/debug-workbench.tsx",
+      "bytes": 14615
+    },
+    {
+      "path": "app/debug/page.tsx",
+      "bytes": 335
+    },
+    {
+      "path": "app/demo/atmosphere-demo-replay.tsx",
+      "bytes": 1889
+    },
+    {
+      "path": "app/demo/page.tsx",
+      "bytes": 7705
+    },
+    {
+      "path": "app/dialogue-knowledge.json",
+      "bytes": 5035
+    },
+    {
+      "path": "app/emotion-ontology.json",
+      "bytes": 106308
+    },
+    {
+      "path": "app/evaluation-summary.json",
+      "bytes": 1362
+    },
+    {
+      "path": "app/evidence/page.tsx",
+      "bytes": 7469
+    },
+    {
+      "path": "app/globals.css",
+      "bytes": 113151
+    },
+    {
+      "path": "app/layout.tsx",
+      "bytes": 1243
+    },
+    {
+      "path": "app/page.tsx",
+      "bytes": 133051
+    },
+    {
+      "path": "app/prd/page.tsx",
+      "bytes": 339
+    },
+    {
+      "path": "app/prd/prd-template.ts",
+      "bytes": 37001
+    },
+    {
+      "path": "app/prd/prd-workbench.module.css",
+      "bytes": 9295
+    },
+    {
+      "path": "app/prd/prd-workbench.tsx",
+      "bytes": 18643
+    },
+    {
+      "path": "app/settings/api/page.tsx",
+      "bytes": 17596
+    },
+    {
+      "path": "build/sites-vite-plugin.ts",
+      "bytes": 1299
+    },
+    {
+      "path": "docs/recruiter/architecture-ablation.md",
+      "bytes": 1152
+    },
+    {
+      "path": "docs/recruiter/model-evaluation.md",
+      "bytes": 1686
+    },
+    {
+      "path": "docs/recruiter/project-evidence.md",
+      "bytes": 2981
+    },
+    {
+      "path": "docs/recruiter/README.md",
+      "bytes": 638
+    },
+    {
+      "path": "docs/recruiter/user-test-protocol.md",
+      "bytes": 4450
+    },
+    {
+      "path": "docs/recruiter/user-test-summary.md",
+      "bytes": 922
+    },
+    {
+      "path": "eslint.config.mjs",
+      "bytes": 483
+    },
+    {
+      "path": "evaluation/model-cases.json",
+      "bytes": 7645
+    },
+    {
+      "path": "evaluation/results/architecture-ablation-latest.json",
+      "bytes": 129008
+    },
+    {
+      "path": "evaluation/results/model-eval-latest.json",
+      "bytes": 387002
+    },
+    {
+      "path": "knowledge/dialogue/core/dialogue-core.json",
+      "bytes": 4664
+    },
+    {
+      "path": "knowledge/dialogue/schemas/cases.schema.json",
+      "bytes": 3186
+    },
+    {
+      "path": "knowledge/dialogue/schemas/source-cards.schema.json",
+      "bytes": 2529
+    },
+    {
+      "path": "knowledge/dialogue/schemas/source-metadata.schema.json",
+      "bytes": 1883
+    },
+    {
+      "path": "knowledge/ontology/generated/emotion_layers_color_codebook_v0.1.md",
+      "bytes": 13399
+    },
+    {
+      "path": "knowledge/ontology/manuals/emotion_layers_codebook_v0.1.md",
+      "bytes": 27027
+    },
+    {
+      "path": "knowledge/ontology/manuals/emotion_layers_color_system_v0.1.md",
+      "bytes": 10111
+    },
+    {
+      "path": "knowledge/ontology/manuals/emotion_layers_composition_rules_v0.1.md",
+      "bytes": 12315
+    },
+    {
+      "path": "knowledge/ontology/manuals/emotion_layers_model_v0.1.md",
+      "bytes": 10554
+    },
+    {
+      "path": "knowledge/ontology/manuals/emotion_layers_visualization_operation_spec_v0.1.md",
+      "bytes": 6241
+    },
+    {
+      "path": "knowledge/ontology/README.md",
+      "bytes": 1774
+    },
+    {
+      "path": "knowledge/ontology/sources/downloaded_papers.md",
+      "bytes": 3090
+    },
+    {
+      "path": "knowledge/ontology/sources/reading_notes_zh.md",
+      "bytes": 11205
+    },
+    {
+      "path": "knowledge/ontology/sources/reading_notes.md",
+      "bytes": 12941
+    },
+    {
+      "path": "knowledge/ontology/sources/unavailable_for_manual_download.md",
+      "bytes": 4057
+    },
+    {
+      "path": "lib/agent-charter.ts",
+      "bytes": 2166
+    },
+    {
+      "path": "lib/atmosphere-model-gateway.ts",
+      "bytes": 2839
+    },
+    {
+      "path": "lib/atmosphere-observer-core.ts",
+      "bytes": 37984
+    },
+    {
+      "path": "lib/atmosphere-observer.ts",
+      "bytes": 5156
+    },
+    {
+      "path": "lib/atmosphere-ui.ts",
+      "bytes": 20291
+    },
+    {
+      "path": "lib/canvas-inquiry.ts",
+      "bytes": 4297
+    },
+    {
+      "path": "lib/consultant-boundary.ts",
+      "bytes": 5835
+    },
+    {
+      "path": "lib/consultant-language-policy.ts",
+      "bytes": 9852
+    },
+    {
+      "path": "lib/consultant-skill.ts",
+      "bytes": 8090
+    },
+    {
+      "path": "lib/consultant-style.ts",
+      "bytes": 16364
+    },
+    {
+      "path": "lib/consultant-work-balance.ts",
+      "bytes": 4770
+    },
+    {
+      "path": "lib/conversation-agenda.ts",
+      "bytes": 12749
+    },
+    {
+      "path": "lib/conversation-context.ts",
+      "bytes": 11876
+    },
+    {
+      "path": "lib/conversation-runtime.ts",
+      "bytes": 18375
+    },
+    {
+      "path": "lib/debug-log-client.ts",
+      "bytes": 7658
+    },
+    {
+      "path": "lib/debug-log-retention.ts",
+      "bytes": 628
+    },
+    {
+      "path": "lib/debug-log.ts",
+      "bytes": 2988
+    },
+    {
+      "path": "lib/demo-case.ts",
+      "bytes": 5918
+    },
+    {
+      "path": "lib/dialogue-policy.ts",
+      "bytes": 47849
+    },
+    {
+      "path": "lib/emotion-canvas.ts",
+      "bytes": 33134
+    },
+    {
+      "path": "lib/emotion-theory.ts",
+      "bytes": 4740
+    },
+    {
+      "path": "lib/evaluation-contract.ts",
+      "bytes": 1969
+    },
+    {
+      "path": "lib/investigation-worksheet.ts",
+      "bytes": 13257
+    },
+    {
+      "path": "lib/local-atmosphere-gateway-store.ts",
+      "bytes": 7703
+    },
+    {
+      "path": "lib/local-model-gateway-store.ts",
+      "bytes": 9412
+    },
+    {
+      "path": "lib/material-routing.ts",
+      "bytes": 4174
+    },
+    {
+      "path": "lib/model-gateway.ts",
+      "bytes": 4928
+    },
+    {
+      "path": "lib/relationship-process.ts",
+      "bytes": 3660
+    },
+    {
+      "path": "lib/request-origin.ts",
+      "bytes": 377
+    },
+    {
+      "path": "lib/safety-state.ts",
+      "bytes": 10486
+    },
+    {
+      "path": "lib/supervision-checkpoint-policy.ts",
+      "bytes": 1230
+    },
+    {
+      "path": "lib/supervision-checkpoint-store.ts",
+      "bytes": 3040
+    },
+    {
+      "path": "lib/supervision-turns.ts",
+      "bytes": 2167
+    },
+    {
+      "path": "lib/supervision.ts",
+      "bytes": 18863
+    },
+    {
+      "path": "lib/supervisor-decision.ts",
+      "bytes": 4062
+    },
+    {
+      "path": "next.config.ts",
+      "bytes": 140
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 376349
+    },
+    {
+      "path": "package.json",
+      "bytes": 3509
+    },
+    {
+      "path": "postcss.config.mjs",
+      "bytes": 101
+    },
+    {
+      "path": "public/favicon.svg",
+      "bytes": 718
+    },
+    {
+      "path": "public/file.svg",
+      "bytes": 391
+    },
+    {
+      "path": "public/globe.svg",
+      "bytes": 1035
+    },
+    {
+      "path": "public/og.png",
+      "bytes": 2375705
+    },
+    {
+      "path": "public/templates/moodlens-ai-agent-prd-v1.json",
+      "bytes": 70353
+    },
+    {
+      "path": "public/window.svg",
+      "bytes": 385
+    },
+    {
+      "path": "README.md",
+      "bytes": 4949
+    },
+    {
+      "path": "scripts/apply-dialogue-review.mjs",
+      "bytes": 5875
+    },
+    {
+      "path": "scripts/compile-dialogue-knowledge.mjs",
+      "bytes": 5693
+    },
+    {
+      "path": "scripts/generate-dialogue-review-board.mjs",
+      "bytes": 4999
+    },
+    {
+      "path": "scripts/generate-emotion-color-codebook.mjs",
+      "bytes": 10315
+    },
+    {
+      "path": "scripts/generate-emotion-ontology.mjs",
+      "bytes": 7538
+    },
+    {
+      "path": "scripts/generate-moodlens-prd.mjs",
+      "bytes": 71763
+    },
+    {
+      "path": "scripts/import-mineru-source.mjs",
+      "bytes": 8854
+    },
+    {
+      "path": "scripts/package-demo.mjs",
+      "bytes": 6971
+    },
+    {
+      "path": "scripts/run-architecture-ablation.mjs",
+      "bytes": 11684
+    },
+    {
+      "path": "scripts/run-local-app.mjs",
+      "bytes": 4452
+    },
+    {
+      "path": "scripts/run-model-evaluation.mjs",
+      "bytes": 15145
+    },
+    {
+      "path": "scripts/validate-dialogue-knowledge.mjs",
+      "bytes": 10090
+    },
+    {
+      "path": "scripts/verify-demo.mjs",
+      "bytes": 3524
+    },
+    {
+      "path": "tests/agent-boundaries.test.mjs",
+      "bytes": 2051
+    },
+    {
+      "path": "tests/atmosphere-observer.test.mjs",
+      "bytes": 9637
+    },
+    {
+      "path": "tests/atmosphere-ui.test.ts",
+      "bytes": 6639
+    },
+    {
+      "path": "tests/canvas-inquiry.test.mjs",
+      "bytes": 2575
+    },
+    {
+      "path": "tests/canvas-records.test.mjs",
+      "bytes": 2707
+    },
+    {
+      "path": "tests/consultant-boundary.test.mjs",
+      "bytes": 1237
+    },
+    {
+      "path": "tests/consultant-prompt-hygiene.test.mjs",
+      "bytes": 4657
+    },
+    {
+      "path": "tests/consultant-style-controller.test.mjs",
+      "bytes": 12404
+    },
+    {
+      "path": "tests/consultant-work-balance.test.mjs",
+      "bytes": 2333
+    },
+    {
+      "path": "tests/debug-log-retention.test.mjs",
+      "bytes": 868
+    },
+    {
+      "path": "tests/dialogue-compiler.test.mjs",
+      "bytes": 1343
+    },
+    {
+      "path": "tests/investigation-worksheet.test.mjs",
+      "bytes": 3333
+    },
+    {
+      "path": "tests/ontology-pipeline.test.mjs",
+      "bytes": 2984
+    },
+    {
+      "path": "tests/prd-workbench.test.mjs",
+      "bytes": 1980
+    },
+    {
+      "path": "tests/rendered-html.test.mjs",
+      "bytes": 224066
+    },
+    {
+      "path": "tests/safety-supervisor.test.mjs",
+      "bytes": 1951
+    },
+    {
+      "path": "tests/supervision-checkpoint-policy.test.mjs",
+      "bytes": 1143
+    },
+    {
+      "path": "tests/supervision-turns.test.mjs",
+      "bytes": 1279
+    },
+    {
+      "path": "tests/supervisor-decision.test.mjs",
+      "bytes": 1623
+    },
+    {
+      "path": "tsconfig.atmosphere.json",
+      "bytes": 457
+    },
+    {
+      "path": "tsconfig.json",
+      "bytes": 778
+    },
+    {
+      "path": "vite.config.ts",
+      "bytes": 1457
+    },
+    {
+      "path": "worker-configuration.d.ts",
+      "bytes": 502
+    },
+    {
+      "path": "worker/index.ts",
+      "bytes": 1759
+    }
+  ]
+}

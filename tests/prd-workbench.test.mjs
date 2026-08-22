@@ -8,7 +8,7 @@ const page = await readFile(new URL("../app/prd/page.tsx", import.meta.url), "ut
 const completedPrd = JSON.parse(await readFile(new URL("../public/templates/moodlens-ai-agent-prd-v1.json", import.meta.url), "utf8"));
 
 test("ships a dedicated AI Agent PRD route and complete expert review structure", () => {
-  assert.match(page, /AI Agent PRD/);
+  assert.match(page, /当前产品 PRD/);
   for (const section of [
     "Agent 产品合同",
     "能力地图与工具合同",
@@ -33,6 +33,8 @@ test("keeps drafts local and supports portable PRD export and import", () => {
   assert.match(template, /functionalRequirements/);
   assert.match(workbench, /completedSections/);
   assert.match(workbench, /loadMoodlensDraft/);
+  assert.match(workbench, /当前完整 PRD 快照 · 默认只读/);
+  assert.match(workbench, /进入编辑模式/);
   assert.equal(completedPrd.schemaVersion, 2);
   assert.equal(Object.keys(completedPrd.values).length, 102);
   assert.equal(Object.keys(completedPrd.rows).length, 11);

@@ -89,6 +89,11 @@ export type AtmosphereObservationResponse = {
 const neutralPrimary = "#9EB6AF";
 const neutralSecondary = "#D6C7AE";
 const validGestures = new Set(["still", "hover", "gather", "drift", "release"]);
+const ATMOSPHERE_EVENT_HISTORY_LIMIT = 80;
+const ATMOSPHERE_ACTIVE_SIGNAL_LIMIT = 120;
+const ATMOSPHERE_PACKET_HISTORY_LIMIT = 24;
+const ATMOSPHERE_RECENCY_FLOOR = 0.08;
+const ATMOSPHERE_RECENCY_DECAY = 0.78;
 
 function clamp(value: number, minimum = 0, maximum = 1) {
   return Math.max(minimum, Math.min(maximum, Number.isFinite(value) ? value : minimum));
@@ -174,10 +179,10 @@ export function sanitizeConversationAtmosphereState(value: unknown): Conversatio
   const raw = value && typeof value === "object"
     ? value as Partial<ConversationAtmosphereState>
     : {};
-  const events = Array.isArray(raw.events) ? raw.events.filter(isAtmosphereEvent).slice(-40) : [];
+  const events = Array.isArray(raw.events) ? raw.events.filter(isAtmosphereEvent).slice(-ATMOSPHERE_EVENT_HISTORY_LIMIT) : [];
   const knownSignalIds = new Set(events.flatMap((event) => event.signals.map((signal) => signal.id)));
   const activeSignalIds = Array.isArray(raw.activeSignalIds)
-    ? raw.activeSignalIds.filter((id): id is string => typeof id === "string" && knownSignalIds.has(id)).slice(-6)
+    ? raw.activeSignalIds.filter((id): id is string => typeof id === "string" && knownSignalIds.has(id)).slice(-ATMOSPHERE_ACTIVE_SIGNAL_LIMIT)
     : [];
   const dismissedSignalIds = Array.isArray(raw.dismissedSignalIds)
     ? [...new Set(raw.dismissedSignalIds.filter((id): id is string => typeof id === "string"))].slice(-80)
@@ -273,25 +278,46 @@ function targetFromSemanticField(
   };
 }
 
-function activeSignalMap(events: AtmosphereEvent[]) {
-  return new Map(events.flatMap((event) => event.signals.map((signal) => [signal.id, signal] as const)));
+function atmosphereRecencyWeight(signalTurnNumber: number, latestTurnNumber: number) {
+  const age = Math.max(0, latestTurnNumber - signalTurnNumber);
+  return Math.max(ATMOSPHERE_RECENCY_FLOOR, ATMOSPHERE_RECENCY_DECAY ** age);
 }
 
-function colorsForSignalIds(events: AtmosphereEvent[], signalIds: string[]) {
-  const byId = activeSignalMap(events);
+function weightedActiveSignals(events: AtmosphereEvent[], signalIds: string[], latestTurnNumber: number) {
+  const byId = new Map(events.flatMap((event) => event.signals.map((signal) => [
+    signal.id,
+    { signal, turnNumber: event.turnNumber },
+  ] as const)));
   return signalIds.flatMap((id) => {
-    const signal = byId.get(id);
+    const found = byId.get(id);
+    const signal = found?.signal;
     const localEntry = signal ? entryByCode.get(signal.code) : null;
     if (!signal || !localEntry) return [];
     const tentativeCap = signal.epistemicStatus === "tentative"
       ? Math.min(signal.normalizedWeight, 0.16)
       : signal.normalizedWeight;
     return [{
-      code: signal.code,
+      signal,
+      turnNumber: found.turnNumber,
+      code: localEntry.code,
       hex: localEntry.hex,
-      score: clamp(tentativeCap) * signalLayerWeight(signal.layer),
+      score: clamp(tentativeCap) * signalLayerWeight(signal.layer) *
+        atmosphereRecencyWeight(found.turnNumber, latestTurnNumber),
     }];
-  }).sort((left, right) => right.score - left.score);
+  });
+}
+
+function colorsForSignalIds(events: AtmosphereEvent[], signalIds: string[], latestTurnNumber: number) {
+  const accumulated = new Map<string, { code: string; hex: string; score: number }>();
+  for (const item of weightedActiveSignals(events, signalIds, latestTurnNumber)) {
+    const previous = accumulated.get(item.code);
+    accumulated.set(item.code, {
+      code: item.code,
+      hex: item.hex,
+      score: clamp((previous?.score ?? 0) + item.score),
+    });
+  }
+  return [...accumulated.values()].sort((left, right) => right.score - left.score);
 }
 
 function snapshotAfterSignalRemoval(
@@ -324,7 +350,7 @@ export function applyAtmosphereEvent(
   const state = sanitizeConversationAtmosphereState(current);
   if (state.events.some((item) => item.eventId === event.eventId)) return state;
   if (event.turnNumber < state.sourceThroughTurnNumber) return state;
-  const events = [...state.events, event].slice(-40);
+  const events = [...state.events, event].slice(-ATMOSPHERE_EVENT_HISTORY_LIMIT);
   const dismissed = new Set(state.dismissedSignalIds);
   const withdrawn = new Set(event.withdrawSignalIds);
   const validNewIds = event.signals.flatMap((signal) => {
@@ -332,9 +358,10 @@ export function applyAtmosphereEvent(
     return localEntry && !dismissed.has(signal.id) ? [signal.id] : [];
   });
   const retained = state.activeSignalIds.filter((id) => !withdrawn.has(id) && !dismissed.has(id));
-  const activeSignalIds = event.decision === "change" && event.changeRelation === "shift" && validNewIds.length
-    ? validNewIds.slice(-6)
-    : [...new Set([...retained, ...validNewIds])].slice(-6);
+  // A shift changes emphasis; it does not erase earlier grounded atmosphere.
+  // Earlier signals remain accumulated and their visual share decays by turn.
+  const activeSignalIds = [...new Set([...retained, ...validNewIds])]
+    .slice(-ATMOSPHERE_ACTIVE_SIGNAL_LIMIT);
   if (event.decision === "hold" || event.decision === "abstain") {
     return {
       ...state,
@@ -343,7 +370,7 @@ export function applyAtmosphereEvent(
       updatedAt: event.createdAt,
     };
   }
-  const colors = colorsForSignalIds(events, activeSignalIds);
+  const colors = colorsForSignalIds(events, activeSignalIds, event.turnNumber);
   const snapshot = event.decision === "settle" && !colors.length
     ? {
         ...state.snapshot,
@@ -372,7 +399,10 @@ export function dismissAtmosphereSignal(
   const activeSignalIds = state.activeSignalIds.filter((id) => id !== signalId);
   return {
     ...state,
-    snapshot: snapshotAfterSignalRemoval(state.snapshot, colorsForSignalIds(state.events, activeSignalIds)),
+    snapshot: snapshotAfterSignalRemoval(
+      state.snapshot,
+      colorsForSignalIds(state.events, activeSignalIds, state.sourceThroughTurnNumber),
+    ),
     activeSignalIds,
     dismissedSignalIds: [...new Set([...state.dismissedSignalIds, signalId])].slice(-80),
     echoFeedback: "rejected",
@@ -387,13 +417,14 @@ export function setAtmosphereEchoFeedback(
   return { ...current, echoFeedback: feedback, updatedAt: new Date().toISOString() };
 }
 
-function historyEvent(event: AtmosphereEvent): AtmosphereHistoryEvent {
+function historyEvent(event: AtmosphereEvent, latestTurnNumber: number): AtmosphereHistoryEvent {
   return {
     eventId: event.eventId,
     turnId: event.turnId,
     turnNumber: event.turnNumber,
     decision: event.decision,
     changeRelation: event.changeRelation,
+    relativeWeight: atmosphereRecencyWeight(event.turnNumber, latestTurnNumber),
     signals: event.signals.map((signal) => ({
       id: signal.id,
       code: signal.code,
@@ -415,7 +446,9 @@ export function buildAtmosphereObservationPacket(input: BuildAtmospherePacketInp
     conversationWindow: input.conversationWindow.slice(-24),
     evidenceSnapshot: input.worksheet,
     canvasSnapshot: input.canvas,
-    recentAtmosphereEvents: input.recentEvents.slice(-12).map(historyEvent),
+    recentAtmosphereEvents: input.recentEvents
+      .slice(-ATMOSPHERE_PACKET_HISTORY_LIMIT)
+      .map((event) => historyEvent(event, input.turnNumber)),
     closureSnapshot: input.mode === "closure" ? input.closureSnapshot : undefined,
   };
 }
@@ -459,12 +492,27 @@ export async function requestAtmosphereObservation(
 }
 
 export function activeAtmosphereSignals(state: ConversationAtmosphereState) {
-  const byId = activeSignalMap(state.events);
-  return state.activeSignalIds.flatMap((id) => {
-    const signal = byId.get(id);
-    const entry = signal ? entryByCode.get(signal.code) : null;
-    return signal && entry ? [{ ...signal, hex: entry.hex }] : [];
-  });
+  const sanitized = sanitizeConversationAtmosphereState(state);
+  const weighted = weightedActiveSignals(
+    sanitized.events,
+    sanitized.activeSignalIds,
+    sanitized.sourceThroughTurnNumber,
+  );
+  const latestByCode = new Map<string, (typeof weighted)[number]>();
+  const accumulatedByCode = new Map<string, number>();
+  for (const item of weighted) {
+    accumulatedByCode.set(item.code, clamp((accumulatedByCode.get(item.code) ?? 0) + item.score));
+    const previous = latestByCode.get(item.code);
+    if (!previous || item.turnNumber >= previous.turnNumber) latestByCode.set(item.code, item);
+  }
+  return [...latestByCode.values()]
+    .map((item) => ({
+      ...item.signal,
+      hex: item.hex,
+      normalizedWeight: accumulatedByCode.get(item.code) ?? item.score,
+    }))
+    .sort((left, right) => right.normalizedWeight - left.normalizedWeight)
+    .slice(0, 6);
 }
 
 export function latestClosureAtmosphereEvent(state: ConversationAtmosphereState) {

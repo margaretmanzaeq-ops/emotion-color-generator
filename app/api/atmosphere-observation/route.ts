@@ -14,9 +14,11 @@ import {
 } from "@/lib/atmosphere-model-gateway";
 import {
   isAtmosphereControlTurn,
+  parseAtmosphereToolArguments,
   type AtmosphereLookupArguments,
   type RawAtmosphereEvent,
 } from "@/lib/atmosphere-observer-core";
+import { modelGatewayRequestControls } from "@/lib/model-gateway";
 
 type ModelToolCall = {
   id?: string;
@@ -48,18 +50,6 @@ type ChatMessage = Record<string, unknown> & {
   role: "system" | "user" | "assistant" | "tool";
   content: string | null;
 };
-
-function toolArguments(value: unknown) {
-  if (typeof value !== "string" || !value.trim()) return null;
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object"
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 function providerError(payload: ModelResponse, status: number) {
   if (typeof payload.error === "string" && payload.error.trim()) return payload.error.trim().slice(0, 500);
@@ -123,7 +113,7 @@ export async function POST(request: Request) {
       }, { headers: { "cache-control": "no-store" } });
     }
 
-    const timeoutMs = packet.mode === "closure" ? 10_000 : 6_000;
+    const timeoutMs = packet.mode === "closure" ? 18_000 : 12_000;
     const deadline = startedAt + timeoutMs;
     const messages: ChatMessage[] = [
       { role: "system", content: atmosphereObserverSystemPrompt() },
@@ -151,7 +141,7 @@ export async function POST(request: Request) {
           messages,
           tools: atmosphereTools,
           tool_choice: "auto",
-          ...(config.supportsThinkingControl ? { thinking: { type: "disabled" } } : {}),
+          ...modelGatewayRequestControls(config),
         }),
         signal: AbortSignal.timeout(remainingMs),
       });
@@ -182,7 +172,7 @@ export async function POST(request: Request) {
         call,
         id: typeof call.id === "string" && call.id ? call.id : `atmosphere-tool-${round + 1}-${index + 1}`,
         name: call.function?.name || "",
-        args: toolArguments(call.function?.arguments),
+        args: parseAtmosphereToolArguments(call.function?.arguments, call.function?.name || ""),
       }));
 
       for (const item of parsedCalls.filter((entry) => entry.name === "lookup_atmosphere_codebook")) {

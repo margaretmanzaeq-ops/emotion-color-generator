@@ -13,8 +13,11 @@ import {
 } from "@/lib/local-atmosphere-gateway-store";
 import {
   gatewayIsConfigured,
+  modelGatewayRequestControls,
   resolveModelGateway,
 } from "@/lib/model-gateway";
+import { atmosphereTools } from "@/lib/atmosphere-observer";
+import { parseAtmosphereToolArguments } from "@/lib/atmosphere-observer-core";
 
 type RuntimeSource = "local_file" | "environment" | "none";
 
@@ -99,6 +102,114 @@ function localOnlyResponse() {
   }, { status: 403 });
 }
 
+type AtmosphereHealthPayload = {
+  model?: unknown;
+  choices?: Array<{
+    message?: {
+      content?: unknown;
+      tool_calls?: Array<{
+        id?: unknown;
+        type?: unknown;
+        function?: { name?: unknown; arguments?: unknown };
+      }>;
+    };
+  }>;
+};
+
+function healthToolCall(payload: AtmosphereHealthPayload, name: string) {
+  return payload.choices?.[0]?.message?.tool_calls?.find((call) => call.function?.name === name) ?? null;
+}
+
+function healthToolArguments(payload: AtmosphereHealthPayload, name: string) {
+  const value = healthToolCall(payload, name)?.function?.arguments;
+  return parseAtmosphereToolArguments(value, name);
+}
+
+async function atmosphereHealthRequest(
+  config: ReturnType<typeof resolveModelGateway>,
+  body: Record<string, unknown>,
+) {
+  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${config.apiKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model: config.model,
+      temperature: 0.1,
+      ...body,
+      ...modelGatewayRequestControls(config),
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const payload = await response.json().catch(() => ({})) as AtmosphereHealthPayload;
+  return { response, payload };
+}
+
+async function checkAtmosphereToolchain(config: ReturnType<typeof resolveModelGateway>) {
+  const system = "这是氛围观察 Agent 的正式工具链检测。必须按要求调用工具，不输出自然语言。";
+  const user = "当前用户原话：我想到明天的谈话就有点担心。先查询第 3 层中与‘有点担心’对应的编码。";
+  const lookup = await atmosphereHealthRequest(config, {
+    messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    tools: atmosphereTools,
+    tool_choice: { type: "function", function: { name: "lookup_atmosphere_codebook" } },
+    max_tokens: 600,
+  });
+  if (!lookup.response.ok) return { ok: false, response: lookup.response, payload: lookup.payload, code: "atmosphere_lookup_request_failed" };
+  const lookupCall = healthToolCall(lookup.payload, "lookup_atmosphere_codebook");
+  const lookupArgs = healthToolArguments(lookup.payload, "lookup_atmosphere_codebook");
+  const lookupOk = Array.isArray(lookupArgs?.evidenceQuotes) && lookupArgs.evidenceQuotes.length > 0 &&
+    Array.isArray(lookupArgs.layers) && lookupArgs.layers.includes("3") && typeof lookupArgs.limit === "number";
+  if (!lookupCall || !lookupOk) {
+    return { ok: false, response: lookup.response, payload: lookup.payload, code: "atmosphere_lookup_protocol_invalid" };
+  }
+  const lookupCallId = typeof lookupCall.id === "string" && lookupCall.id ? lookupCall.id : "atmosphere-health-lookup";
+  const emit = await atmosphereHealthRequest(config, {
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+      { role: "assistant", content: null, tool_calls: [{ ...lookupCall, id: lookupCallId, type: "function" }] },
+      {
+        role: "tool",
+        tool_call_id: lookupCallId,
+        content: JSON.stringify({
+          ok: true,
+          code: "atmosphere_candidates_found",
+          candidates: [{
+            code: "3.05.02",
+            label: "担心",
+            layer: "3",
+            evidenceQuote: "有点担心",
+            coreMeaning: "对可能发生的不利结果保持担心",
+            definition: "面向未来结果的担心",
+            boundary: "不等同于已经发生的危险",
+            metaphor: "前方尚未落定的阴影",
+          }],
+        }),
+      },
+      { role: "user", content: "现在必须调用 emit_atmosphere_event，提交一条有证据的 change 事件。" },
+    ],
+    tools: atmosphereTools,
+    tool_choice: { type: "function", function: { name: "emit_atmosphere_event" } },
+    max_tokens: 1_000,
+  });
+  if (!emit.response.ok) return { ok: false, response: emit.response, payload: emit.payload, code: "atmosphere_emit_request_failed" };
+  const emitArgs = healthToolArguments(emit.payload, "emit_atmosphere_event");
+  const signals = Array.isArray(emitArgs?.signals) ? emitArgs.signals : [];
+  const signal = signals.find((item) => item && typeof item === "object") as Record<string, unknown> | undefined;
+  const emitOk = emitArgs?.decision === "change" && signal?.code === "3.05.02" &&
+    Array.isArray(signal.evidence) && signal.evidence.length > 0 &&
+    emitArgs.semanticField !== null && typeof emitArgs.semanticField === "object" &&
+    Array.isArray(emitArgs.withdrawSignalIds) && Array.isArray(emitArgs.closureNodes);
+  return {
+    ok: emitOk,
+    response: emit.response,
+    payload: emit.payload,
+    code: emitOk ? "atmosphere_toolchain_passed" : "atmosphere_emit_protocol_invalid",
+  };
+}
+
 export async function GET(request: Request) {
   if (!isLocalSettingsRequest(request)) return localOnlyResponse();
   return Response.json(await publicFile(), { headers: { "cache-control": "no-store" } });
@@ -131,31 +242,22 @@ export async function POST(request: Request) {
 
   let health: LocalAtmosphereGatewayHealth;
   try {
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${config.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [{ role: "user", content: "Reply with OK only." }],
-        temperature: 0,
-        max_tokens: 1,
-        ...(config.supportsThinkingControl ? { thinking: { type: "disabled" } } : {}),
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    const payload = await response.json().catch(() => ({}));
-    const responseModel = payload && typeof payload === "object" && typeof (payload as Record<string, unknown>).model === "string"
-      ? String((payload as Record<string, unknown>).model).slice(0, 256)
+    const result = await checkAtmosphereToolchain(config);
+    const responseModel = typeof result.payload.model === "string"
+      ? result.payload.model.slice(0, 256)
       : config.model;
     health = {
-      ok: response.ok,
+      ok: result.ok,
       checkedAt: new Date().toISOString(),
-      code: response.ok ? "gateway_connected" : "gateway_request_failed",
-      message: response.ok ? "氛围 Agent 模型 API 已通过最小请求验证" : safeProviderError(payload, response.status),
-      status: response.status,
+      code: result.code,
+      message: result.ok
+        ? "氛围 Agent 已通过编码查询与正式环境事件两级工具链检测"
+        : result.response.ok
+          ? result.code === "atmosphere_lookup_protocol_invalid"
+            ? "模型没有提交合法的氛围编码查询参数"
+            : "模型没有提交完整有效的氛围事件"
+          : safeProviderError(result.payload, result.response.status),
+      status: result.response.status,
       model: responseModel,
       latencyMs: Date.now() - startedAt,
       requestId,
@@ -188,6 +290,7 @@ export async function POST(request: Request) {
     return Response.json({
       ...publicAgent(saved.agent, "local_file"),
       ok: health.ok,
+      code: health.code,
       message: health.message,
       localFile: await localAtmosphereGatewayFilePath(),
     }, {

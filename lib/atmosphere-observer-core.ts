@@ -96,6 +96,7 @@ export type AtmosphereHistoryEvent = {
   turnNumber: number;
   decision: AtmosphereDecision;
   changeRelation: AtmosphereChangeRelation;
+  relativeWeight: number;
   signals: Array<{
     id: string;
     code: string;
@@ -146,6 +147,38 @@ export type RawAtmosphereEvent = {
   uncertaintyCode?: unknown;
   closureNodes?: unknown;
 };
+
+function parsedObject(value: unknown) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseAtmosphereToolArguments(value: unknown, expectedName: string) {
+  let parsed = parsedObject(value);
+  if (!parsed) return null;
+  // Some OpenAI-compatible providers wrap a forced tool's real arguments in
+  // { tool, arguments }. The outer tool_call remains authoritative; unwrap
+  // only a wrapper that names the same tool so ordinary payloads stay intact.
+  const wrapperName = typeof parsed.tool === "string"
+    ? parsed.tool
+    : typeof parsed.name === "string"
+      ? parsed.name
+      : null;
+  if (wrapperName === expectedName) {
+    parsed = parsedObject(parsed.arguments) ?? parsed;
+  }
+  return parsed;
+}
 
 export type AtmosphereEvent = {
   schemaVersion: 1;
@@ -496,9 +529,10 @@ function sanitizeHistory(value: unknown, codebook: AtmosphereCodebook): Atmosphe
       turnNumber: numberInRange(raw.turnNumber, 0, 999, 0),
       decision: enumValue(raw.decision, atmosphereDecisions, "abstain"),
       changeRelation: enumValue(raw.changeRelation, atmosphereChangeRelations, "unclear"),
+      relativeWeight: numberInRange(raw.relativeWeight, 0.08, 1, 1),
       signals,
     }];
-  }).slice(-12);
+  }).slice(-24);
 }
 
 export function sanitizeAtmosphereObservationPacket(

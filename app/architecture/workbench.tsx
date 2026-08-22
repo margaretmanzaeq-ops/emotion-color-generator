@@ -636,7 +636,7 @@ export default function ArchitectureWorkbench() {
           <div><strong>{nodes.length}</strong><span>系统节点</span></div>
           <div><strong>173</strong><span>本体编码</span></div>
           <div><strong>npm</strong><span>回归测试</span></div>
-          <div><strong>0</strong><span>已发布专业规则</span></div>
+          <div><strong>83</strong><span>来源卡待专业审核 · 运行时 0</span></div>
         </div>
       </header>
 
@@ -650,7 +650,7 @@ export default function ArchitectureWorkbench() {
 
       {view === "roles" && (
         <div className="roleWorkbench">
-          <section className="roleFlow" aria-label="督查咨询师运行流程">
+          <section className="roleFlow" aria-label="自我理解助手运行流程">
             <div className="roleUser"><span>01 · USER</span><h3>用户与任意聊天页面</h3><p>每个 conversationId 独立，不读取其他对话。</p></div>
             <i>→</i>
             <div className="roleRuntime"><span>02 · RUNTIME</span><h3>统一对话运行时</h3><p>记录轮次，注入锁定人格，并按风险事件或每三轮调度督察。</p></div>

@@ -96,18 +96,6 @@ import {
   ConversationEnvironment,
   ResponsePresence,
 } from "@/app/components/environment/conversation-environment";
-import {
-  RelationalConversationStage,
-  RelationalDialogue,
-  RelationalUserSide,
-} from "@/app/components/environment/relational-conversation-stage";
-import {
-  isRelationalSceneId,
-  relationalSceneDescriptions,
-  relationalSceneIds,
-  relationalSceneLabels,
-  type RelationalSceneId,
-} from "@/lib/relational-scene";
 import type { AtmosphereEvent, AtmosphereObservationMode } from "@/lib/atmosphere-observer-core";
 
 type ExperienceMode = "assessment";
@@ -256,7 +244,6 @@ const v11WorkspaceStorageKey = "moodlens-local-workspace-v11";
 const workspaceStorageKey = "moodlens-local-workspace-v12";
 const reviewModeStorageKey = "moodlens-review-mode-v1";
 const atmosphereMotionStorageKey = "moodlens-atmosphere-motion-v1";
-const relationalSceneStorageKey = "moodlens-relational-scene-v1";
 const supersededWorkspaceStorageKeys = [
   legacyWorkspaceStorageKey,
   oldestWorkspaceStorageKey,
@@ -1000,7 +987,7 @@ function CanvasRecordDetail({
   const references = entry.references.map((reference) => theoryReferences[reference]).filter(Boolean);
   const confidenceLabel = item.confidence === "high"
     ? "较充分"
-    : item.confidence === "medium" ? "部分匹配" : "未经过咨询师匹配";
+    : item.confidence === "medium" ? "部分匹配" : "未经过自我理解助手匹配";
   return (
     <div className="canvasRecordDetail">
       <button className="detailBack" type="button" onClick={onBack}>返回全部编码</button>
@@ -1036,7 +1023,7 @@ function CanvasRecordDetail({
       </section>
       <section>
         <h4>理论选择根据</h4>
-        <p>{item.rationale || (item.source === "user" ? "这项由你直接选择，尚未经过咨询师理论匹配。" : "没有单独保存选择理由。")}</p>
+        <p>{item.rationale || (item.source === "user" ? "这项由你直接选择，尚未经过自我理解助手的理论匹配。" : "没有单独保存选择理由。")}</p>
       </section>
       {references.length > 0 && <small className="recordReferences">理论来源：{references.slice(0, 3).join("；")}</small>}
       <div className="recordDetailActions">
@@ -1071,8 +1058,8 @@ export default function Home() {
     createConversationAtmosphereState,
   );
   const [atmosphereInspectorOpen, setAtmosphereInspectorOpen] = useState(false);
+  const [atmospherePendingEventIds, setAtmospherePendingEventIds] = useState<string[]>([]);
   const [atmosphereMotion, setAtmosphereMotion] = useState<AtmosphereMotionPreference>("gentle");
-  const [relationalScene, setRelationalScene] = useState<RelationalSceneId>("consulting_room");
   const [reviewMode, setReviewMode] = useState(false);
   const [frozenAtmosphere, setFrozenAtmosphere] = useState<ConversationAtmosphereState["snapshot"] | null>(null);
   const [showConvergenceActions, setShowConvergenceActions] = useState(false);
@@ -1230,12 +1217,9 @@ export default function Home() {
       ? storedMotion
       : "gentle";
     const restoredReviewMode = window.localStorage.getItem(reviewModeStorageKey) === "review";
-    const storedScene = window.localStorage.getItem(relationalSceneStorageKey);
-    const restoredScene = isRelationalSceneId(storedScene) ? storedScene : "consulting_room";
     queueMicrotask(() => {
       setAtmosphereMotion(restoredMotion);
       setReviewMode(restoredReviewMode);
-      setRelationalScene(restoredScene);
     });
     const currentStoredWorkspace = window.localStorage.getItem(workspaceStorageKey);
     const previousStoredWorkspace = currentStoredWorkspace
@@ -1306,8 +1290,7 @@ export default function Home() {
   useEffect(() => {
     window.localStorage.setItem(atmosphereMotionStorageKey, atmosphereMotion);
     window.localStorage.setItem(reviewModeStorageKey, reviewMode ? "review" : "experience");
-    window.localStorage.setItem(relationalSceneStorageKey, relationalScene);
-  }, [atmosphereMotion, relationalScene, reviewMode]);
+  }, [atmosphereMotion, reviewMode]);
 
   useEffect(() => {
     if (!workspaceHydrated) return;
@@ -1565,7 +1548,7 @@ export default function Home() {
       { status: "user_confirmed" },
       `确认 ${canvasRelationDisplayLabel(layer, item.relation)} · ${entryByCode.get(item.code)?.label || item.code}`,
     );
-    setNotice("这条记录已确认；后续咨询师会使用确认后的画布");
+    setNotice("这条记录已确认；后续自我理解助手会使用确认后的画布");
   }
 
   function switchConversation(threadId: string) {
@@ -1713,10 +1696,11 @@ export default function Home() {
     const controller = new AbortController();
     atmosphereRequestControllersRef.current[packet.eventId]?.abort();
     atmosphereRequestControllersRef.current[packet.eventId] = controller;
+    setAtmospherePendingEventIds((current) => [...new Set([...current, packet.eventId])]);
     const requestStartedAt = Date.now();
     void requestAtmosphereObservation(
       packet,
-      input.mode === "closure" ? 11_000 : 7_000,
+      input.mode === "closure" ? 20_000 : 14_000,
       controller.signal,
     ).then((result) => {
       if (result.event) applyAtmosphereToConversation(input.conversationId, result.event);
@@ -1728,6 +1712,7 @@ export default function Home() {
         recordedAt: new Date().toISOString(),
       });
     }).finally(() => {
+      setAtmospherePendingEventIds((current) => current.filter((eventId) => eventId !== packet.eventId));
       if (atmosphereRequestControllersRef.current[packet.eventId] === controller) {
         delete atmosphereRequestControllersRef.current[packet.eventId];
       }
@@ -1830,7 +1815,7 @@ export default function Home() {
         ? "正在核对证据并生成最终完整描述…"
         : command === "checkpoint"
           ? "正在按当前证据生成阶段完整描述，不会结束对话…"
-          : "咨询师正在根据六层理论理解这段话…",
+          : "自我理解助手正在根据六层理论理解这段话…",
     );
 
     try {
@@ -2063,7 +2048,7 @@ export default function Home() {
             : nextConversationState.closureReadiness === "nearly_ready"
               ? "当前话题接近阶段稳定；仍可继续补充或直接整理"
           : nextTraces.some((trace) => trace.tool === "consultant_autonomy")
-            ? "咨询师已回应；本轮未动态编码，选择整理后会生成六层画布"
+            ? "自我理解助手已回应；本轮未动态编码，选择整理后会生成六层画布"
           : result.traces?.length
             ? `已写入本轮线索 · 当前覆盖 ${result.coverage ?? coverage}/6 层`
             : "本轮没有足够依据写入新线索",
@@ -2084,7 +2069,7 @@ export default function Home() {
       const failureCopy = code === "not_configured"
         ? `【尚未配置模型 API】\n${message}\n\n请先完成本地 API 配置，再重新发送。${diagnostic}`
         : code === "consultant_configuration_failed"
-          ? `【咨询师 API 配置未通过检测】\n${message}\n\n系统没有回退到其它模型；请在本地 API 配置页查看失败代码并重新检测。${diagnostic}`
+          ? `【主对话 API 配置未通过检测】\n${message}\n\n系统没有回退到其它模型；请在本地 API 配置页查看失败代码并重新检测。${diagnostic}`
         : code === "model_api_unavailable"
           ? `【模型服务暂时不可用】\n${message}\n\n本轮没有更新画布，稍后可以直接重试。${diagnostic}`
           : `【本轮处理未完成】\n${message}\n\n已经保留此前的对话和画布记录，你可以直接重试。${diagnostic}`;
@@ -2099,7 +2084,7 @@ export default function Home() {
       ]);
       setNotice(
         code === "not_configured" || code === "consultant_configuration_failed"
-          ? "需要先修复咨询师模型 API 配置"
+          ? "需要先修复主对话模型 API 配置"
           : "本轮未完成，已有记录保持不变",
       );
       setResponseStage("failed");
@@ -2266,7 +2251,7 @@ export default function Home() {
       ...(exportHistory ? { revisionHistory: canvasHistory, deletedRecords: canvasTombstones } : {}),
       ...(exportSummary ? {
         consultantSummary: {
-          label: "咨询师整理（包含可修正理解）",
+          label: "自我理解助手整理（包含可修正理解）",
           status: "not_equivalent_to_confirmed_canvas_facts",
           text: latestConsultantSummary(),
         },
@@ -2321,8 +2306,8 @@ export default function Home() {
       @page{size:A4;margin:15mm}body{font-family:system-ui,sans-serif;color:#263936;font-size:12px;line-height:1.65}.printHeader{display:grid;grid-template-columns:1fr 145px;align-items:center;gap:20px;border-bottom:2px solid #456d68;margin-bottom:18px;padding-bottom:12px}.printHeader p,.empty{color:#74817e}.printEmblem{display:block;width:145px;height:145px}.printEmblem path{stroke:rgba(29,42,44,.76);stroke-width:1.5;stroke-linejoin:bevel}.printEmblemCenter{fill:#fafbf7;stroke:#315f5a;stroke-width:2}.grid{display:grid;grid-template-columns:1fr 1fr;border:1px solid #c8d4d1}.grid>section{min-height:130px;border-right:1px solid #d8e0de;border-bottom:1px solid #d8e0de;padding:12px}.grid>section:nth-child(2n){border-right:0}h1{font-size:22px}h2{font-size:14px;color:#3d6863}h3{font-size:12px}h3 span{border:1px solid #a9bcb8;padding:2px 5px;font-size:9px}article{border-left:3px solid #72958f;padding-left:9px}article p{margin:4px 0}.summary{page-break-before:auto;margin-top:20px;border-top:2px solid #b6c6c2}.summary pre{white-space:pre-wrap;font:inherit}.note{color:#7c6251}
     </style></head><body><header class="printHeader"><div><h1>MoodLens 六层情绪画布</h1><p>${new Date().toLocaleString("zh-CN")} · ${coverage}/6 层 · ${selectedCount} 条记录</p></div>${emblemSvgMarkup(canvas)}</header><main class="grid">${sections}</main>
     ${exportHistory ? `<section class="summary"><h2>修订记录</h2>${canvasHistory.map((item) => `<p>${escapeExportHtml(item.createdAt)} · ${escapeExportHtml(item.label)} · ${escapeExportHtml(item.detail)}</p>`).join("")}</section>` : ""}
-    ${exportSummary && summary ? `<section class="summary"><h2>咨询师整理（包含可修正理解）</h2><p class="note">该部分不等同于经过确认的画布事实。</p><pre>${escapeExportHtml(summary)}</pre></section>` : ""}
-    ${exportConversation ? `<section class="summary"><h2>原始对话</h2>${messages.filter((message) => message.kind !== "canvas").map((message) => `<p><b>${message.role === "user" ? "用户" : "咨询师"}：</b>${escapeExportHtml(message.content)}</p>`).join("")}</section>` : ""}
+    ${exportSummary && summary ? `<section class="summary"><h2>自我理解助手整理（包含可修正理解）</h2><p class="note">该部分不等同于经过确认的画布事实。</p><pre>${escapeExportHtml(summary)}</pre></section>` : ""}
+    ${exportConversation ? `<section class="summary"><h2>原始对话</h2>${messages.filter((message) => message.kind !== "canvas").map((message) => `<p><b>${message.role === "user" ? "用户" : "自我理解助手"}：</b>${escapeExportHtml(message.content)}</p>`).join("")}</section>` : ""}
     <script>window.addEventListener('load',()=>window.print())<\/script></body></html>`);
     printWindow.document.close();
   }
@@ -2388,7 +2373,7 @@ export default function Home() {
     if (summary) {
       context.fillStyle = "#29443f";
       context.font = "700 28px system-ui";
-      context.fillText("咨询师整理（包含可修正理解）", 80, 1570);
+      context.fillText("自我理解助手整理（包含可修正理解）", 80, 1570);
       context.fillStyle = "#7c6251";
       context.font = "18px system-ui";
       context.fillText("该部分不等同于经过确认的画布事实。", 80, 1605);
@@ -2475,7 +2460,7 @@ export default function Home() {
         </div>
         <div className="topStatus">
           {apiState.demoMode && (
-            <span className="demoBadge">招聘演示 · 非医疗产品 · {apiState.knowledgeRuleCount ?? 0} 条规则</span>
+            <span className="demoBadge">招聘演示 · 非医疗研究原型 · 83 张来源卡待审核，运行时 0 条</span>
           )}
           <div className="experienceSwitch" role="group" aria-label="切换体验和评审模式">
             <button className={!reviewMode ? "active" : ""} type="button" onClick={() => setReviewMode(false)}>体验</button>
@@ -2580,42 +2565,20 @@ export default function Home() {
               {!preferences.style.locked ? (
                 <div className="consultantStyleSetup">
                   <div className="styleSetupLead">
-                    <span>CONSULTANT VOICE</span>
-                    <h3>这次想和怎样的咨询师聊</h3>
+                    <span>GUIDE VOICE</span>
+                    <h3>这次想和怎样的自我理解助手聊</h3>
                     <p>人格只改变说话方式。六层理论、证据边界和安全原则保持不变。</p>
                   </div>
-                  <div className="personaSelector" role="group" aria-label="选择咨询师人格">
+                  <div className="personaSelector" role="group" aria-label="选择自我理解助手的表达风格">
                     {consultantPersonaIds.map((preset) => (
                       <button
                         className={preferences.style.preset === preset ? "personaActive" : ""}
-                        data-persona={preset}
                         type="button"
                         onClick={() => selectConsultantPersona(preset)}
                         key={preset}
                       >
-                        <span className="personaPortrait" aria-hidden="true" />
                         <strong>{consultantPersonaLabels[preset]}</strong>
                         <span>{consultantPersonaDescriptions[preset]}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="sceneSetupLead">
-                    <span>CONVERSATION PLACE</span>
-                    <h4>这次想在哪里谈</h4>
-                    <p>场景由你选择；氛围只在这个空间里缓慢变化。</p>
-                  </div>
-                  <div className="sceneSelector" role="group" aria-label="选择对话场景">
-                    {relationalSceneIds.map((scene) => (
-                      <button
-                        className={relationalScene === scene ? "sceneActive" : ""}
-                        data-scene={scene}
-                        type="button"
-                        onClick={() => setRelationalScene(scene)}
-                        key={scene}
-                      >
-                        <span className="scenePreview" aria-hidden="true"><i /><i /></span>
-                        <strong>{relationalSceneLabels[scene]}</strong>
-                        <small>{relationalSceneDescriptions[scene]}</small>
                       </button>
                     ))}
                   </div>
@@ -2643,16 +2606,7 @@ export default function Home() {
                 </div>
               ) : (
                 <>
-                  <div className="chatViewport relationalStageViewport">
-                  <RelationalConversationStage
-                    persona={preferences.style.preset}
-                    personaLabel={safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}
-                    phase={responsePhase}
-                    scene={relationalScene}
-                    motionPreference={atmosphereMotion}
-                    safetyActive={conversationState.safety.supervisorActive}
-                  >
-                  <RelationalDialogue>
+                  <div className="chatViewport">
                   <div className="wechatFrame">
                     {visibleChatView === "phone" && (
                       <div className="phoneStatus" aria-hidden="true">
@@ -2806,9 +2760,6 @@ export default function Home() {
                       </div>
                     </aside>
                   )}
-                  </RelationalDialogue>
-
-                  <RelationalUserSide>
                   {sessionComplete ? (
                     <>
                     <AtmosphereEcho atmosphere={atmosphere} onFeedback={updateAtmosphereEchoFeedback} />
@@ -2861,12 +2812,10 @@ export default function Home() {
                       </div>
                     </form>
                   )}
-                  </RelationalUserSide>
-                  </RelationalConversationStage>
                   </div>
 
                   {preferences.style.locked && (
-                    <div className="lockedStyleSummary" aria-label="本次咨询师人格">
+                    <div className="lockedStyleSummary" aria-label="本次自我理解助手表达风格">
                       <span>本次人格</span>
                       <strong>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义" : ""}</strong>
                       <small>已锁定；新建对话可重新设置</small>
@@ -2885,6 +2834,7 @@ export default function Home() {
             <AtmosphereDock
               atmosphere={atmosphere}
               reviewMode={reviewMode}
+              observing={atmospherePendingEventIds.some((eventId) => eventId.startsWith(`${activeConversationId}:`))}
               onOpen={() => setAtmosphereInspectorOpen(true)}
             />
           )}
@@ -3008,7 +2958,7 @@ export default function Home() {
               <label className="exportRequired"><input type="checkbox" checked disabled /><span><b>六层画布</b><small>始终包含当前编码与发生关系</small></span></label>
               <label><input type="checkbox" checked={exportDetails} onChange={(event) => setExportDetails(event.target.checked)} /><span><b>编码详情与证据</b><small>理论描述、匹配状况和选择根据</small></span></label>
               <label><input type="checkbox" checked={exportHistory} onChange={(event) => setExportHistory(event.target.checked)} /><span><b>确认与修改记录</b><small>包含撤回记录</small></span></label>
-              <label className="summaryExportOption"><input type="checkbox" checked={exportSummary} onChange={(event) => setExportSummary(event.target.checked)} /><span><b>咨询师整理</b><small>包含可修正理解，不等同于已确认的编码事实</small></span></label>
+              <label className="summaryExportOption"><input type="checkbox" checked={exportSummary} onChange={(event) => setExportSummary(event.target.checked)} /><span><b>自我理解助手整理</b><small>包含可修正理解，不等同于已确认的编码事实</small></span></label>
               <label><input type="checkbox" checked={exportConversation} onChange={(event) => setExportConversation(event.target.checked)} /><span><b>原始聊天</b><small>包含隐私内容，默认不下载</small></span></label>
             </div>
             {exportSummary && !latestConsultantSummary() && <p className="exportWarning">当前对话还没有可加入的阶段或最终整理。</p>}

@@ -28,7 +28,7 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>MoodLens AI · 情绪画布实验室<\/title>/i);
+  assert.match(html, /<title>MoodLens AI · 可修正的自我理解对话<\/title>/i);
   assert.match(html, /自我理解对话/);
   assert.doesNotMatch(html, /角色扮演入口|直接记录入口/);
   assert.match(html, /编码记录/);
@@ -48,8 +48,13 @@ test("provides a local model gateway setup page and health endpoint", async () =
   assert.match(page, /督察 Agent/);
   assert.match(page, /氛围观察 Agent/);
   assert.match(page, /检测并写入项目文件/);
+  assert.match(page, /正在读取项目配置文件/);
+  assert.match(page, /同一项目目录重启后配置会保留/);
   assert.match(page, /\.moodlens\/model-gateways\.local\.json/);
   assert.match(page, /\.moodlens\/atmosphere-gateway\.local\.json/);
+  const settingsSource = await readFile(new URL("../app/settings/api/page.tsx", import.meta.url), "utf8");
+  assert.match(settingsSource, /当前保存配置与实际运行状态/);
+  assert.match(settingsSource, /配置已保存，但未进入运行链路/);
 
   const statusResponse = await render("/api/model-gateway");
   assert.equal(statusResponse.status, 200);
@@ -168,6 +173,79 @@ test("provides a local model gateway setup page and health endpoint", async () =
   assert.equal(invalidAtmosphereResponse.status, 400);
   assert.equal((await invalidAtmosphereResponse.json()).code, "gateway_not_configured");
 
+  const originalFetch = globalThis.fetch;
+  const atmosphereHealthRequests = [];
+  try {
+    globalThis.fetch = async (_input, init = {}) => {
+      const requestBody = JSON.parse(String(init.body));
+      atmosphereHealthRequests.push(requestBody);
+      const requestedTool = requestBody.tool_choice?.function?.name;
+      const toolCall = requestedTool === "lookup_atmosphere_codebook"
+        ? {
+            id: "health-lookup",
+            type: "function",
+            function: {
+              name: requestedTool,
+              arguments: JSON.stringify({ evidenceQuotes: ["有点担心"], layers: ["3"], limit: 6 }),
+            },
+          }
+        : {
+            id: "health-emit",
+            type: "function",
+            function: {
+              name: requestedTool,
+              arguments: JSON.stringify({
+                decision: "change",
+                changeRelation: "shift",
+                signals: [{
+                  code: "3.05.02",
+                  evidence: [{ turnId: "health-user", quote: "有点担心" }],
+                  epistemicStatus: "direct",
+                  salience: "medium",
+                }],
+                withdrawSignalIds: [],
+                semanticField: {
+                  energy: "medium",
+                  clarity: "soft",
+                  pressure: "held",
+                  motionGesture: "hover",
+                  spatialTendency: "hold",
+                },
+                uncertaintyCode: "none",
+                closureNodes: [],
+              }),
+            },
+          };
+      return Response.json({
+        model: "test-atmosphere-tool-model",
+        choices: [{ message: { content: null, tool_calls: [toolCall] } }],
+      });
+    };
+    const passedAtmosphereHealthResponse = await render("/api/atmosphere-gateway", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        modelGateway: {
+          provider: "custom",
+          baseUrl: "https://mock-atmosphere.example/v1",
+          apiKey: "test-atmosphere-key-that-must-not-leak",
+          model: "test-atmosphere-tool-model",
+        },
+      }),
+    });
+    assert.equal(passedAtmosphereHealthResponse.status, 200);
+    const passedAtmosphereHealth = await passedAtmosphereHealthResponse.json();
+    assert.equal(passedAtmosphereHealth.ok, true);
+    assert.equal(passedAtmosphereHealth.enabled, true);
+    assert.equal(passedAtmosphereHealth.code, "atmosphere_toolchain_passed");
+    assert.equal(atmosphereHealthRequests.length, 2);
+    assert.equal(atmosphereHealthRequests[0].tool_choice.function.name, "lookup_atmosphere_codebook");
+    assert.equal(atmosphereHealthRequests[1].tool_choice.function.name, "emit_atmosphere_event");
+    assert.doesNotMatch(JSON.stringify(passedAtmosphereHealth), /test-atmosphere-key-that-must-not-leak|Bearer/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
   const failedAtmosphereHealthResponse = await render("/api/atmosphere-gateway", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -243,6 +321,7 @@ test("uses Dots controls and bounded semantic retries for consultant health", as
       }] } }] });
     }
     if (calls === 4) {
+      assert.equal(body.temperature, 0.65);
       assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ["decisions", "note"]);
       return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
         type: "function",
@@ -250,6 +329,7 @@ test("uses Dots controls and bounded semantic retries for consultant health", as
       }] } }] });
     }
     if (calls === 5) {
+      assert.equal(body.temperature, 0.65);
       assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ["decisions", "note"]);
       return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
         type: "function",
@@ -262,6 +342,7 @@ test("uses Dots controls and bounded semantic retries for consultant health", as
         }] }) },
       }] } }] });
     }
+    assert.equal(body.temperature, 0.65);
     assert.equal(body.tool_choice, "auto");
     assert.equal(body.tools[0].function.name, "request_emotion_canvas");
     return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
@@ -295,6 +376,71 @@ test("uses Dots controls and bounded semantic retries for consultant health", as
     assert.equal(calls, 6);
     assert.match(result.health.checks.find((check) => check.id === "chat").message, /重试后通过/);
     assert.match(result.health.checks.find((check) => check.id === "canvas_protocol").message, /主动请求页面提供整理、继续和结束选项/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await render("/api/model-gateway?role=consultant", { method: "DELETE" });
+  }
+});
+
+test("checks HY3 canvas and autonomous closure with production consultant temperature", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_input, init) => {
+    calls += 1;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "hy3");
+    if (calls === 1) {
+      return Response.json({ model: "hy3", choices: [{ message: { role: "assistant", content: "MOODLENS_OK" } }] });
+    }
+    if (calls === 2) {
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: { name: "moodlens_protocol_probe", arguments: JSON.stringify({ ack: "moodlens" }) },
+      }] } }] });
+    }
+    assert.equal(body.temperature, 0.65);
+    if (calls === 3) {
+      return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        type: "function",
+        function: { name: "select_theory_codes", arguments: JSON.stringify({ decisions: [{
+          clueId: "health-clue-1",
+          decision: "select",
+          code: "3.05.00",
+          confidence: "high",
+          rationale: "焦虑证据与唯一候选一致",
+        }] }) },
+      }] } }] });
+    }
+    assert.equal(body.tool_choice, "auto");
+    return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+      type: "function",
+      function: { name: "request_emotion_canvas", arguments: JSON.stringify({
+        readinessCode: "user_requested",
+        confirmedUnderstanding: ["焦虑来源已经说清楚"],
+        remainingUnknowns: [],
+      }) },
+    }] } }] });
+  };
+
+  try {
+    const response = await render("/api/model-gateway", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        role: "consultant",
+        modelGateway: {
+          provider: "tokenhub",
+          baseUrl: "https://tokenhub.tencentmaas.com/v1",
+          apiKey: "hy3-test-key",
+          model: "hy3",
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.code, "consultant_four_level_check_passed");
+    assert.equal(result.enabled, true);
+    assert.equal(calls, 4);
   } finally {
     globalThis.fetch = originalFetch;
     await render("/api/model-gateway?role=consultant", { method: "DELETE" });
@@ -1297,7 +1443,7 @@ test("turns worksheet candidates into canvas codes only after formal theory sele
 test("reports empty consultant canvas decisions as a protocol failure instead of evidence insufficiency", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.CONSULTANT_API_KEY;
-  process.env.CONSULTANT_API_KEY = "empty-canvas-protocol-key";
+  process.env.CONSULTANT_API_KEY = "empty-canvas-test-key";
   let call = 0;
   globalThis.fetch = async (_input, init) => {
     call += 1;

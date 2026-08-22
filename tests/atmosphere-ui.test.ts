@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  activeAtmosphereSignals,
   applyAtmosphereEvent,
   buildAtmosphereObservationPacket,
   createConversationAtmosphereState,
@@ -101,16 +102,16 @@ test("ignores stale or duplicate events", () => {
 });
 
 test("builds closure packets without treating the control command as a user turn", () => {
-  const recentEvents = Array.from({ length: 15 }, (_, index) => event({
+  const recentEvents = Array.from({ length: 30 }, (_, index) => event({
     eventId: `event-${index}`,
     turnId: `user-${index}`,
-    turnNumber: index,
+    turnNumber: index + 1,
   }));
   const packet = buildAtmosphereObservationPacket({
     mode: "closure",
     conversationId: "conversation-a",
     turnId: "closure-1",
-    turnNumber: 5,
+    turnNumber: 30,
     currentUserTurn: { content: "请整理并结束", sentAt: "2026-08-21T10:00:00.000Z" },
     conversationWindow: [{ id: "user-1", role: "user", content: "我有点担心" }],
     worksheet: createInvestigationWorksheet("conversation-a"),
@@ -119,8 +120,44 @@ test("builds closure packets without treating the control command as a user turn
     closureSnapshot: { fullUserEvidence: [{ turnId: "user-1", quote: "我有点担心" }], finalCanvasRevision: 1 },
   });
   assert.equal(packet.currentUserTurn, undefined);
-  assert.equal(packet.recentAtmosphereEvents.length, 12);
+  assert.equal(packet.recentAtmosphereEvents.length, 24);
+  assert.ok(packet.recentAtmosphereEvents[0].relativeWeight < packet.recentAtmosphereEvents.at(-1).relativeWeight);
+  assert.equal(packet.recentAtmosphereEvents.at(-1).relativeWeight, 1);
   assert.equal(packet.mode, "closure");
+});
+
+test("retains older window signals while giving newer atmosphere a larger share", () => {
+  const newerEntry = [...entryByCode.values()].find((entry) => entry.code !== "3.05.02");
+  assert.ok(newerEntry);
+  const first = applyAtmosphereEvent(createConversationAtmosphereState(), event({
+    turnNumber: 1,
+    signals: [{
+      ...event().signals[0],
+      id: "signal-old",
+      normalizedWeight: 0.5,
+    }],
+  }));
+  const next = applyAtmosphereEvent(first, event({
+    eventId: "conversation-a:user-4:atmosphere:user_turn:v1",
+    turnId: "user-4",
+    turnNumber: 4,
+    signals: [{
+      ...event().signals[0],
+      id: "signal-new",
+      code: newerEntry.code,
+      label: newerEntry.label,
+      normalizedWeight: 0.5,
+      evidence: [{ turnId: "user-4", quote: "这一轮出现了新的氛围" }],
+    }],
+  }));
+  const visible = activeAtmosphereSignals(next);
+  const older = visible.find((signal) => signal.id === "signal-old");
+  const newer = visible.find((signal) => signal.id === "signal-new");
+  assert.deepEqual(next.activeSignalIds, ["signal-old", "signal-new"]);
+  assert.equal(next.events.length, 2);
+  assert.ok(older);
+  assert.ok(newer);
+  assert.ok(older.normalizedWeight < newer.normalizedWeight);
 });
 
 test("records a degraded sidecar outcome without inventing an atmosphere event", () => {

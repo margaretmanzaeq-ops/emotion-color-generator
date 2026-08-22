@@ -7,12 +7,33 @@ import {
   createAtmosphereCodebook,
   lookupAtmosphereCodebook,
   normalizeAtmosphereEvent,
+  parseAtmosphereToolArguments,
   sanitizeAtmosphereObservationPacket,
 } from "../lib/atmosphere-observer-core.ts";
 
 const ontology = JSON.parse(await readFile(new URL("../app/emotion-ontology.json", import.meta.url), "utf8"));
 const codebook = createAtmosphereCodebook(ontology.entries);
 const theory = { version: ontology.version, contentHash: "test-content-hash" };
+
+test("accepts standard and provider-wrapped atmosphere tool arguments", () => {
+  const standard = { evidenceQuotes: ["我有点担心"], layers: ["3"], limit: 6 };
+  assert.deepEqual(
+    parseAtmosphereToolArguments(JSON.stringify(standard), "lookup_atmosphere_codebook"),
+    standard,
+  );
+  assert.deepEqual(
+    parseAtmosphereToolArguments(JSON.stringify({
+      tool: "lookup_atmosphere_codebook",
+      arguments: standard,
+    }), "lookup_atmosphere_codebook"),
+    standard,
+  );
+  const mismatched = { tool: "emit_atmosphere_event", arguments: standard };
+  assert.deepEqual(
+    parseAtmosphereToolArguments(JSON.stringify(mismatched), "lookup_atmosphere_codebook"),
+    mismatched,
+  );
+});
 
 function emptyCanvas() {
   return { "1": [], "2": [], "3": [], "4": [], "5": [], "6": [] };
@@ -182,6 +203,7 @@ test("allows a correction turn to withdraw only known atmosphere signals", () =>
       turnNumber: 1,
       decision: "change",
       changeRelation: "shift",
+      relativeWeight: 0.78,
       signals: [previousSignal],
     }],
   });

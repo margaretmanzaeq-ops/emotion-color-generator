@@ -136,17 +136,37 @@ const epistemicLabels = {
 export function AtmosphereDock({
   atmosphere,
   reviewMode,
+  observing,
   onOpen,
 }: {
   atmosphere: ConversationAtmosphereState;
   reviewMode: boolean;
+  observing: boolean;
   onOpen: () => void;
 }) {
   const signals = activeAtmosphereSignals(atmosphere);
+  const latestEvent = atmosphere.events.at(-1) ?? null;
+  const latestDiagnostic = atmosphere.requestDiagnostics.at(-1) ?? null;
+  const diagnosticIsLatest = Boolean(latestDiagnostic && (
+    !latestEvent || new Date(latestDiagnostic.recordedAt).getTime() >= new Date(latestEvent.createdAt).getTime()
+  ));
+  const status = observing
+    ? "正在观察本轮…"
+    : diagnosticIsLatest && latestDiagnostic?.degraded
+      ? "最近观察已降级"
+      : latestEvent
+        ? signals.length ? `${signals.length} 条加权观察` : "最近观察保持留白"
+        : "等待新一轮观察";
   return (
-    <button className="atmosphereDock" type="button" onClick={onOpen} aria-label="查看环境依据">
+    <button
+      className="atmosphereDock"
+      type="button"
+      data-status={observing ? "observing" : diagnosticIsLatest && latestDiagnostic?.degraded ? "degraded" : "stable"}
+      onClick={onOpen}
+      aria-label="查看环境依据"
+    >
       <span className="atmosphereDockSwatch" style={{ background: atmosphere.snapshot.primaryColor }} aria-hidden="true" />
-      <span><strong>环境依据</strong><small>{signals.length ? `${signals.length} 条有据观察` : "保持中性留白"}</small></span>
+      <span><strong>环境依据</strong><small>{status}</small></span>
       {reviewMode && <b>旁路</b>}
     </button>
   );
@@ -175,7 +195,11 @@ export function AtmosphereInspector({
 }) {
   const signals = activeAtmosphereSignals(atmosphere);
   const events = useMemo(() => [...atmosphere.events].reverse().slice(0, 12), [atmosphere.events]);
+  const latestEvent = atmosphere.events.at(-1) ?? null;
   const latestRequestDiagnostic = atmosphere.requestDiagnostics.at(-1) ?? null;
+  const diagnosticIsLatest = Boolean(latestRequestDiagnostic && (
+    !latestEvent || new Date(latestRequestDiagnostic.recordedAt).getTime() >= new Date(latestEvent.createdAt).getTime()
+  ));
   useEffect(() => {
     if (!open) return;
     const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
@@ -209,7 +233,7 @@ export function AtmosphereInspector({
               <button type="button" onClick={onToggleFreeze}>{frozen ? "继续实时变化" : "冻结当前环境"}</button>
               <span>{atmosphere.events.length} 个事件 · 当前通过第 {atmosphere.sourceThroughTurnNumber} 轮</span>
             </section>
-            {latestRequestDiagnostic && (
+            {latestRequestDiagnostic && diagnosticIsLatest && (
               <section className="atmosphereDiagnostic" data-degraded={latestRequestDiagnostic.degraded ? "true" : "false"}>
                 <strong>{latestRequestDiagnostic.degraded ? "最近一次旁路已降级" : "最近一次旁路没有形成事件"}</strong>
                 <span>环境保持上一稳定状态</span>

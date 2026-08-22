@@ -356,6 +356,10 @@ async function checkConsultantGateway(
           ],
           tools: [canvasTool],
           tool_choice: { type: "function", function: { name: "select_theory_codes" } },
+          // Keep the capability probe aligned with the production consultant.
+          // HY3 flattens a one-item decisions array at temperature 0 even though
+          // it returns the correct nested tool arguments at the runtime value.
+          temperature: 0.65,
           max_tokens: 320,
         }, "select_theory_codes", (args) => {
           const decisions = Array.isArray(args?.decisions) ? args.decisions : [];
@@ -377,6 +381,7 @@ async function checkConsultantGateway(
           ],
           tools: [closureTool],
           tool_choice: "auto",
+          temperature: 0.65,
           max_tokens: 320,
         }, "request_emotion_canvas", (closureArgs) => (
           (closureArgs?.readinessCode === "core_clear" || closureArgs?.readinessCode === "natural_pause" || closureArgs?.readinessCode === "user_requested") &&

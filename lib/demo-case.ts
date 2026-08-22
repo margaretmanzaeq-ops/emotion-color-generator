@@ -28,7 +28,7 @@ export const builtInDemoCase = {
     { turn: 2, agent: "worksheet", event: "evidence_upsert", result: "工作表 v2" },
     { turn: 3, agent: "worksheet", event: "evidence_upsert", result: "工作表 v3" },
     { turn: 3, agent: "supervisor", event: "scheduled_review", result: "advisory / allow" },
-    { turn: 3, agent: "completion", event: "canvas_toolchain", result: "5 层、6 条可修正记录" },
+    { turn: 3, agent: "completion", event: "canvas_toolchain", result: "6 层、6 条可修正记录" },
   ],
   canvas: [
     { layer: "1", layerName: "整体状态", code: "1.02.03", label: "警觉消耗", confidence: "高", evidence: "很快又紧张", theory: "持续警觉与能量消耗共同构成当前整体基调。", rationale: "用户描述了重复出现的紧张及对后续任务的挤占。" },

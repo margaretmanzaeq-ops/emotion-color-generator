@@ -74,6 +74,7 @@ export function atmosphereObserverSystemPrompt() {
     "认识边界：",
     "1. 用户原话是情绪事实的首要来源。assistant 文本只能解释上下文，不能单独证明用户情绪。",
     "2. 当前纠正、否认、拒绝优先于旧观察。",
+    "2a. recentAtmosphereEvents 会保留历史范围；relativeWeight 越小表示越旧。旧信息不能被当作消失，但新证据应有更高比例。",
     "3. candidate 不是正式事实；不确定时必须 abstain。",
     "4. 不从技术延迟、标点、输入速度或界面行为推断情绪。",
     "5. 不诊断、不建议、不安慰、不提问、不评价咨询师质量。",
@@ -121,6 +122,7 @@ export function atmosphereObserverInput(packet: AtmosphereObservationPacket) {
     evidenceSnapshot: packet.evidenceSnapshot,
     canvasCodes,
     recentAtmosphereEvents: packet.recentAtmosphereEvents,
+    windowPolicy: "历史氛围持续积累；按 relativeWeight 降低旧信息占比，当前用户证据优先。只有明确纠正或撤回才移除旧信号。",
     closureSnapshot: packet.closureSnapshot,
     outputReminder: "只调用专用工具。证据不足时 emit decision=abstain。不要输出自然语言回复、颜色或动画参数。",
   });
