@@ -2488,7 +2488,7 @@ export default function Home() {
 
   function openImageGenerationDialog() {
     if (!imageGenerationState.checked || !imageGenerationState.enabled) {
-      setNotice("请先在产品说明 → Agent API 配置中检测并启用 TokenHub 生图");
+      setNotice("线上生图服务当前未启用；可在 Agent API 配置页查看运行状态");
       return;
     }
     if (!imageGenerationCandidates.length) {
@@ -2898,20 +2898,22 @@ export default function Home() {
           {apiState.demoMode && (
             <span className="demoBadge">招聘演示 · 非医疗研究原型 · 83 张来源卡待审核，运行时 0 条</span>
           )}
-          <details className="productMenu">
-            <summary>产品说明</summary>
-            <div>
-              <span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} />
-              <span>{apiState.checked ? apiState.configured ? `${apiState.model} 已连接` : "等待本地 API 配置" : "正在检查连接"}</span>
-              <Link href="/settings/api">Agent API 配置</Link>
-              <Link href="/architecture">对话逻辑图</Link>
-              <Link href="/debug">调试日志</Link>
-              <Link href="/prd">Agent PRD</Link>
-            </div>
-          </details>
           <button className="textButton" type="button" onClick={resetAll}>新建对话</button>
         </div>
       </header>
+
+      <aside className="reviewRail" aria-label="评审资料入口">
+        <header>
+          <div><span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} /><strong>评审导航</strong></div>
+          <small>{apiState.checked ? apiState.configured ? `${apiState.model} · Agent 已接入` : "Agent 等待配置" : "正在读取运行状态"}</small>
+        </header>
+        <nav>
+          <Link href="/settings/api"><span>01</span><strong>Agent API 配置</strong><small>任务 · 关联 · 模型连接</small></Link>
+          <Link href="/architecture"><span>02</span><strong>对话逻辑图</strong><small>查看完整运行链路</small></Link>
+          <Link href="/debug"><span>03</span><strong>调试日志</strong><small>检查工具与轮次轨迹</small></Link>
+          <Link href="/prd"><span>04</span><strong>Agent PRD</strong><small>产品合同与评测设计</small></Link>
+        </nav>
+      </aside>
 
       {!preferences.style.locked && <section className="modeChooser" aria-label="当前体验方式">
         <div className="modeCard modeActive">

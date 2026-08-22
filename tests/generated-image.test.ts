@@ -133,8 +133,8 @@ test("local UI contains one experience path and sends no free-form image prompt"
   assert.match(pageSource, /把一段经历说清楚，把理解留给自己/);
   assert.match(pageSource, /下载长图/);
   assert.doesNotMatch(pageSource, /useState<[^>]*reviewMode|setReviewMode|setChatView/);
-  assert.doesNotMatch(settingsSource, /imageApiKeyDraft|setImageApiKeyDraft/);
-  assert.match(settingsSource, /imageApiKeyInputRef/);
+  assert.match(settingsSource, /评审只读视图/);
+  assert.doesNotMatch(settingsSource, /type="password"|imageApiKeyInputRef|method:\s*"POST"|method:\s*"DELETE"/);
   assert.doesNotMatch(pageSource, /JSON\.stringify\([^\n]*prompt/);
   assert.match(routeSource, /footnote:\s*"AI生成·MoodLens"/);
   assert.match(routeSource, /model,\s*\n\s*prompt,\s*\n\s*size:\s*"1024x1024"/);

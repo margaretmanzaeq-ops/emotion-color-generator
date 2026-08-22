@@ -36,26 +36,38 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.match(html, /把一段经历说清楚，把理解留给自己/);
   assert.match(html, /userExperience/);
   assert.match(html, /conversationEnvironment/);
+  assert.match(html, /reviewRail/);
+  assert.match(html, /评审导航/);
+  assert.match(html, /任务 · 关联 · 模型连接/);
+  assert.doesNotMatch(html, /productMenu/);
   assert.doesNotMatch(html, /Your site is taking shape|Building your site|vinext-starter/i);
 });
 
-test("provides a local model gateway setup page and health endpoint", async () => {
+test("provides a reviewer-facing read-only Agent runtime page and safe status endpoint", async () => {
   const pageResponse = await render("/settings/api");
   assert.equal(pageResponse.status, 200);
   const page = await pageResponse.text();
-  assert.match(page, /Agent 与混元生图，本地文件配置/);
+  assert.match(page, /Agent 运行架构/);
+  assert.match(page, /评审只读视图/);
   assert.match(page, /咨询师 Agent/);
   assert.match(page, /调查工作表 Agent/);
   assert.match(page, /督察 Agent/);
   assert.match(page, /氛围观察 Agent/);
-  assert.match(page, /检测并写入项目文件/);
-  assert.match(page, /正在读取项目配置文件/);
-  assert.match(page, /同一项目目录重启后配置会保留/);
-  assert.match(page, /\.moodlens\/model-gateways\.local\.json/);
-  assert.match(page, /\.moodlens\/atmosphere-gateway\.local\.json/);
+  assert.match(page, /Agent 之间如何协作/);
+  assert.match(page, /网站服务端/);
+  assert.match(page, /与其它 Agent 的关联/);
+  assert.doesNotMatch(page, /检测并写入项目文件|清除当前 Agent|type="password"/);
   const settingsSource = await readFile(new URL("../app/settings/api/page.tsx", import.meta.url), "utf8");
-  assert.match(settingsSource, /当前保存配置与实际运行状态/);
-  assert.match(settingsSource, /配置已保存，但未进入运行链路/);
+  assert.match(settingsSource, /fetch\("\/api\/agent-runtime"/);
+  assert.doesNotMatch(settingsSource, /method:\s*"POST"|method:\s*"DELETE"|apiKey/);
+
+  const runtimeResponse = await render("/api/agent-runtime");
+  assert.equal(runtimeResponse.status, 200);
+  const runtime = await runtimeResponse.json();
+  assert.deepEqual(Object.keys(runtime.agents), ["consultant", "worksheet", "supervision", "atmosphere"]);
+  assert.equal(runtime.execution, "server_side_cloudflare_worker");
+  assert.equal("apiKey" in runtime.agents.consultant, false);
+  assert.doesNotMatch(JSON.stringify(runtime), /Bearer|sk-|API_KEY/i);
 
   const statusResponse = await render("/api/model-gateway");
   assert.equal(statusResponse.status, 200);
