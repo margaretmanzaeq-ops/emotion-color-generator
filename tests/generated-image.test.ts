@@ -131,7 +131,7 @@ test("local UI contains one experience path and sends no free-form image prompt"
     readFile(new URL("../app/api/image-generation/route.ts", import.meta.url), "utf8"),
   ]);
   assert.match(pageSource, /把一段经历说清楚，把理解留给自己/);
-  assert.match(pageSource, /下载对话长图/);
+  assert.match(pageSource, /下载长图/);
   assert.doesNotMatch(pageSource, /useState<[^>]*reviewMode|setReviewMode|setChatView/);
   assert.doesNotMatch(settingsSource, /imageApiKeyDraft|setImageApiKeyDraft/);
   assert.match(settingsSource, /imageApiKeyInputRef/);

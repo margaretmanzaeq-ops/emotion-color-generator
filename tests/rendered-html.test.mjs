@@ -28,7 +28,7 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>MoodLens AI · 把一段经历说清楚，把理解留给自己<\/title>/i);
+  assert.match(html, /<title>MoodLens AI · 可修正的自我理解对话<\/title>/i);
   assert.match(html, /自我理解对话/);
   assert.doesNotMatch(html, /角色扮演入口|直接记录入口/);
   assert.match(html, /编码记录/);
@@ -4203,7 +4203,11 @@ test("keeps isolated local conversation threads and removes review and phone dis
   assert.match(page, /ConversationEnvironment/);
   assert.match(page, /ResponsePresence/);
   assert.match(page, /observeAtmosphere/);
-  assert.match(page, /stageRail/);
+  assert.doesNotMatch(page, /stageRail|现在进行到|已评估/);
+  assert.match(page, /function formatConversationTitle/);
+  assert.match(page, /title: formatConversationTitle\(createdAt\)/);
+  assert.match(page, /本地对话/);
+  assert.doesNotMatch(page, /新的自我理解对话/);
   assert.match(page, /replyMessages/);
   assert.match(page, /closureOffer/);
   assert.match(page, /生成当前完整描述/);
@@ -4217,7 +4221,7 @@ test("keeps isolated local conversation threads and removes review and phone dis
   assert.match(page, /当前话题已经稳定，可以整理、继续或结束/);
   assert.match(page, /runtimeTurnNumber = contextMessages\.filter/);
   assert.doesNotMatch(page, /六个信息域均已评估，最近的数据更新已经收敛/);
-  assert.match(page, /更新趋势/);
+  assert.doesNotMatch(page, /更新趋势/);
   assert.match(page, /模型服务暂时不可用/);
   assert.match(page, /本轮处理未完成/);
   assert.match(page, /showConvergenceActions/);

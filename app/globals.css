@@ -234,31 +234,18 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .privacyBadge, .canvasHeader > span { border: 1px solid #b8c8c5; padding: 6px 8px; color: #587070; background: #f6f9f6; font-size: 10px; }
 
 
-.sessionProgress { display: grid; gap: 5px; min-width: 154px; color: #5f7270; font-size: 10px; }
-.sessionProgress > span { justify-self: end; }
-.sessionProgress > small { justify-self: end; color: #87928f; font-size: 8px; }
-.stageRail { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; width: 154px; }
-.stageRail i { display: block; height: 5px; background: #d9e0de; transition: background .25s ease, transform .25s ease; }
-.stageRail .stageDone { background: #8bad9f; }
-.stageRail .stageCurrent { background: var(--teal); transform: scaleY(1.45); }
-.conversationGuide { display: grid; grid-template-columns: minmax(120px, .7fr) minmax(180px, 1.2fr) minmax(180px, 1.2fr) minmax(180px, 1.2fr); gap: 14px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid #dce6e2; background: #f7faf8; color: #415653; }
-.conversationGuide > div { min-width: 0; display: grid; align-content: start; gap: 4px; }
-.conversationGuide span { color: #81908c; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
-.conversationGuide strong { color: #1e655c; font-size: 14px; }
-.conversationGuide p { margin: 0; color: #536662; font-size: 11px; line-height: 1.45; }
-.chatHeaderActions { display: flex; align-items: center; gap: 14px; }
-.conversationThreadControls { display: flex; align-items: center; gap: 6px; min-width: 250px; color: #6c7c79; }
-.conversationThreadControls label { display: grid; gap: 3px; min-width: 164px; }
-.conversationThreadControls label > span { color: #87938f; font: 700 7px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
-.conversationThreadControls select { min-width: 0; border: 1px solid #b7c7c3; border-radius: 3px; padding: 6px 22px 6px 8px; color: #355c58; background: #f6f9f7; font-size: 9px; }
-.conversationThreadControls button { width: 26px; height: 26px; border: 1px solid #b4c3c0; border-radius: 3px; color: #3d6964; background: #f5f8f6; font-size: 16px; line-height: 1; cursor: pointer; }
-.conversationThreadControls button:hover { border-color: #4f7d77; background: #e8f0ed; }
+.chatHeaderActions { display: flex; align-items: flex-end; justify-content: flex-end; gap: 12px; margin-left: auto; }
+.conversationThreadControls { display: grid; grid-template-columns: minmax(152px, 1fr) auto auto auto; align-items: end; gap: 7px; min-width: 420px; border: 1px solid rgba(174, 193, 188, .72); border-radius: 12px; padding: 7px; color: #60736f; background: rgba(248, 250, 247, .82); box-shadow: 0 8px 24px rgba(40, 73, 68, .055); }
+.conversationThreadControls label { display: grid; gap: 4px; min-width: 152px; }
+.conversationThreadControls label > span { padding-left: 2px; color: #7c8c88; font: 750 8px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; }
+.conversationThreadControls select { width: 100%; min-width: 0; height: 34px; border: 1px solid #b7c8c3; border-radius: 8px; padding: 0 28px 0 10px; color: #2f5d57; background: rgba(255, 255, 253, .92); font: 750 11px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; letter-spacing: .08em; }
+.conversationThreadControls button { width: auto; min-width: 52px; height: 34px; border: 1px solid #b6c6c2; border-radius: 8px; padding: 0 10px; color: #3d6964; background: rgba(255, 255, 253, .86); font-size: 9px; font-weight: 750; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color .18s ease, background .18s ease, color .18s ease, transform .18s ease; }
+.conversationThreadControls button:hover { border-color: #4f7d77; background: #e8f0ed; transform: translateY(-1px); }
 .conversationThreadControls button:disabled { cursor: not-allowed; opacity: .45; }
-.conversationThreadControls .threadDeleteButton { color: #9a6258; }
-.conversationThreadControls > small { color: #83908d; font-size: 8px; white-space: nowrap; }
-.threadControlsCompact { min-width: 0; }
-.threadControlsCompact label { min-width: 130px; }
-.threadControlsCompact label > span { display: none; }
+.conversationThreadControls .threadNewButton { border-color: #356c65; color: #fff; background: #356c65; }
+.conversationThreadControls .threadNewButton:hover { border-color: #285a54; color: #fff; background: #285a54; }
+.conversationThreadControls .threadDeleteButton { color: #95645b; background: #fcf8f6; }
+.conversationThreadControls .threadExportButton { min-width: 78px; color: #4e655f; }
 .viewSwitch { display: inline-flex; border: 1px solid #afbfbc; padding: 2px; background: #f3f6f3; }
 .viewSwitch button { border: 0; padding: 6px 9px; color: #6a7977; background: transparent; font-size: 9px; }
 .viewSwitch .viewActive { color: #fff; background: var(--teal); }
@@ -859,7 +846,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .modeChooser { grid-template-columns: 1fr; }
   .productNote { gap: 8px; }
   .productNote > span { text-align: left; }
-  .conversationGuide { grid-template-columns: 1fr 1fr; gap: 11px 14px; }
   .conversationPanel, .canvasPanel { padding: 16px; box-shadow: 5px 6px 0 rgba(43, 71, 70, .055); }
   .preferenceGrid, .layerRecords { grid-template-columns: 1fr; }
   .consultantStyleSetup { margin: 16px 0; padding: 18px; }
@@ -870,9 +856,9 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .lockedStyleSummary small { margin-left: 0; }
   .messageList { height: 500px; padding: 20px 12px; }
   .chatHeaderActions { width: 100%; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-  .conversationThreadControls { width: 100%; min-width: 0; flex-wrap: wrap; }
-  .conversationThreadControls label { flex: 1; min-width: 0; }
-  .conversationThreadControls > small { width: 100%; }
+  .conversationThreadControls { width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .conversationThreadControls label { grid-column: 1 / -1; min-width: 0; }
+  .conversationThreadControls .threadExportButton { grid-column: 1 / -1; width: 100%; }
   .floatingCanvasTrigger { top: auto; right: 12px; bottom: 12px; width: 52px; height: 52px; border-radius: 50%; padding: 6px; }
   .floatingCanvasTrigger .miniEmblem, .floatingCanvasTrigger .emblem { width: 38px; height: 38px; }
   .floatingCanvasTrigger strong, .floatingCanvasTrigger small { display: none; }
@@ -1028,13 +1014,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .userExperience .conversationHeader { align-items: center; }
 .userExperience .conversationHeader .eyebrow { display: none; }
 .userExperience .conversationHeader h2 { font-size: 18px; }
-.userExperience .conversationGuide { grid-template-columns: 1fr; border: 0; border-left: 2px solid color-mix(in oklab, var(--atmosphere-primary) 58%, #78918b); border-radius: 0; padding: 8px 12px; background: rgba(250, 252, 248, .45); }
-.userExperience .conversationGuide > div:not(:first-child) { display: none; }
-.userExperience .conversationGuide > div:first-child { display: flex; align-items: baseline; gap: 10px; }
-.userExperience .conversationGuide strong { font: 600 15px Georgia, "Songti SC", serif; }
-.userExperience .sessionProgress > small { display: none; }
 .userExperience .chatHeaderActions { gap: 10px; }
-.userExperience .conversationThreadControls > small { display: none; }
 .chat-wide .chatViewport { max-width: 860px; }
 .userExperience .wechatFrame { margin-top: 13px; overflow: hidden; border: 1px solid rgba(193, 204, 200, .78); border-radius: 20px; background: rgba(244, 246, 242, .62); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .92); }
 .userExperience .wechatTitlebar { border-color: rgba(207, 216, 213, .78); padding: 13px 17px; background: rgba(251, 252, 248, .72); }
@@ -1178,7 +1158,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .userExperience .chatHeaderActions { align-items: flex-start; }
   .conversationThreadControls { min-width: 0; }
   .conversationThreadControls label { min-width: 0; }
-  .userExperience .sessionProgress { display: none; }
   .userExperience .wechatFrame { border-radius: 15px; }
   .userExperience .messageList { height: max(440px, calc(100dvh - 370px)); padding: 20px 12px 28px; }
   .responsePresence { margin-inline: 2px; }
@@ -1240,8 +1219,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .conversationUtilityButtons .atmosphereDock small { margin: 0; overflow: hidden; color: #778682; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
 .conversationUtilityButtons .atmosphereDockSwatch { width: 32px; height: 32px; border-width: 4px; }
 .conversationUtilityButtons .floatingCanvasTrigger > b { top: -7px; right: -7px; }
-.conversationThreadControls .threadExportButton { width: auto; min-width: 88px; padding: 0 8px; font-size: 8px; font-weight: 750; white-space: nowrap; }
-
 .message-image { width: min(92%, 650px); }
 .message-image .messageBubble { width: 100%; overflow: hidden; padding: 0; }
 .generatedImageMessage { display: grid; min-width: 0; background: #fbfcf8; }
@@ -1343,7 +1320,6 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .conversationUtilityButtons .atmosphereDock { width: 43px; min-width: 43px; min-height: 43px; grid-template-columns: 1fr; place-items: center; border-radius: 12px; padding: 6px; }
   .conversationUtilityButtons .floatingCanvasTrigger > span:nth-child(2),
   .conversationUtilityButtons .atmosphereDock > span:nth-child(2) { display: none; }
-  .conversationThreadControls .threadExportButton { min-width: 74px; padding-inline: 6px; }
   .conversationExportDialog,
   .imageGenerationDialog { top: auto; right: 0; bottom: 0; left: 0; width: 100%; max-height: 88dvh; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 20px 20px 0 0; transform: none; }
   .imageStyleOptions { grid-template-columns: 1fr; }

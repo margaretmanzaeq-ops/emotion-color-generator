@@ -13,7 +13,6 @@ import {
 } from "react";
 import { toBlob as nodeToPngBlob } from "html-to-image";
 import {
-  conversationStageIds,
   conversationStageLabels,
   createConversationState,
   createEmptyCanvas,
@@ -229,21 +228,6 @@ const modeMeta = {
   },
 } satisfies Record<ExperienceMode, { index: string; title: string; description: string }>;
 
-const closureReadinessLabels: Record<ConversationState["closureReadiness"], string> = {
-  exploring: "继续测量",
-  nearly_ready: "数据仍在收敛",
-  ready: "数据已收敛",
-};
-
-const stageNextStepDefaults: Record<ConversationState["stage"], string> = {
-  context: "补充事件、人物和触发点",
-  experience: "看看这件事在身心和情绪上留下了什么",
-  meaning: "了解你如何理解这件事，以及它意味着什么",
-  needs: "确认你想保护、恢复或改变什么",
-  action: "寻找一个现实中可以尝试的回应",
-  closure: "核对这份理解，并决定是否整理成描述",
-};
-
 const assessmentWelcome: ChatMessage[] = [
   {
     id: "assessment-welcome-1",
@@ -293,17 +277,21 @@ function emptyCheckpoint(): ConversationContextCheckpoint {
   };
 }
 
-function createConversationThread(
-  id: string,
-  title = "新的自我理解对话",
-): ConversationThread {
-  const now = new Date().toISOString();
+function formatConversationTitle(value: Date | string = new Date()) {
+  const parsed = value instanceof Date ? value : new Date(value);
+  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const part = (number: number) => String(number).padStart(2, "0");
+  return `${part(date.getMonth() + 1)}${part(date.getDate())}${part(date.getHours())}${part(date.getMinutes())}`;
+}
+
+function createConversationThread(id: string): ConversationThread {
+  const now = new Date();
   return {
     id,
     mode: "assessment",
-    title,
-    createdAt: now,
-    updatedAt: now,
+    title: formatConversationTitle(now),
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
     messages: [],
     input: "",
     userTurnCount: 0,
@@ -549,14 +537,13 @@ function sanitizeConversationThread(
     ? (raw.conversationState as Record<string, unknown>).internalUnderstanding
     : null;
   const worksheetFallback = migrateLegacyUnderstanding(legacyUnderstanding, fallback.id, canvas);
+  const createdAt = typeof raw.createdAt === "string" ? raw.createdAt.slice(0, 40) : fallback.createdAt;
   return {
     ...session,
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.slice(0, 120) : fallback.id,
     mode: "assessment",
-    title: typeof raw.title === "string" && raw.title.trim()
-      ? raw.title.trim().slice(0, 42)
-      : fallback.title,
-    createdAt: typeof raw.createdAt === "string" ? raw.createdAt.slice(0, 40) : fallback.createdAt,
+    title: formatConversationTitle(createdAt),
+    createdAt,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : fallback.updatedAt,
     canvas,
     canvasHistory: sanitizeCanvasHistory(raw.canvasHistory),
@@ -1995,21 +1982,6 @@ export default function Home() {
       fullHistory: command === "checkpoint" || command === "finish",
       semanticThread: runtimeConversationState.semanticThread,
     });
-    if (currentThread && currentThread.title.startsWith("新的 ") && !command) {
-      installConversationWorkspace({
-        ...conversationWorkspaceRef.current,
-        threads: {
-          ...conversationWorkspaceRef.current.threads,
-          [activeConversationId]: {
-            ...currentThread,
-            title: shownContent.replace(/\s+/g, " ").slice(0, 42) || currentThread.title,
-            contextVersion: contextPacket.contextVersion,
-            checkpoint: contextCheckpoint(contextPacket),
-            updatedAt: new Date().toISOString(),
-          },
-        },
-      });
-    }
     setMessages(nextMessages);
     setInput("");
     setIsSending(true);
@@ -2807,11 +2779,11 @@ export default function Home() {
     }
   }
 
-  function conversationControls(compact = false) {
+  function conversationControls() {
     return (
-      <div className={compact ? "conversationThreadControls threadControlsCompact" : "conversationThreadControls"}>
+      <div className="conversationThreadControls">
         <label>
-          <span>当前对话</span>
+          <span>本地对话</span>
           <select
             aria-label="切换当前对话"
             value={activeConversationId}
@@ -2833,7 +2805,7 @@ export default function Home() {
           title="新建独立对话"
           aria-label="新建独立对话"
         >
-          +
+          新建
         </button>
         <button
           className="threadDeleteButton"
@@ -2843,7 +2815,7 @@ export default function Home() {
           title="删除当前对话"
           aria-label="删除当前对话"
         >
-          ×
+          删除
         </button>
         <button
           className="threadExportButton"
@@ -2852,13 +2824,8 @@ export default function Home() {
           disabled={isSending || conversationExportRendering || !messages.length}
           title="下载包含全部聊天气泡的单张长图"
         >
-          下载对话长图
+          下载长图
         </button>
-        {!compact && activeThread && (
-          <small>
-            检查点 v{activeThread.checkpoint.contextVersion} · 已压缩 {activeThread.checkpoint.compactedMessageCount} 条
-          </small>
-        )}
       </div>
     );
   }
@@ -2953,52 +2920,8 @@ export default function Home() {
                 <div className="chatHeaderActions">
                   {conversationControls()}
                   {conversationUtilityButtons("header")}
-                  <div className="sessionProgress">
-                    <span>
-                      {sessionComplete
-                        ? "本次已结束"
-                        : `${conversationStageLabels[conversationState.stage]} · ${closureReadinessLabels[conversationState.closureReadiness]} · 已评估 ${conversationState.assessedLayers.length}/6`}
-                    </span>
-                    {!sessionComplete && (
-                      <small>
-                        更新趋势 {conversationState.updateHistory.length ? conversationState.updateHistory.join(" → ") : "等待数据"}
-                        {conversationState.unresolvedLayers.length ? ` · 未决 ${conversationState.unresolvedLayers.length}` : " · 无未决项"}
-                        {activeThread ? ` · 上下文 v${activeThread.checkpoint.contextVersion}` : ""}
-                      </small>
-                    )}
-                    <div className="stageRail" aria-label={`当前对话阶段：${conversationStageLabels[conversationState.stage]}`}>
-                      {conversationStageIds.map((stage, index) => {
-                        const currentIndex = conversationStageIds.indexOf(conversationState.stage);
-                        const state = index < currentIndex ? "stageDone" : index === currentIndex ? "stageCurrent" : "";
-                        return <i className={state} key={stage} title={conversationStageLabels[stage]} />;
-                      })}
-                    </div>
-                  </div>
                 </div>
               </div>
-
-              {!sessionComplete && (
-                <aside className="conversationGuide" aria-label="当前对话进程">
-                  <div>
-                    <span>现在进行到</span>
-                    <strong>{conversationStageLabels[conversationState.stage]}</strong>
-                  </div>
-                  <div>
-                    <span>当前焦点</span>
-                    <p>{conversationState.focus || "从你刚才说的具体内容开始"}</p>
-                  </div>
-                  <div>
-                    <span>下一步</span>
-                    <p>{conversationState.missing || stageNextStepDefaults[conversationState.stage]}</p>
-                  </div>
-                  <div>
-                    <span>已确认</span>
-                    <p>{conversationState.formulationStatus === "confirmed" && conversationState.centralPattern
-                      ? conversationState.centralPattern
-                      : "共同模式还在校准中"}</p>
-                  </div>
-                </aside>
-              )}
 
               {!preferences.style.locked ? (
                 <div className="consultantStyleSetup">
