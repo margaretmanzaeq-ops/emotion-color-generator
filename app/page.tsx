@@ -2909,9 +2909,10 @@ export default function Home() {
         </header>
         <nav>
           <Link href="/settings/api"><span>01</span><strong>Agent API 配置</strong><small>任务 · 关联 · 模型连接</small></Link>
-          <Link href="/architecture"><span>02</span><strong>对话逻辑图</strong><small>查看完整运行链路</small></Link>
-          <Link href="/debug"><span>03</span><strong>调试日志</strong><small>检查工具与轮次轨迹</small></Link>
-          <Link href="/prd"><span>04</span><strong>Agent PRD</strong><small>产品合同与评测设计</small></Link>
+          <Link href="/theory"><span>02</span><strong>理论基础</strong><small>文献 · 编码 · 完整词表</small></Link>
+          <Link href="/architecture"><span>03</span><strong>对话逻辑图</strong><small>查看完整运行链路</small></Link>
+          <Link href="/debug"><span>04</span><strong>调试日志</strong><small>检查工具与轮次轨迹</small></Link>
+          <Link href="/prd"><span>05</span><strong>Agent PRD</strong><small>产品合同与评测设计</small></Link>
         </nav>
       </aside>
 

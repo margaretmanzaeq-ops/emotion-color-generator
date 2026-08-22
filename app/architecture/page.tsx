@@ -35,6 +35,7 @@ export default function ArchitecturePage() {
         </div>
         <nav aria-label="架构页面导航">
           <Link href="/">体验对话 Demo</Link>
+          <Link href="/theory">理论与编码</Link>
           <Link href="/settings/api">Agent 运行状态</Link>
           <Link href="/debug">调试日志</Link>
           <Link href="/prd">Agent PRD</Link>
@@ -46,7 +47,7 @@ export default function ArchitecturePage() {
         <div><span>函数工具合同</span><strong>12</strong><small>所有参数经服务端验证</small></div>
         <div><span>理论本体条目</span><strong>173</strong><small>六层共享语义源</small></div>
         <div><span>服务器数据库</span><strong>0</strong><small>当前为浏览器本地持久化</small></div>
-        <div><span>自动化测试</span><strong>158</strong><small>行为、协议、构建与边界</small></div>
+        <div><span>自动化测试</span><strong>159</strong><small>行为、协议、构建与边界</small></div>
       </section>
 
       <section className={styles.truthBanner}>
@@ -62,7 +63,7 @@ export default function ArchitecturePage() {
 
       <footer className={styles.footer}>
         <div><strong>架构审计口径</strong><p>只陈列当前仓库中可定位的 Agent、工具、规则、状态和基础设施；未实现的数据库、队列、账户系统不会被包装成现有能力。</p></div>
-        <div><Link href="/prd">继续查看产品合同</Link><Link href="/debug">查看真实运行轨迹</Link></div>
+        <div><Link href="/theory">查看理论与编码</Link><Link href="/prd">继续查看产品合同</Link><Link href="/debug">查看真实运行轨迹</Link></div>
       </footer>
     </main>
   );

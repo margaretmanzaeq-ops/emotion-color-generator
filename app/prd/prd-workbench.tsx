@@ -327,6 +327,7 @@ export default function PrdWorkbench() {
         </div>
         <div className={styles.topActions}>
           <span>{hydrated ? notice : "正在读取草稿"}</span>
+          <Link href="/theory">理论与编码</Link>
           <Link href="/architecture">系统架构</Link>
           <Link href="/">返回产品</Link>
         </div>

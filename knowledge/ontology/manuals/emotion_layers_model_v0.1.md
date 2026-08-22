@@ -156,7 +156,7 @@
 - Ortony, A., Clore, G. L., & Collins, A. (1988). *The Cognitive Structure of Emotions*. Cambridge University Press.
 - Smith, C. A., & Lazarus, R. S. (1993). Appraisal components, core relational themes, and the emotions. *Cognition and Emotion, 7*(3-4), 233-269. https://doi.org/10.1080/02699939308409189
 - Cowen, A. S., & Keltner, D. (2017). Self-report captures 27 distinct categories of emotion bridged by continuous gradients. *PNAS, 114*(38), E7900-E7909. https://doi.org/10.1073/pnas.1702247114
-- Zupan, Z., et al. (2023). Categorising emotion words is affected by available response options. *PLOS ONE, 18*(1), e0278101.
+- Zupan, B., Dempsey, L., & Hartwell, K. (2023). Categorising emotion words: The influence of response options. *Language and Cognition, 15*(1), 29–52. https://doi.org/10.1017/langcog.2022.24
 - Thomson, D. M. H., & Crocker, C. (2013). A data-driven classification of feelings. *Food Quality and Preference, 27*(2), 137-152. https://doi.org/10.1016/j.foodqual.2012.09.002
 - Plutchik, R. (1980). *Emotion: A Psychoevolutionary Synthesis*. Harper & Row.
 - Panksepp, J. (2010). Affective neuroscience of the emotional BrainMind: Evolutionary perspectives and implications for understanding depression. *Dialogues in Clinical Neuroscience, 12*(4), 533-545.

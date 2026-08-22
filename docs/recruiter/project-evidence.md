@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | 单一自我理解任务已有端到端原型 | `implemented` | `/demo`、`/architecture`、核心源码 | 不是医疗产品 |
 | 无 Key 固定案例可稳定展示模块交接 | `implemented` | `/demo`、`lib/demo-case.ts` | 人工策划、脱敏的确定性回放，不是在线模型输出 |
-| 137 项核心测试与 7 项环境 UI 测试已通过 | `automated_verified` | `tests/`、冷启动验收记录 | 代码与契约证据，不是用户帮助性结果 |
+| 139 项服务端/渲染契约测试与 20 项 TypeScript 状态/UI 测试已通过 | `automated_verified` | `tests/`、冷启动验收记录 | 代码与契约证据，不是用户帮助性结果 |
 | HY3 已通过四级接入检测 | `automated_verified` | 本机 `/settings/api` 健康记录 | 接入门不等于 24 例质量评测 |
 | 24 例双模型自动合同已运行 | `model_evaluated` | `docs/recruiter/model-evaluation.md`、`evaluation/results/model-eval-latest.json` | HY3 工具协议 24/24、严格证据失败 11、关键案例 3/8；DeepSeek 工具协议 4/24；均未过质量门 |
 | 12 例 A/B 消融已运行 | `model_evaluated` | `docs/recruiter/architecture-ablation.md`、原始 JSON | Harness 证据失败 11→5，但调用 12→36、总延迟约 34→94 秒、纠正同为 3/4；人工帮助性待评 |

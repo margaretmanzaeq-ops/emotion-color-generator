@@ -35,7 +35,7 @@ export default function EvidencePage() {
           <h1>项目证据账本</h1>
           <p>把“做了什么、验证了什么、还不知道什么”分开呈现。数据更新时间以各项记录为准，不用自动化测试代替用户结果。</p>
         </div>
-        <nav><Link href="/demo">招聘评审入口</Link><Link href="/architecture">系统架构</Link><Link href="/prd">当前 PRD</Link><Link href="/">返回产品</Link></nav>
+        <nav><Link href="/demo">招聘评审入口</Link><Link href="/theory">理论与编码</Link><Link href="/architecture">系统架构</Link><Link href="/prd">当前 PRD</Link><Link href="/">返回产品</Link></nav>
       </header>
 
       <section className="demoEvidenceBand" aria-label="证据成熟度定义">
@@ -49,7 +49,7 @@ export default function EvidencePage() {
         <div className="demoSectionTitle"><span>01</span><div><h2>当前可复核事实</h2><p>截至 2026-08-22 的项目状态；模型质量和用户帮助性仍遵守独立门槛。</p></div></div>
         <div className="demoCanvasGrid">
           <details open><summary><span>实现</span><div><strong>端到端研究原型</strong><small>implemented</small></div></summary><dl><div><dt>范围</dt><dd>对话、工作表、督察、六层画布、调试账本、可关闭关系环境旁路</dd></div><div><dt>公开体验</dt><dd>固定、脱敏、无 Key 的确定性回放</dd></div></dl></details>
-          <details open><summary><span>测试</span><div><strong>144 项自动化回归</strong><small>automated_verified</small></div></summary><dl><div><dt>组成</dt><dd>137 项核心代码/契约测试 + 7 项环境 UI 测试</dd></div><div><dt>边界</dt><dd>不称为模型评测、用户研究或效果数据</dd></div></dl></details>
+          <details open><summary><span>测试</span><div><strong>159 项自动化回归</strong><small>automated_verified</small></div></summary><dl><div><dt>组成</dt><dd>139 项服务端/渲染契约测试 + 20 项 TypeScript 状态与 UI 测试</dd></div><div><dt>边界</dt><dd>不称为模型评测、用户研究或效果数据</dd></div></dl></details>
           <details open><summary><span>模型</span><div><strong>接入门通过，双候选质量门未过</strong><small>{evaluation.status}</small></div></summary><dl><div><dt>HY3 接入</dt><dd>当前本机配置已通过连接、普通对话、工具、正式画布与主动收束四级检测</dd></div><div><dt>质量筛选</dt><dd>{completedModelRuns ? `${completedModelRuns} 条双候选主筛选运行已记录；两个候选均未入选，帮助性盲评仍待完成。` : "数据与运行脚本已版本化；当前尚无结果，不宣布主模型。"}</dd></div></dl></details>
           <details open><summary><span>知识</span><div><strong>83 张来源卡待专业审核</strong><small>runtime rules: 0</small></div></summary><dl><div><dt>运行时</dt><dd>0 条专业规则启用；严格审核门没有被绕过</dd></div><div><dt>表述边界</dt><dd>72 个合成 draft 案例只用于参考，不称作真实模型或用户评测</dd></div></dl></details>
         </div>

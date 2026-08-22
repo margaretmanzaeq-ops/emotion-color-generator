@@ -1144,7 +1144,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 @media (max-width: 980px) {
   .userExperience { padding-right: 34px; }
   .reviewRail, .conversationStarted .reviewRail { position: static; width: 100%; margin-top: 14px; }
-  .reviewRail nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .reviewRail nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .reviewRail nav a { min-height: 82px; border-right: 1px solid #dce4e1; border-bottom: 0; }
   .reviewRail nav a:last-child { border-right: 0; }
   .reviewRail nav a:hover, .reviewRail nav a:focus-visible { border-left: 0; border-top: 4px solid #b59155; padding: 9px 12px 13px; transform: translateY(-2px); }
@@ -1169,7 +1169,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .reviewRail nav { grid-template-columns: 1fr 1fr; }
   .reviewRail nav a { border-right: 1px solid #dce4e1; border-bottom: 1px solid #dce4e1; }
   .reviewRail nav a:nth-child(2n) { border-right: 0; }
-  .reviewRail nav a:nth-last-child(-n + 2) { border-bottom: 0; }
+  .reviewRail nav a:last-child { grid-column: 1 / -1; border-right: 0; border-bottom: 0; }
   .conversationThreshold .conversationPanel { padding: 0; }
   .consultantStyleSetup { margin: 16px auto; border-radius: 18px; padding: 20px 16px; }
   .personaSelector { grid-template-columns: 1fr 1fr; }

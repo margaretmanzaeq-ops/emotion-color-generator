@@ -39,8 +39,51 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.match(html, /reviewRail/);
   assert.match(html, /评审导航/);
   assert.match(html, /任务 · 关联 · 模型连接/);
+  assert.match(html, /理论基础/);
+  assert.match(html, /文献 · 编码 · 完整词表/);
   assert.doesNotMatch(html, /productMenu/);
   assert.doesNotMatch(html, /Your site is taking shape|Building your site|vinext-starter/i);
+});
+
+test("renders the literature-grounded theory foundation, full ontology explorer, and reviewer downloads", async () => {
+  const response = await render("/theory");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  const [pageSource, workbenchSource, theoryData, catalog, csv, ontologyDownload, readingGuide, bibtex] = await Promise.all([
+    readFile(new URL("../app/theory/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/theory/theory-workbench.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/theory/theory-data.ts", import.meta.url), "utf8"),
+    readFile(new URL("../knowledge/ontology/sources/literature-catalog.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../public/downloads/moodlens-emotion-codebook-v0.1.csv", import.meta.url), "utf8"),
+    readFile(new URL("../public/downloads/moodlens-emotion-ontology-v0.1.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../public/downloads/moodlens-theory-reading-guide.md", import.meta.url), "utf8"),
+    readFile(new URL("../public/downloads/moodlens-references.bib", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(html, /从情绪理论到/);
+  assert.match(html, /可修正的编码系统/);
+  assert.match(html, /定向文献综述 · 非诊断量表/);
+  assert.match(html, /“难受”不是一个等待被 AI 猜中的标签/);
+  assert.match(html, /从“七步往下走”改为“六域同时核对”/);
+  assert.match(html, /六个经验域，一套明确的解释权限/);
+  assert.match(html, /完整编码审阅器/);
+  assert.match(html, /文献不是装饰/);
+  assert.match(html, /下载可复核资料/);
+  assert.match(html, /本站不重新分发受版权保护的论文和图书 PDF/);
+  assert.doesNotMatch(html, /PLOS ONE, 18\(1\), e0278101/);
+
+  assert.match(workbenchSource, /3\.05\.02/);
+  assert.match(workbenchSource, /检索代码、名称、定义或来源/);
+  assert.match(workbenchSource, /条目级来源链/);
+  assert.match(theoryData, /ontologyEntries\.filter/);
+  assert.equal(catalog.items.length, 12);
+  assert.equal(catalog.items.filter((item) => item.ontologyKey).length, 11);
+  assert.equal(catalog.items.find((item) => item.id === "zupan2023").doi, "10.1017/langcog.2022.24");
+  assert.equal(ontologyDownload.entries.length, 173);
+  assert.equal(csv.trim().split(/\r?\n/).length, 174);
+  assert.match(readingGuide, /开放获取论文只链接到作者、期刊或公共学术档案/);
+  assert.equal((bibtex.match(/^@/gm) ?? []).length, 12);
+  assert.match(pageSource, /moodlens-emotion-codebook-v0\.1\.csv/);
 });
 
 test("provides a reviewer-facing read-only Agent runtime page and safe status endpoint", async () => {
@@ -4053,8 +4096,9 @@ test("keeps model access server-side and exposes bounded canvas tools", async ()
   assert.match(packageJson, /"dev": "node scripts\/run-local-app\.mjs dev"/);
   assert.match(
     packageJson,
-    /"ontology:generate": "node scripts\/generate-emotion-color-codebook\.mjs && node scripts\/generate-emotion-ontology\.mjs"/,
+    /"ontology:generate": "node scripts\/generate-emotion-color-codebook\.mjs && node scripts\/generate-emotion-ontology\.mjs && node scripts\/generate-theory-downloads\.mjs"/,
   );
+  assert.match(packageJson, /"theory:downloads": "node scripts\/generate-theory-downloads\.mjs"/);
   assert.match(envExample, /DEEPSEEK_MODEL="deepseek-v4-flash"/);
   assert.match(envExample, /CONSULTANT_BASE_URL="https:\/\/tokenhub\.tencentmaas\.com\/v1"/);
   assert.match(envExample, /CONSULTANT_MODEL="hy3"/);

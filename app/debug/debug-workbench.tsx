@@ -138,6 +138,7 @@ export default function DebugWorkbench() {
         </div>
         <nav>
           <Link href="/">返回对话</Link>
+          <Link href="/theory">理论与编码</Link>
           <Link href="/architecture">后端架构</Link>
         </nav>
       </header>
