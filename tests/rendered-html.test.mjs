@@ -609,7 +609,7 @@ test("renders a code-audited interactive Agent architecture, coupling explorer, 
   assert.match(pageSource, /supervisionCheckpointStore\.saveIfNewer/);
   assert.doesNotMatch(pageSource, /applySupervisionCheckpoint\(/);
   assert.doesNotMatch(html, /后端架构工具台|精修清单|循环修复/);
-  assert.match(html, /href="\/debug"/);
+  assert.match(html, /href="\/runtime-log"/);
 
   const knowledge = JSON.parse(
     await readFile(new URL("../app/dialogue-knowledge.json", import.meta.url), "utf8"),
@@ -619,26 +619,41 @@ test("renders a code-audited interactive Agent architecture, coupling explorer, 
   assert.ok(knowledge.professionalSourceSlots.length >= 4);
 });
 
-test("renders the local debug log manager without exposing logs to model context", async () => {
-  const response = await render("/debug");
+test("renders the architecture-linked runtime log without exposing records to model context", async () => {
+  const response = await render("/runtime-log");
   assert.equal(response.status, 200);
   const html = await response.text();
   const runtimeSource = await readFile(new URL("../lib/conversation-runtime.ts", import.meta.url), "utf8");
   const logSource = await readFile(new URL("../lib/debug-log-client.ts", import.meta.url), "utf8");
   const retentionSource = await readFile(new URL("../lib/debug-log-retention.ts", import.meta.url), "utf8");
   const logContractSource = await readFile(new URL("../lib/debug-log.ts", import.meta.url), "utf8");
+  const workbenchSource = await readFile(new URL("../app/runtime-log/runtime-log-workbench.tsx", import.meta.url), "utf8");
+  const architectureSource = await readFile(new URL("../app/architecture/architecture-data.ts", import.meta.url), "utf8");
   const contextSource = await readFile(new URL("../lib/conversation-context.ts", import.meta.url), "utf8");
-  assert.match(html, /调试日志/);
-  assert.match(html, /谈话还原/);
-  assert.match(html, /技术轨迹/);
+  assert.match(html, /运行日志/);
+  assert.match(html, /装置行动链/);
+  assert.match(html, /对话与督察还原/);
+  assert.match(html, /它记录系统怎样行动/);
+  assert.match(html, /Agent 评估/);
   assert.match(runtimeSource, /window\.location\.pathname/);
   assert.match(runtimeSource, /putDebugTurnRecord/);
   assert.match(runtimeSource, /fetch\("\/api\/chat"/);
+  assert.match(runtimeSource, /worksheet_agent/);
+  assert.match(runtimeSource, /atmosphere_agent/);
+  assert.match(runtimeSource, /supervisor_agent/);
+  assert.match(logContractSource, /moodlens_runtime_turn_v1/);
+  assert.match(logContractSource, /architectureVersion: "2026-08-23"/);
+  assert.match(logContractSource, /capturesHiddenReasoning: false/);
+  for (const component of ["consultant_agent", "worksheet_agent", "supervisor_agent", "atmosphere_agent", "runtime_ledger"]) {
+    assert.match(workbenchSource, new RegExp(component));
+    assert.match(architectureSource, new RegExp(component));
+  }
   assert.match(logSource, /moodlens-debug-logs/);
   assert.match(logSource, /selectDebugLogRemovalIds\(all, debugLogRetention\)/);
   assert.match(retentionSource, /ordered\.length - retention\.maxTurns/);
   assert.match(logContractSource, /maxTurns:\s*5_000/);
   assert.doesNotMatch(contextSource, /DebugTurnRecord|moodlens-debug-logs/);
+  assert.doesNotMatch(html, /调试日志|调试账本/);
 });
 
 test("exposes configurable supervision cadence and skips model review before the interval", async () => {

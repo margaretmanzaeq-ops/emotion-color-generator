@@ -193,6 +193,78 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .debugTechnicalGrid summary { color: #315957; font-size: 11px; font-weight: 700; cursor: pointer; }
 .debugTechnicalGrid pre { max-height: 420px; overflow: auto; margin-top: 12px; padding: 14px; color: #304b49; background: #edf2ef; font: 10px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
 .debugEmpty { margin: 0; padding: 40px 20px; color: #71817e; font-size: 11px; text-align: center; }
+.runtimeLogPage { background:
+  radial-gradient(circle at 8% 2%, rgba(197, 218, 209, .42), transparent 34rem),
+  radial-gradient(circle at 94% 7%, rgba(229, 206, 171, .28), transparent 30rem),
+  #f3f5f1;
+}
+.runtimeLogHeader { align-items: center; }
+.runtimeLogHeader h1 { color: #245650; font-size: clamp(38px, 5vw, 62px); line-height: 1; }
+.runtimeLogHeader p:not(.eyebrow) { max-width: 860px; font-size: 13px; }
+.runtimePurpose, .runtimeCoverage, .runtimeEvaluation { max-width: 1680px; margin: 0 auto; padding: 32px 34px; }
+.runtimePurpose { display: grid; grid-template-columns: minmax(260px, .7fr) minmax(0, 1.7fr); gap: 28px; border-bottom: 1px solid #aebdba; }
+.runtimePurpose > header span, .runtimeCoverage > header span, .runtimeEvaluation > header span { color: #a47f43; font: 800 8px ui-monospace, monospace; letter-spacing: .14em; }
+.runtimePurpose h2, .runtimeCoverage h2, .runtimeEvaluation h2 { margin: 8px 0 10px; color: #2c5a54; font: 600 clamp(22px, 2.7vw, 34px)/1.18 Georgia, "Songti SC", serif; }
+.runtimePurpose > header p, .runtimeCoverage > header p, .runtimeEvaluation > header p { margin: 0; color: #687a76; font-size: 10px; line-height: 1.8; }
+.runtimePurpose > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #c8d3cf; }
+.runtimePurpose article { min-height: 140px; padding: 18px; background: rgba(251, 252, 248, .96); }
+.runtimePurpose article b, .runtimeEvaluation article b { color: #b08a4b; font: 800 11px ui-monospace, monospace; }
+.runtimePurpose article strong, .runtimeEvaluation article strong { display: block; margin-top: 12px; color: #315d57; font-size: 12px; }
+.runtimePurpose article p, .runtimeEvaluation article p { margin: 8px 0 0; color: #687a76; font-size: 9px; line-height: 1.7; }
+.runtimeCoverage { border-bottom: 1px solid #aebdba; }
+.runtimeCoverage > header { display: grid; grid-template-columns: minmax(280px, .8fr) minmax(320px, 1.1fr) auto; align-items: end; gap: 26px; }
+.runtimeCoverage > header a { border: 1px solid #78948e; padding: 9px 12px; color: #315d57; background: #fff; font-size: 9px; font-weight: 750; text-decoration: none; }
+.runtimeCoverageTable { margin-top: 20px; border: 1px solid #afbfbb; overflow: hidden; }
+.runtimeCoverageTable > div { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(110px, .45fr) minmax(280px, 1.35fr) minmax(270px, 1.15fr); border-top: 1px solid #ced8d5; background: rgba(251, 252, 248, .96); }
+.runtimeCoverageTable > div:first-child { border-top: 0; color: #fff; background: #315f5b; }
+.runtimeCoverageTable span, .runtimeCoverageTable strong, .runtimeCoverageTable code { border-right: 1px solid #ced8d5; padding: 11px 13px; font-size: 8px; line-height: 1.55; }
+.runtimeCoverageTable span:first-child { color: #315d57; font-weight: 800; }
+.runtimeCoverageTable code { border-right: 0; color: #61736e; background: #f2f5f2; font: 7px/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+.runtimeCoverageNote { margin: 13px 0 0; border-left: 3px solid #b08a4b; padding: 9px 12px; color: #6d746a; background: #fffaf0; font-size: 9px; line-height: 1.7; }
+.runtimeEvaluation { display: grid; grid-template-columns: minmax(240px, .62fr) minmax(0, 1.8fr); gap: 26px; border-bottom: 1px solid #aebdba; }
+.runtimeEvaluation > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: #cad4d1; }
+.runtimeEvaluation article { min-height: 175px; padding: 17px; background: #f9faf7; }
+.runtimeEvaluation article small { display: block; border-top: 1px solid #d4ddda; margin-top: 10px; padding-top: 9px; color: #7b8884; font-size: 8px; line-height: 1.6; }
+.runtimeEmpty strong { display: block; margin-bottom: 8px; color: #315d57; font-size: 12px; }
+.runtimeEmpty p { margin: 0 auto 12px; max-width: 300px; line-height: 1.7; white-space: normal; }
+.runtimeEmpty a { color: #2d675f; font-weight: 800; }
+.runtimeLegacyNotice { border-left: 3px solid #b08a4b; margin-top: 18px; padding: 11px 13px; background: #fff8e9; }
+.runtimeLegacyNotice strong { color: #775d31; font-size: 10px; }
+.runtimeLegacyNotice p { margin: 5px 0 0; color: #756b59; font-size: 9px; line-height: 1.6; }
+.runtimeTimeline { display: grid; gap: 0; margin: 22px 0 0; padding: 0; list-style: none; }
+.runtimeTimeline > li { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; }
+.runtimeSequence { position: relative; display: flex; justify-content: center; }
+.runtimeSequence::after { position: absolute; z-index: 0; top: 25px; bottom: -4px; width: 1px; background: #bdc9c6; content: ""; }
+.runtimeTimeline > li:last-child .runtimeSequence::after { display: none; }
+.runtimeSequence span { position: relative; z-index: 1; display: grid; place-items: center; width: 29px; height: 29px; border: 1px solid #9cafaa; border-radius: 50%; color: #315d57; background: #f8faf7; font: 800 8px ui-monospace, monospace; }
+.runtimeTimeline > li[data-status="failed"] .runtimeSequence span { border-color: #b55c51; color: #9b473f; background: #fff0ed; }
+.runtimeTimeline > li[data-status="degraded"] .runtimeSequence span, .runtimeTimeline > li[data-status="stale"] .runtimeSequence span { border-color: #b08a4b; color: #80612f; background: #fff8e8; }
+.runtimeTimeline article { margin-bottom: 12px; border: 1px solid #bbc9c5; padding: 15px 17px; background: rgba(252, 253, 250, .96); }
+.runtimeTimeline article > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border: 0; padding: 0; }
+.runtimeTimeline article header small { color: #84918d; font: 700 7px ui-monospace, monospace; }
+.runtimeTimeline article h3 { margin: 4px 0 0; color: #315c56; font-size: 12px; }
+.runtimeTimeline article header b { border: 1px solid #9fb4ae; border-radius: 999px; padding: 4px 7px; color: #3c6b63; background: #edf5f1; font-size: 7px; }
+.runtimeTimeline article header b[data-status="failed"], .runtimeTimeline article header b[data-status="degraded"] { border-color: #c9a17a; color: #8a5d32; background: #fff4e8; }
+.runtimeTimeline article header b[data-status="skipped"], .runtimeTimeline article header b[data-status="queued"] { color: #71807c; background: #f2f4f2; }
+.runtimeTimeline article h4 { margin: 13px 0 5px; color: #334e4a; font-size: 11px; }
+.runtimeTimeline article > p { margin: 0; color: #687a76; font-size: 9px; line-height: 1.7; }
+.runtimeTimeline dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 13px 0 0; background: #d3dcda; }
+.runtimeTimeline dl div { padding: 9px 10px; background: #f2f5f2; }
+.runtimeTimeline dt { color: #83908c; font-size: 7px; }
+.runtimeTimeline dd { margin: 4px 0 0; color: #506a65; font-size: 8px; line-height: 1.5; }
+.runtimeEvidence { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 11px; }
+.runtimeEvidence strong { margin-right: 3px; color: #6e7c78; font-size: 7px; }
+.runtimeEvidence code { border: 1px solid #c5cfcc; padding: 4px 6px; color: #526e68; background: #f5f7f4; font-size: 7px; overflow-wrap: anywhere; }
+.runtimeTimeline .runtimeEvaluable { border-top: 1px dashed #c6d0cd; margin-top: 11px; padding-top: 9px; color: #7a6c53; font-size: 8px; }
+.runtimePresence, .runtimeStateDiff { border-top: 1px solid #becbc8; margin-top: 22px; padding-top: 17px; }
+.runtimePresence h3, .runtimeStateDiff h3 { margin: 0 0 11px; color: #315d57; font-size: 11px; }
+.runtimePresence > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.runtimePresence span { border: 1px solid #cad2d0; padding: 5px 7px; color: #8a9592; background: #f2f4f2; font-size: 7px; }
+.runtimePresence span[data-captured="true"] { border-color: #77a69a; color: #2f6c60; background: #e8f4ee; }
+.runtimePresence > p, .runtimeStateDiff p { margin: 10px 0 0; color: #74817d; font-size: 8px; line-height: 1.6; }
+.runtimeRaw { border-top: 1px solid #c8d2cf; margin-top: 20px; padding-top: 14px; }
+.runtimeRaw summary { color: #315d57; font-size: 9px; font-weight: 800; cursor: pointer; }
+.runtimeRaw pre { max-height: 460px; overflow: auto; padding: 14px; color: #415d58; background: #edf2ef; font: 9px/1.6 ui-monospace, monospace; white-space: pre-wrap; }
 .roleWorkbench { display: grid; gap: 24px; padding: 28px max(34px, calc((100vw - 1612px) / 2)) 36px; background: #f8f9f7; }
 .roleFlow { display: grid; grid-template-columns: minmax(132px, 1fr) 24px minmax(142px, 1.05fr) 24px minmax(148px, 1.08fr) 24px minmax(148px, 1.08fr) 24px minmax(148px, 1.08fr); gap: 8px; align-items: center; }
 .roleFlow > div { min-height: 145px; border: 1px solid #bdc8c5; border-top: 3px solid #477873; padding: 16px; background: #fff; }
@@ -834,6 +906,20 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .debugLogList { max-height: 360px; border-right: 0; border-bottom: 1px solid #becbc8; }
   .debugDetail { padding: 20px 16px 30px; }
   .debugTranscript article { max-width: 92%; }
+  .runtimePurpose, .runtimeCoverage, .runtimeEvaluation { padding: 24px 16px; }
+  .runtimePurpose, .runtimeEvaluation { grid-template-columns: 1fr; }
+  .runtimePurpose > div { grid-template-columns: 1fr; }
+  .runtimePurpose article { min-height: 0; }
+  .runtimeCoverage > header { grid-template-columns: 1fr; align-items: start; }
+  .runtimeCoverage > header a { width: max-content; }
+  .runtimeCoverageTable { overflow-x: auto; }
+  .runtimeCoverageTable > div { min-width: 820px; }
+  .runtimeEvaluation > div { grid-template-columns: 1fr 1fr; }
+  .runtimeEvaluation article { min-height: 150px; }
+  .runtimeTimeline > li { grid-template-columns: 31px minmax(0, 1fr); gap: 7px; }
+  .runtimeSequence span { width: 25px; height: 25px; }
+  .runtimeTimeline article { padding: 13px; }
+  .runtimeTimeline dl { grid-template-columns: 1fr; }
   .roleWorkbench { padding: 22px 16px 28px; }
   .roleFlow { grid-template-columns: 1fr; }
   .roleFlow > i { transform: rotate(90deg); }

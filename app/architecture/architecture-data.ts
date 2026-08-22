@@ -101,7 +101,7 @@ export const architectureNodes: ArchitectureNode[] = [
     responsibility: ["生成 conversationId、turnId 与 turnNumber", "控制同步/异步调用顺序", "合并 Agent 返回的版本化状态", "处理失败、重试、画布展示和气泡节奏"],
     boundaries: ["这是 MVP 的客户端编排，不是持久化工作流引擎", "页面刷新依赖本地状态恢复", "不能把异步旁路结果写回已开始的旧轮次"],
     inputs: ["用户操作", "当前 Thread 状态", "本地检查点", "Agent API 返回"],
-    outputs: ["完整 Turn Envelope", "UI 状态", "调试记录", "下一轮输入"],
+    outputs: ["完整 Turn Envelope", "UI 状态", "运行事件", "下一轮输入"],
     tools: [], evidence: ["app/page.tsx", "lib/conversation-runtime.ts"],
   },
   {
@@ -272,11 +272,11 @@ export const architectureNodes: ArchitectureNode[] = [
     inputs: ["Verified Atmosphere Event"], outputs: ["CSS Visual State", "Atmosphere Inspector"], tools: [], evidence: ["lib/atmosphere-ui.ts", "app/page.tsx"],
   },
   {
-    id: "debug_ledger", index: "S6", category: "state", name: "可观测调试账本", shortName: "调试账本", kind: "浏览器 IndexedDB", status: "live",
+    id: "runtime_ledger", index: "S6", category: "state", name: "系统运行账本", shortName: "运行账本", kind: "浏览器 IndexedDB", status: "live",
     execution: "用户浏览器", api: "无模型读取权限",
-    summary: "记录每轮请求、模型、工具轨迹、状态前后、督察结果、错误与耗时，支持本机筛选、导出和删除。",
-    responsibility: ["Turn-level trace", "失败诊断", "督察与咨询师对照", "保留策略"], boundaries: ["不进入任何 Agent 上下文", "只在当前浏览器可见", "自动按天数和容量清理"],
-    inputs: ["Runtime Events", "Tool Traces", "Diagnostics"], outputs: ["Debug Turn Records"], tools: [], evidence: ["lib/debug-log-client.ts", "lib/debug-log.ts", "app/debug/"],
+    summary: "按架构节点记录每轮 Agent、确定性装置、工具、状态前后、错误与耗时，为迭代复现和后续 Agent 评估提供证据。",
+    responsibility: ["Architecture-linked runtime trace", "失败阶段定位", "Agent 协同证据", "评估指标原始事件", "保留与导出策略"], boundaries: ["不记录模型隐藏思维过程", "不进入任何 Agent 上下文", "只在当前浏览器可见", "当前不是后端监控或绩效评分系统"],
+    inputs: ["Runtime Events", "Tool Traces", "State Diffs", "Diagnostics"], outputs: ["Runtime Turn Records"], tools: [], evidence: ["lib/debug-log-client.ts", "lib/debug-log.ts", "app/runtime-log/"],
   },
   {
     id: "image_assets", index: "S7", category: "state", name: "本地意象图资产库", shortName: "图片资产", kind: "浏览器 IndexedDB", status: "local_only",
@@ -309,7 +309,7 @@ export const architectureNodes: ArchitectureNode[] = [
   {
     id: "qa_pipeline", index: "I4", category: "infrastructure", name: "测试、知识校验与评估流水线", shortName: "质量流水线", kind: "Node Test + ESLint + Build Gates", status: "governance",
     execution: "本地/CI 可执行", api: "不进入用户运行时",
-    summary: "构建前校验来源卡和知识编译；测试覆盖 20 项界面/纯函数与 138 项服务端/产品行为，并验证生产构建。",
+    summary: "构建前校验来源卡和知识编译；测试覆盖 20 项界面/纯函数与 139 项服务端/产品行为，并验证生产构建。",
     responsibility: ["回归测试", "协议失败与降级测试", "知识渠道校验", "架构消融与模型评估脚本"], boundaries: ["通过测试不等同于临床有效性", "专业知识发布仍需要人工审核"],
     inputs: ["Source", "Fixtures", "Knowledge Cards"], outputs: ["Build Artifact", "Test Report", "Evaluation Results"], tools: [], evidence: ["tests/", "scripts/", "package.json"],
   },
@@ -356,7 +356,7 @@ export const architectureEdges: ArchitectureEdge[] = [
   { from: "canvas_store", to: "image_service", mode: "read_only", contract: "只交接用户选择的正式 code" },
   { from: "ontology", to: "image_service", mode: "read_only", contract: "服务端重建标签、颜色与 Prompt" },
   { from: "image_service", to: "image_assets", mode: "state", contract: "本地验证后保存图片 Blob" },
-  { from: "turn_runtime", to: "debug_ledger", mode: "async", contract: "记录每轮状态前后、轨迹与错误" },
+  { from: "turn_runtime", to: "runtime_ledger", mode: "async", contract: "按同一 turnId 汇集 Agent、装置、状态前后、轨迹与错误" },
   { from: "consultant_agent", to: "model_gateway", mode: "sync", contract: "服务端模型请求与工具调用" },
   { from: "worksheet_agent", to: "model_gateway", mode: "sync", contract: "服务端模型请求与 forced tool" },
   { from: "supervisor_agent", to: "model_gateway", mode: "sync", contract: "服务端模型请求与决策工具" },
@@ -381,7 +381,7 @@ export const collaborationScenarios = [
       ["05", "咨询师 Agent", "读取上下文；偶数轮可读工作表；生成回应或控制工具", "等待"],
       ["06", "表达与协议守卫", "检查问句、风格、语义漂移和工具协议", "本地/有限重写"],
       ["07", "用户看到回复", "气泡渐进展示，主链本轮完成", "可见"],
-      ["08", "事后督察 + 调试账本", "按事件/间隔异步审阅，并只约束下一轮", "异步"],
+      ["08", "事后督察 + 运行账本", "按事件/间隔异步审阅；结果和时效证据回写同一 turnId", "异步"],
     ],
   },
   {
@@ -418,12 +418,12 @@ export const collaborationScenarios = [
 ] as const;
 
 export const technologyStack = [
-  { layer: "产品界面", current: "Next.js 16 App Router · React 19 · TypeScript 5.9", purpose: "一个公开 Demo 同时承载对话、画布、架构、PRD 和调试工作台。", boundary: "当前没有账户体系；评审访问为公开只读产品入口。" },
+  { layer: "产品界面", current: "Next.js 16 App Router · React 19 · TypeScript 5.9", purpose: "一个公开 Demo 同时承载对话、画布、架构、PRD 和运行证据台。", boundary: "当前没有账户体系；评审访问为公开只读产品入口。" },
   { layer: "构建与运行", current: "Vinext 0.0.50 · Vite 8 · Cloudflare Workers ESM", purpose: "把 Next/RSC 与 Route Handlers 构建成边缘 Worker 可运行产物。", boundary: "这是 Worker Runtime，不依赖长连接进程或本地 Node 服务器。" },
   { layer: "Agent 模型连接", current: "OpenAI-compatible Chat Completions · Tencent TokenHub hy3 · Function Calling", purpose: "四个 Agent 共享协议但隔离职责、Prompt、工具和输出合同。", boundary: "多 Agent 不等于多模型；当前均接入 hy3，后续可按评测结果做模型路由。" },
   { layer: "模型协议适配", current: "服务端 Gateway · TokenHub/DeepSeek/Dots 兼容 · Tool 参数修复", purpose: "隐藏密钥并吸收不同 Provider 的请求头、thinking 和工具格式差异。", boundary: "只有服务端环境持有密钥，浏览器状态接口全部脱敏。" },
   { layer: "知识与确定性能力", current: "JSON 六层本体 173 项 · 本地检索 · Charter/Skill · Evidence Guards", purpose: "把知识、证据与写入规则放在模型之外，降低幻觉直接落库的风险。", boundary: "83 张专业来源卡仍受审核门控制，未批准内容不进入 runtime。" },
-  { layer: "状态与存储", current: "localStorage 对话工作区 · IndexedDB 调试日志/图片资产", purpose: "适合无登录、强调本机隔离的招聘 Demo，部署成本低且隐私边界清晰。", boundary: "没有后端会话数据库、跨设备同步、D1 或 R2；这是已知 MVP 边界。" },
+  { layer: "状态与存储", current: "localStorage 对话工作区 · IndexedDB 运行日志/图片资产", purpose: "适合无登录、强调本机隔离的招聘 Demo，部署成本低且隐私边界清晰。", boundary: "没有后端会话数据库、跨设备同步、D1 或 R2；这是已知 MVP 边界。" },
   { layer: "图像能力", current: "Tencent Hunyuan Image v3 · 受控 Prompt Builder · 文件签名/域名校验", purpose: "从用户选择的正式编码生成意象图，不开放自由 Prompt。", boundary: "当前代码只允许 localhost POST；公共评审站未开放生成，只展示设计与状态。" },
   { layer: "可观测与质量", current: "IndexedDB Turn Ledger · Node Test · ESLint · Knowledge Compile · Production Build", purpose: "让每轮模型、工具、状态、错误和异步督察可追踪，并在发布前回归。", boundary: "自动测试验证软件合同，不替代临床、安全或真实用户有效性研究。" },
 ] as const;

@@ -43,7 +43,17 @@ import {
   type ConsultantInteraction,
   type SupervisionResponse,
 } from "@/lib/conversation-runtime";
-import { deleteConversationDebugLogs } from "@/lib/debug-log-client";
+import {
+  deleteConversationDebugLogs,
+  getDebugTurnRecord,
+  patchDebugTurnRecord,
+} from "@/lib/debug-log-client";
+import {
+  runtimeComponent,
+  upsertRuntimeEvent,
+  type RuntimeArchitectureEvent,
+  type TokenUsage,
+} from "@/lib/debug-log";
 import {
   sanitizeSupervisionCheckpoint,
   type SupervisionCheckpoint,
@@ -672,6 +682,22 @@ function wait(milliseconds: number) {
 type WorksheetApiResponse = {
   worksheet?: InvestigationWorksheet;
   degraded?: boolean;
+  code?: string;
+  model?: string;
+  latencyMs?: number;
+  usage?: TokenUsage;
+  diagnostics?: { requestId?: string; phase?: string };
+};
+
+type WorksheetUpdateResult = {
+  worksheet: InvestigationWorksheet;
+  degraded?: boolean;
+  code?: string;
+  model?: string;
+  latencyMs?: number;
+  usage?: TokenUsage;
+  requestId?: string;
+  phase?: string;
 };
 
 async function updateInvestigationWorksheetViaApi(input: {
@@ -681,7 +707,7 @@ async function updateInvestigationWorksheetViaApi(input: {
   userMessage: string;
   worksheet: InvestigationWorksheet;
   canvas: EmotionCanvas;
-}) {
+}): Promise<WorksheetUpdateResult> {
   const fallback = deterministicWorksheetAppend(input.worksheet, {
     conversationId: input.conversationId,
     turnId: input.turnId,
@@ -699,10 +725,50 @@ async function updateInvestigationWorksheetViaApi(input: {
     return {
       worksheet: sanitizeInvestigationWorksheet(result.worksheet, fallback),
       degraded: !response.ok || result.degraded === true,
+      code: result.code,
+      model: result.model,
+      latencyMs: result.latencyMs,
+      usage: result.usage,
+      requestId: result.diagnostics?.requestId,
+      phase: result.diagnostics?.phase,
     };
   } catch {
-    return { worksheet: fallback, degraded: true };
+    return {
+      worksheet: fallback,
+      degraded: true,
+      code: "worksheet_request_unavailable",
+      phase: "client_deterministic_fallback",
+    };
   }
+}
+
+function atmosphereRuntimeEvent(
+  componentId: "atmosphere_agent" | "atmosphere_tools" | "atmosphere_store",
+  input: Omit<RuntimeArchitectureEvent, "componentId" | "componentName" | "execution">,
+): RuntimeArchitectureEvent {
+  const component = runtimeComponent(componentId);
+  return {
+    ...input,
+    componentId,
+    componentName: component?.name ?? componentId,
+    execution: component?.execution ?? "当前运行时",
+  };
+}
+
+async function patchRuntimeEventsWithRetry(
+  recordId: string,
+  events: RuntimeArchitectureEvent[],
+  attempt = 0,
+): Promise<void> {
+  const record = await getDebugTurnRecord(recordId).catch(() => null);
+  if (!record && attempt < 3) {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 120 * (attempt + 1)));
+    return patchRuntimeEventsWithRetry(recordId, events, attempt + 1);
+  }
+  if (!record) return;
+  await patchDebugTurnRecord(recordId, (current) =>
+    events.reduce((next, event) => upsertRuntimeEvent(next, event), current),
+  );
 }
 
 function pointAt(cx: number, cy: number, radius: number, angle: number) {
@@ -1778,7 +1844,7 @@ export default function Home() {
       delete atmosphereRequestControllersRef.current[eventId];
     });
     delete startedTurnNumbersRef.current[deletedConversationId];
-    const deleteDebugLogs = window.confirm("同时删除这个对话的调试日志？\n\n选择“确定”删除日志；选择“取消”仅删除正式对话。");
+    const deleteDebugLogs = window.confirm("同时删除这个对话的运行日志？\n\n选择“确定”删除日志；选择“取消”仅删除正式对话。");
     const workspace = commitActiveThread();
     const remainingIds = workspace.order.filter((id) => id !== activeThread.id);
     const remainingSameMode = remainingIds.filter((id) => workspace.threads[id]?.mode === activeThread.mode);
@@ -1802,8 +1868,8 @@ export default function Home() {
     if (deleteDebugLogs) void deleteConversationDebugLogs(deletedConversationId);
     if (deletedImageAssetIds.length) void deleteGeneratedImageAssets(deletedImageAssetIds);
     setNotice(deleteDebugLogs
-      ? "该对话、上下文及关联调试日志已从本机删除"
-      : "该对话及上下文已删除；调试日志仍保留");
+      ? "该对话、上下文及关联运行日志已从本机删除"
+      : "该对话及上下文已删除；运行日志仍保留");
   }
 
   function applyAtmosphereToConversation(conversationId: string, event: AtmosphereEvent) {
@@ -1887,6 +1953,20 @@ export default function Home() {
     atmosphereRequestControllersRef.current[packet.eventId] = controller;
     setAtmospherePendingEventIds((current) => [...new Set([...current, packet.eventId])]);
     const requestStartedAt = Date.now();
+    const runtimeRecordId = `${input.conversationId}:${input.turnId}`;
+    void patchRuntimeEventsWithRetry(runtimeRecordId, [atmosphereRuntimeEvent("atmosphere_agent", {
+      id: "atmosphere:agent",
+      sequence: 40,
+      lane: "async",
+      status: "running",
+      operation: `执行${input.mode === "user_turn" ? "用户轮" : input.mode === "closure" ? "结束轮" : "画布提交"}氛围观察`,
+      detail: "旁路请求已启动，不阻塞咨询师主回复，也不能修改正式画布。",
+      startedAt: new Date(requestStartedAt).toISOString(),
+      reads: ["用户证据", "工作表与画布只读快照", "近期氛围事件"],
+      writes: ["候选 Atmosphere Event"],
+      evidence: [`eventId · ${packet.eventId}`, `mode · ${packet.mode}`],
+      evaluationDimensions: ["旁路成功率", "降级率", "延迟", "证据引用完整率"],
+    })]);
     void requestAtmosphereObservation(
       packet,
       input.mode === "closure" ? 20_000 : 14_000,
@@ -1900,6 +1980,65 @@ export default function Home() {
         latencyMs: result.diagnostics?.latencyMs ?? Date.now() - requestStartedAt,
         recordedAt: new Date().toISOString(),
       });
+      const completedAt = new Date().toISOString();
+      const eventStatus = result.degraded ? "degraded" as const : "complete" as const;
+      const diagnostics = result.event?.diagnostics ?? result.diagnostics;
+      void patchRuntimeEventsWithRetry(runtimeRecordId, [
+        atmosphereRuntimeEvent("atmosphere_agent", {
+        id: "atmosphere:agent",
+        sequence: 40,
+        lane: "async",
+        status: eventStatus,
+        operation: result.event ? "完成独立氛围观察" : "氛围观察降级结束",
+        detail: result.event
+          ? `决策 ${result.event.decision}；${result.event.signals.length} 条经验证视觉信号。`
+          : `没有生成可应用事件；诊断码 ${result.code}。`,
+        startedAt: new Date(requestStartedAt).toISOString(),
+        completedAt,
+        latencyMs: diagnostics?.latencyMs ?? Date.now() - requestStartedAt,
+        requestId: diagnostics?.requestId,
+        model: result.event?.diagnostics.model,
+        reads: ["用户证据", "工作表与画布只读快照", "近期氛围事件"],
+        writes: result.event ? ["Verified Atmosphere Event"] : ["降级诊断"],
+        evidence: [
+          `code · ${result.code}`,
+          `decision · ${result.event?.decision ?? "none"}`,
+          `signals · ${result.event?.signals.length ?? 0}`,
+        ],
+        evaluationDimensions: ["旁路成功率", "降级率", "延迟", "证据引用完整率"],
+        }),
+        atmosphereRuntimeEvent("atmosphere_tools", {
+        id: "atmosphere:tools",
+        sequence: 41,
+        lane: "server",
+        status: eventStatus,
+        operation: "执行码本查询与事件校验",
+        detail: result.event
+          ? `工具调用 ${result.event.diagnostics.toolCalls} 次；未查询编码和无效证据不会进入事件。`
+          : "工具循环未产出可应用事件，保留诊断而不伪造视觉状态。",
+        completedAt,
+        reads: ["氛围码本", "Agent 工具参数", "用户引文白名单"],
+        writes: result.event ? ["Verified Atmosphere Event"] : ["无正式事件"],
+        evidence: [
+          `toolCalls · ${result.event?.diagnostics.toolCalls ?? 0}`,
+          ...(result.event?.diagnostics.validationWarnings ?? []).slice(0, 3),
+        ],
+        evaluationDimensions: ["工具循环成功率", "事件拒绝率", "编码越界率"],
+        }),
+        atmosphereRuntimeEvent("atmosphere_store", {
+        id: "atmosphere:store",
+        sequence: 42,
+        lane: "state",
+        status: result.event ? "complete" : "skipped",
+        operation: result.event ? "更新独立视觉状态" : "保持上一版氛围状态",
+        detail: result.event ? "事件只写入 conversation atmosphere state，不写正式画布或工作表。" : "降级结果没有状态写入。",
+        completedAt,
+        reads: ["Verified Atmosphere Event", "当前氛围状态"],
+        writes: result.event ? ["CSS Visual State", "Atmosphere Inspector"] : ["无"],
+        evidence: [`stateWrite · ${result.event ? "applied" : "none"}`],
+        evaluationDimensions: ["事件采用率", "旧事件覆盖阻断率", "用户撤下率"],
+        }),
+      ]);
     }).finally(() => {
       setAtmospherePendingEventIds((current) => current.filter((eventId) => eventId !== packet.eventId));
       if (atmosphereRequestControllersRef.current[packet.eventId] === controller) {
@@ -2001,7 +2140,7 @@ export default function Home() {
 
     try {
       const turnConversationId = activeConversationId;
-      const worksheetUpdate = options.skipWorksheetUpdate
+      const worksheetUpdate: WorksheetUpdateResult = options.skipWorksheetUpdate
         ? { worksheet: investigationWorksheet }
         : await updateInvestigationWorksheetViaApi({
             conversationId: turnConversationId,
@@ -2053,6 +2192,19 @@ export default function Home() {
         canvasBefore: canvas,
         previousCheckpoint: runtimeCheckpoint,
         sessionCommand: command ?? "continue",
+        worksheetExecution: options.skipWorksheetUpdate
+          ? { status: "skipped" }
+          : {
+              status: worksheetUpdate.degraded ? "degraded" : "complete",
+              requestId: worksheetUpdate.requestId,
+              model: worksheetUpdate.model,
+              latencyMs: worksheetUpdate.latencyMs,
+              usage: worksheetUpdate.usage,
+              code: worksheetUpdate.code,
+              phase: worksheetUpdate.phase,
+            },
+        worksheetSnapshot: nextWorksheet,
+        atmosphereScheduled: !command,
         requestBody: {
           messages: contextPacket.recentMessages.map(({ role, content: messageContent }) => ({
             role,
@@ -2911,7 +3063,7 @@ export default function Home() {
           <Link href="/settings/api"><span>01</span><strong>Agent API 配置</strong><small>任务 · 关联 · 模型连接</small></Link>
           <Link href="/theory"><span>02</span><strong>理论基础</strong><small>文献 · 编码 · 完整词表</small></Link>
           <Link href="/architecture"><span>03</span><strong>对话逻辑图</strong><small>查看完整运行链路</small></Link>
-          <Link href="/debug"><span>04</span><strong>调试日志</strong><small>检查工具与轮次轨迹</small></Link>
+          <Link href="/runtime-log"><span>04</span><strong>运行日志</strong><small>核验 Agent 与装置行动</small></Link>
           <Link href="/prd"><span>05</span><strong>Agent PRD</strong><small>产品合同与评测设计</small></Link>
         </nav>
       </aside>

@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import DebugWorkbench from "./debug-workbench";
+import RuntimeLogWorkbench from "../runtime-log/runtime-log-workbench";
 
 export const metadata: Metadata = {
-  title: "调试日志 | MoodLens AI",
-  description: "检查本机保存的对话、咨询师调用、督查检查点和状态变化。",
+  title: "运行日志 | MoodLens AI",
+  description: "检查系统各 Agent、装置、工具与状态写入的真实运行证据。",
 };
 
 export default function DebugPage() {
-  return <DebugWorkbench />;
+  return <RuntimeLogWorkbench />;
 }

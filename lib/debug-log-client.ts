@@ -63,7 +63,8 @@ function matches(record: DebugTurnRecord, query: DebugLogQuery) {
   if (query.pagePath && record.pagePath !== query.pagePath) return false;
   if (query.conversationId && record.conversationId !== query.conversationId) return false;
   if (query.mode && record.mode !== query.mode) return false;
-  if (query.model && record.consultant.model !== query.model && record.supervision.model !== query.model) return false;
+  if (query.model && record.consultant.model !== query.model && record.supervision.model !== query.model &&
+    !record.runtime?.events.some((event) => event.model === query.model)) return false;
   if (query.from && record.startedAt < query.from) return false;
   if (query.to && record.startedAt > query.to) return false;
   if (query.status && query.status !== "all") {
@@ -75,7 +76,11 @@ function matches(record: DebugTurnRecord, query: DebugLogQuery) {
   }
   const requestId = query.requestId?.trim().toLocaleLowerCase();
   if (requestId) {
-    const ids = [record.consultant.requestId, record.supervision.requestId]
+    const ids = [
+      record.consultant.requestId,
+      record.supervision.requestId,
+      ...(record.runtime?.events.map((event) => event.requestId) ?? []),
+    ]
       .filter(Boolean)
       .join(" ")
       .toLocaleLowerCase();
@@ -92,6 +97,14 @@ function matches(record: DebugTurnRecord, query: DebugLogQuery) {
       ...(record.supervision.checkpoint?.nextTurnBrief.suggestions ?? []),
       ...(record.supervision.checkpoint?.nextTurnWarning?.codes ?? []),
       record.supervision.checkpoint?.nextTurnWarning?.primaryAim ?? "",
+      ...(record.runtime?.events.flatMap((event) => [
+        event.componentId,
+        event.componentName,
+        event.operation,
+        event.detail,
+        ...event.evidence,
+        ...event.evaluationDimensions,
+      ]) ?? []),
     ].join(" ").toLocaleLowerCase("zh-CN");
     if (!searchable.includes(keyword)) return false;
   }
@@ -142,9 +155,19 @@ export async function patchDebugTurnRecord(
   id: string,
   updater: (current: DebugTurnRecord) => DebugTurnRecord,
 ) {
-  const current = await getDebugTurnRecord(id);
-  if (!current) return;
-  await putDebugTurnRecord(updater(current));
+  const database = await openDatabase();
+  if (!database) return;
+  try {
+    // Keep read-modify-write in one transaction. Atmosphere and supervision
+    // finish independently and may otherwise overwrite each other's evidence.
+    const transaction = database.transaction(turnStore, "readwrite");
+    const store = transaction.objectStore(turnStore);
+    const current = await requestResult(store.get(id)) as DebugTurnRecord | undefined;
+    if (current) store.put(updater(current));
+    await transactionDone(transaction);
+  } finally {
+    database.close();
+  }
 }
 
 export async function listDebugTurnRecords(query: DebugLogQuery = {}) {
