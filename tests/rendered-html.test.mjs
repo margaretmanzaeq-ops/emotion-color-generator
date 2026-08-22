@@ -1781,6 +1781,8 @@ test("updates the independent worksheet with the shared radial theory", async ()
     assert.deepEqual(result.worksheet.evidence[0].layers, ["3"]);
     assert.equal(result.worksheet.anchors[0].connections.length, 5);
     assert.equal(result.worksheet.candidates[0].code, "3.04.01");
+    assert.equal(result.diagnostics.candidateCoverage.policy, "candidate_coverage_quality_gate_v1");
+    assert.ok(Array.isArray(result.diagnostics.candidateCoverage.addedCandidateCodes));
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.SUPERVISOR_API_KEY;

@@ -3,6 +3,7 @@ import {
   deterministicWorksheetAppend,
   isWorksheetControlMessage,
   sanitizeInvestigationWorksheet,
+  strengthenWorksheetCandidateCoverage,
   syncWorksheetFormalCodes,
 } from "@/lib/investigation-worksheet";
 import {
@@ -299,9 +300,13 @@ export async function POST(request: Request) {
         diagnostics: { requestId, phase: "deterministic_fallback" },
       });
     }
+    const retrievalCatalog = Object.fromEntries(layerIds.map((layer) => [
+      layer,
+      searchTheoryCodebook(layer, [userText], 6),
+    ]));
     const candidateCatalog = Object.fromEntries(layerIds.map((layer) => [
       layer,
-      searchTheoryCodebook(layer, [userText], 6).map((entry) => ({
+      retrievalCatalog[layer].map((entry) => ({
         code: entry.code,
         label: entry.label,
         coreMeaning: entry.coreMeaning,
@@ -348,9 +353,13 @@ export async function POST(request: Request) {
     const modelPayload = await response.json().catch(() => ({})) as ModelResponse;
     if (!response.ok) throw new Error(modelPayload.error?.message || `电脑模型请求失败（HTTP ${response.status}）`);
     const args = toolArguments(modelPayload);
-    const worksheet = applyModelUpdate(fallback, args, turnId);
+    const modelWorksheet = applyModelUpdate(fallback, args, turnId);
+    const coverage = strengthenWorksheetCandidateCoverage(modelWorksheet, {
+      turnId,
+      candidateCatalog: retrievalCatalog,
+    });
     return Response.json({
-      worksheet,
+      worksheet: coverage.worksheet,
       degraded: false,
       model: modelPayload.model || config.model,
       latencyMs: Date.now() - startedAt,
@@ -359,7 +368,7 @@ export async function POST(request: Request) {
         completionTokens: modelPayload.usage?.completion_tokens ?? 0,
         totalTokens: modelPayload.usage?.total_tokens ?? 0,
       },
-      diagnostics: { requestId, phase: "worksheet_model" },
+      diagnostics: { requestId, phase: "worksheet_model", candidateCoverage: coverage.audit },
     });
   } catch (error) {
     console.error(JSON.stringify({

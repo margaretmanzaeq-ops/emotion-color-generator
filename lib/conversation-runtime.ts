@@ -126,6 +126,11 @@ type RuntimeInput = {
     usage?: TokenUsage;
     code?: string;
     phase?: string;
+    candidateCoverage?: {
+      policy?: string;
+      addedCandidateCodes?: string[];
+      ambiguousLayers?: string[];
+    };
   };
   worksheetSnapshot?: unknown;
   atmosphereScheduled?: boolean;
@@ -542,6 +547,13 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
     : input.worksheetExecution?.status === "complete"
       ? `记录表 revision ${worksheetBefore?.revision ?? 0} 已交接给本轮运行时`
       : "控制轮复用现有记录表，不重复调用记录表 Agent";
+  const coverageCodes = input.worksheetExecution?.candidateCoverage?.addedCandidateCodes ?? [];
+  const worksheetEvidence = [
+    input.worksheetExecution?.phase ?? input.worksheetExecution?.code ?? worksheetDetail,
+    ...(input.worksheetExecution?.candidateCoverage?.policy
+      ? [`${input.worksheetExecution.candidateCoverage.policy} · 补入 ${coverageCodes.length} 个高置信候选${coverageCodes.length ? `（${coverageCodes.join("、")}）` : ""}`]
+      : []),
+  ];
   const record: DebugTurnRecord = {
     id: recordId,
     schemaVersion: 3,
@@ -607,7 +619,7 @@ export async function runConversationTurn(input: RuntimeInput): Promise<Consulta
           completedAt: recordStartedAt, latencyMs: input.worksheetExecution?.latencyMs, requestId: input.worksheetExecution?.requestId,
           model: input.worksheetExecution?.model, usage: input.worksheetExecution?.usage,
           reads: ["当前用户原话", "上一版调查工作表", "当前正式画布"], writes: worksheetStatus === "skipped" ? ["无"] : ["结构化工作表增量"],
-          evidence: [input.worksheetExecution?.phase ?? input.worksheetExecution?.code ?? worksheetDetail],
+          evidence: worksheetEvidence,
           evaluationDimensions: ["结构化更新成功率", "确定性降级率", "证据修订率"],
         }),
         runtimeEvent({

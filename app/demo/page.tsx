@@ -32,7 +32,7 @@ export default function DemoPage() {
         <header><div><p className="eyebrow">Evidence ledger</p><h2>证据与限制同时公开</h2></div><p>自动化测试不等于用户效果，合成案例也不等于真实模型评测。这里按证据成熟度分别标记。</p></header>
         <div className="demoEvidenceGrid">
           <article data-status="implemented"><span>已实现</span><strong>端到端研究原型</strong><p>对话、工作表、督察、画布、运行账本和无 Key 固定案例均有可审阅实现。</p></article>
-          <article data-status="automated"><span>自动化验证</span><strong>159 项回归契约</strong><p>139 项服务端/渲染契约测试与 20 项 TypeScript 状态/UI 测试；用于验证代码、状态和安全合同，不代表用户效果。</p></article>
+          <article data-status="automated"><span>自动化验证</span><strong>161 项回归契约</strong><p>139 项服务端/渲染契约测试与 22 项 TypeScript 状态/UI 测试；用于验证代码、状态和安全合同，不代表用户效果。</p></article>
           <article data-status="evaluating"><span>模型评测</span><strong>双候选均未过质量门</strong><p>HY3 工具协议 24/24，但有 11 次严格证据失败；DeepSeek 工具协议 4/24。均未被包装成已入选主模型。</p></article>
           <article data-status="unvalidated"><span>尚未验证</span><strong>真实用户帮助性</strong><p>5–8 人轻量测试协议已规划；在取得参与者数据前不展示完成率或 PMF 结论。</p></article>
         </div>

@@ -80,6 +80,7 @@ import {
   sanitizeInvestigationWorksheet,
   syncWorksheetFormalCodes,
   type InvestigationWorksheet,
+  type WorksheetCandidateCoverageAudit,
 } from "@/lib/investigation-worksheet";
 import {
   createCanvasInquiry,
@@ -128,6 +129,7 @@ import {
   conversationCaptureFilename,
   conversationCapturePlan,
 } from "@/lib/conversation-capture";
+import { canvasCommandIntent } from "@/lib/canvas-command";
 
 type ExperienceMode = "assessment";
 type ConversationMode = "assessment";
@@ -686,7 +688,11 @@ type WorksheetApiResponse = {
   model?: string;
   latencyMs?: number;
   usage?: TokenUsage;
-  diagnostics?: { requestId?: string; phase?: string };
+  diagnostics?: {
+    requestId?: string;
+    phase?: string;
+    candidateCoverage?: WorksheetCandidateCoverageAudit;
+  };
 };
 
 type WorksheetUpdateResult = {
@@ -698,6 +704,7 @@ type WorksheetUpdateResult = {
   usage?: TokenUsage;
   requestId?: string;
   phase?: string;
+  candidateCoverage?: WorksheetCandidateCoverageAudit;
 };
 
 async function updateInvestigationWorksheetViaApi(input: {
@@ -731,6 +738,7 @@ async function updateInvestigationWorksheetViaApi(input: {
       usage: result.usage,
       requestId: result.diagnostics?.requestId,
       phase: result.diagnostics?.phase,
+      candidateCoverage: result.diagnostics?.candidateCoverage,
     };
   } catch {
     return {
@@ -2077,11 +2085,7 @@ export default function Home() {
       window.clearTimeout(responseSettleTimerRef.current);
       responseSettleTimerRef.current = null;
     }
-    const command = options.command ?? (
-      /^(?:请)?(?:调用|生成|整理)(?:一下|当前|六层|情绪|编码)*画布(?:并)?(?:继续|不要结束)?[。！!？?，,\s]*$/.test(content)
-        ? "checkpoint" as const
-        : undefined
-    );
+    const command = options.command ?? canvasCommandIntent(content) ?? undefined;
     sendingRef.current = true;
     setFailedCanvasCommand(null);
 
@@ -2202,6 +2206,7 @@ export default function Home() {
               usage: worksheetUpdate.usage,
               code: worksheetUpdate.code,
               phase: worksheetUpdate.phase,
+              candidateCoverage: worksheetUpdate.candidateCoverage,
             },
         worksheetSnapshot: nextWorksheet,
         atmosphereScheduled: !command,

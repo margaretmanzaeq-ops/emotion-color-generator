@@ -49,7 +49,7 @@ export default function EvidencePage() {
         <div className="demoSectionTitle"><span>01</span><div><h2>当前可复核事实</h2><p>截至 2026-08-22 的项目状态；模型质量和用户帮助性仍遵守独立门槛。</p></div></div>
         <div className="demoCanvasGrid">
           <details open><summary><span>实现</span><div><strong>端到端研究原型</strong><small>implemented</small></div></summary><dl><div><dt>范围</dt><dd>对话、工作表、督察、六层画布、运行账本、可关闭关系环境旁路</dd></div><div><dt>公开体验</dt><dd>固定、脱敏、无 Key 的确定性回放</dd></div></dl></details>
-          <details open><summary><span>测试</span><div><strong>159 项自动化回归</strong><small>automated_verified</small></div></summary><dl><div><dt>组成</dt><dd>139 项服务端/渲染契约测试 + 20 项 TypeScript 状态与 UI 测试</dd></div><div><dt>边界</dt><dd>不称为模型评测、用户研究或效果数据</dd></div></dl></details>
+          <details open><summary><span>测试</span><div><strong>161 项自动化回归</strong><small>automated_verified</small></div></summary><dl><div><dt>组成</dt><dd>139 项服务端/渲染契约测试 + 22 项 TypeScript 状态与 UI 测试</dd></div><div><dt>边界</dt><dd>不称为模型评测、用户研究或效果数据</dd></div></dl></details>
           <details open><summary><span>模型</span><div><strong>接入门通过，双候选质量门未过</strong><small>{evaluation.status}</small></div></summary><dl><div><dt>HY3 接入</dt><dd>当前本机配置已通过连接、普通对话、工具、正式画布与主动收束四级检测</dd></div><div><dt>质量筛选</dt><dd>{completedModelRuns ? `${completedModelRuns} 条双候选主筛选运行已记录；两个候选均未入选，帮助性盲评仍待完成。` : "数据与运行脚本已版本化；当前尚无结果，不宣布主模型。"}</dd></div></dl></details>
           <details open><summary><span>知识</span><div><strong>83 张来源卡待专业审核</strong><small>runtime rules: 0</small></div></summary><dl><div><dt>运行时</dt><dd>0 条专业规则启用；严格审核门没有被绕过</dd></div><div><dt>表述边界</dt><dd>72 个合成 draft 案例只用于参考，不称作真实模型或用户评测</dd></div></dl></details>
         </div>

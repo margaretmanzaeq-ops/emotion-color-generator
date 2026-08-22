@@ -6,6 +6,7 @@ import {
   type TheoryLayerId,
 } from "@/lib/emotion-theory";
 import type { EmotionCanvas } from "@/lib/emotion-canvas";
+import { canvasCommandIntent } from "@/lib/canvas-command";
 
 export type WorksheetEvidenceKind = "new" | "confirmation" | "correction" | "rejection" | "boundary";
 export type WorksheetEvidenceStatus = "active" | "superseded" | "rejected";
@@ -72,6 +73,18 @@ export type InvestigationWorksheet = {
   };
 };
 
+export type WorksheetCandidateCoverageAudit = {
+  policy: "candidate_coverage_quality_gate_v1";
+  evaluated: boolean;
+  addedCandidateCodes: string[];
+  ambiguousLayers: TheoryLayerId[];
+};
+
+export type WorksheetCandidateRetrieval = {
+  code: string;
+  retrievalScore: number;
+};
+
 function compact(value: unknown, limit = 1_000) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, limit) : "";
 }
@@ -87,7 +100,8 @@ function stableId(prefix: string, value: string) {
 
 export function isWorksheetControlMessage(value: unknown) {
   const text = compact(value, 4_000);
-  return /^(?:请先)?核对整段对话|^请核对整段对话|^(?:请)?(?:调用|生成|整理)(?:一下|当前|六层|情绪|编码)*画布|^生成(?:当前|最终)?完整描述/.test(text);
+  return canvasCommandIntent(text) !== null ||
+    /^(?:请先)?核对整段对话|^请核对整段对话|^生成(?:当前|最终)?完整描述/.test(text);
 }
 
 function validLayers(value: unknown): TheoryLayerId[] {
@@ -261,6 +275,79 @@ export function syncWorksheetFormalCodes(sheetValue: unknown, canvas: EmotionCan
       source: item.source === "user" ? "user" : "consultant",
     }))),
   }, sheet);
+}
+
+/**
+ * Broadens only the worksheet's review candidates when deterministic retrieval
+ * has one clearly dominant match. It never creates formal codes, removes model
+ * output, changes evidence status, or invents a layer anchor.
+ */
+export function strengthenWorksheetCandidateCoverage(
+  sheetValue: unknown,
+  input: {
+    turnId: string;
+    candidateCatalog: Partial<Record<TheoryLayerId, WorksheetCandidateRetrieval[]>>;
+  },
+): { worksheet: InvestigationWorksheet; audit: WorksheetCandidateCoverageAudit } {
+  const sheet = sanitizeInvestigationWorksheet(sheetValue);
+  const currentEvidence = sheet.evidence.find((entry) =>
+    entry.turnId === compact(input.turnId, 120) && entry.status === "active",
+  );
+  const audit: WorksheetCandidateCoverageAudit = {
+    policy: "candidate_coverage_quality_gate_v1",
+    evaluated: Boolean(currentEvidence),
+    addedCandidateCodes: [],
+    ambiguousLayers: [],
+  };
+  if (!currentEvidence) return { worksheet: sheet, audit };
+
+  const existingCodes = new Set(sheet.candidates
+    .filter((entry) => entry.evidenceId === currentEvidence.id)
+    .map((entry) => entry.code));
+  const additions: WorksheetCandidate[] = [];
+
+  for (const layer of theoryLayerIds) {
+    const ranked = (input.candidateCatalog[layer] ?? [])
+      .flatMap((entry) => {
+        const manual = emotionTheoryEntryByCode.get(compact(entry.code, 40));
+        const score = Number(entry.retrievalScore);
+        return manual?.layer === layer && Number.isFinite(score)
+          ? [{ manual, score }]
+          : [];
+      })
+      .sort((left, right) => right.score - left.score || left.manual.code.localeCompare(right.manual.code));
+    const top = ranked[0];
+    if (!top || top.score < 20 || existingCodes.has(top.manual.code)) continue;
+    const secondScore = ranked[1]?.score ?? 0;
+    const dominant = top.score - secondScore >= 8 && (secondScore === 0 || top.score / secondScore >= 1.45);
+    if (!dominant) {
+      audit.ambiguousLayers.push(layer);
+      continue;
+    }
+    additions.push({
+      evidenceId: currentEvidence.id,
+      layer,
+      code: top.manual.code,
+      label: top.manual.label,
+      coreMeaning: top.manual.coreMeaning,
+      definition: top.manual.definition,
+      boundary: top.manual.boundary,
+      source: top.manual.source,
+      references: top.manual.references,
+      status: "candidate",
+    });
+    existingCodes.add(top.manual.code);
+    audit.addedCandidateCodes.push(top.manual.code);
+  }
+
+  if (!additions.length) return { worksheet: sheet, audit };
+  return {
+    worksheet: sanitizeInvestigationWorksheet({
+      ...sheet,
+      candidates: [...sheet.candidates, ...additions],
+    }, sheet),
+    audit,
+  };
 }
 
 export function deterministicWorksheetAppend(
