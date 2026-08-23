@@ -1,6 +1,7 @@
 import { atmosphereGatewayIsConfigured, readAtmosphereModelGateway } from "@/lib/atmosphere-model-gateway";
 import { gatewayIsConfigured, type ModelAgentRole, type ModelGatewayInput } from "@/lib/model-gateway";
 import { readLocalModelGateway } from "@/lib/local-model-gateway-store";
+import { readLocalImageGenerationFile } from "@/lib/local-image-generation-store";
 
 type RuntimeBindings = Record<string, string | undefined>;
 type SafeGateway = ModelGatewayInput & { apiKey: string };
@@ -82,17 +83,23 @@ function safeRuntimeAgent(config: SafeGateway, enabled = true, source: "local_fi
 
 export async function GET() {
   const bindings = await getBindings();
-  const [localConsultant, localWorksheet, localSupervision, atmosphere] = await Promise.all([
+  const [localConsultant, localWorksheet, localSupervision, atmosphere, localImage] = await Promise.all([
     readLocalModelGateway("consultant"),
     readLocalModelGateway("worksheet"),
     readLocalModelGateway("supervision"),
     readAtmosphereModelGateway(),
+    readLocalImageGenerationFile(),
   ]);
   const consultant = localConsultant || environmentGateway("consultant", bindings);
   const worksheet = localWorksheet || environmentGateway("worksheet", bindings);
   const supervision = localSupervision || environmentGateway("supervision", bindings);
   const supervisionEnabled = !/^(?:0|false|off|disabled)$/i.test(bindings.SUPERVISOR_ENABLED?.trim() || "");
-  const imageConfigured = Boolean(bindings.TOKENHUB_IMAGE_API_KEY?.trim());
+  const environmentImageConfigured = Boolean(bindings.TOKENHUB_IMAGE_API_KEY?.trim());
+  const localImageConfigured = Boolean(localImage.config.apiKey);
+  const imageConfigured = localImageConfigured || environmentImageConfigured;
+  const imageEnabled = localImageConfigured
+    ? localImage.config.enabled && localImage.config.health?.ok === true
+    : environmentImageConfigured;
 
   return Response.json({
     checkedAt: new Date().toISOString(),
@@ -113,12 +120,12 @@ export async function GET() {
     services: {
       imageGeneration: {
         configured: imageConfigured,
-        enabled: imageConfigured,
+        enabled: imageEnabled,
         availability: "local_only",
         provider: "tokenhub",
         model: "hy-image-v3",
         endpoint: "tokenhub.tencentmaas.com",
-        source: imageConfigured ? "environment" : "none",
+        source: localImageConfigured ? "local_file" : environmentImageConfigured ? "environment" : "none",
       },
     },
   }, { headers: { "cache-control": "no-store" } });

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const releaseDir = join(root, "releases");
 const staging = join(tmpdir(), `moodlens-demo-${process.pid}-${Date.now()}`);
-const releaseName = "moodlens-ai-recruiter-demo-2026-08-22";
+const releaseName = "moodlens-ai-product-manager-demo-2026-08-23";
 const archive = join(releaseDir, `${releaseName}.zip`);
 const checksum = join(releaseDir, `${releaseName}.sha256`);
 const releaseNotes = join(releaseDir, `${releaseName}-RELEASE_NOTES.md`);
@@ -120,7 +120,7 @@ writeFileSync(join(staging, "release-manifest.json"), `${JSON.stringify({
   evidenceDataVersion: "moodlens-recruiter-eval-2026-08-22.v1",
   files: manifest,
 }, null, 2)}\n`);
-const stagedNotes = `# MoodLens AI 招聘投递包\n\n- 版本：${releaseName}\n- 定位：可修正的自我理解对话研究原型（非医疗）\n- 默认入口：/demo\n- 证据账本：/evidence 与 docs/recruiter/\n- 固定 Demo：人工策划、脱敏、无 Key 的确定性回放\n- 模型结果：HY3 与 DeepSeek 均未通过当前自动质量门；未隐藏失败\n- 用户测试：协议已建立，实际完成 0/5–8 人\n- 安全：不包含 .env.local、.moodlens、API Key、真实用户对话、私有全文或待审核来源卡\n\n发布包的 npm test 覆盖公开源码与公开测试；私有知识管线及其测试因分发边界不在包内。\n`;
+const stagedNotes = `# MoodLens AI 产品经理招聘投递包\n\n- 版本：${releaseName}\n- 定位：可修正的自我理解对话研究原型（非医疗）\n- 在线 Demo：https://emotion-color-layers-0727.alicelidream.chatgpt.site/\n- 固定案例：/demo，人工策划、脱敏、无 Key 的确定性回放\n- Agent PRD：/prd，面向评委的正式只读阅览稿\n- 系统架构：四个逻辑 Agent 角色 + 确定性 Multi-Agent Harness\n- 验证状态：22 项 TypeScript + 141 项 Node，共 163 项自动化测试\n- 最新可靠性：统一 closure_offer；画布工具协议失败可在同一请求内保守收敛\n- 模型评测：HY3 与 DeepSeek 的既有筛选结果仍保留，均未通过当时的自动质量门\n- 用户研究：协议已建立，实际完成 0/5–8 人\n- 安全：不包含 .env.local、.moodlens、API Key、真实用户对话、私有全文或待审核来源卡\n\n发布包覆盖当前公开源码、评审页面、测试和结构化 PRD 附件；私有知识管线及其测试因分发边界不在包内。\n`;
 writeFileSync(join(staging, "RELEASE_NOTES.md"), stagedNotes);
 
 rmSync(archive, { force: true });

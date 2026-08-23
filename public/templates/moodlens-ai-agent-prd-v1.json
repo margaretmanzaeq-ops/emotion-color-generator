@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-08-23T12:00:00.000Z",
+  "updatedAt": "2026-08-23T11:18:00.143Z",
   "values": {
     "productName": "MoodLens 情绪澄清 Agent",
     "oneLiner": "面向希望把一件具体经历和当下感受说清楚的成年用户，通过受限、可校准、以用户原话为证据的多轮 Agent 协作，形成一份由用户拥有和可修改的“情绪结构记录”；产品范围排除心理诊断、治疗和替用户做决定。",
@@ -112,9 +112,9 @@
         "id": "agentRoles-1",
         "values": {
           "role": "咨询师 Agent",
-          "goal": "帮助用户澄清一件具体经历，并在收敛条件成立时发起画布交接",
+          "goal": "帮助用户澄清具体经历并在收敛条件成立时发起画布交接",
           "input": "当前用户消息、受限会话上下文、已确认记录、允许工具结果",
-          "output": "唯一的普通用户可见回复、对话动作、暂定理解与整理意图",
+          "output": "唯一普通用户可见回复、对话动作、暂定理解与整理意图",
           "forbidden": "直接写永久状态、诊断、外部行动、跨会话读取"
         }
       },
@@ -365,14 +365,14 @@
         "id": "tools-6",
         "values": {
           "toolId": "T07",
-          "name": "submit_quality_evaluation",
-          "owner": "Quality Evaluator",
-          "trigger": "离线评测或经授权的脱敏抽样",
-          "forbidden": "实时修改会话、读取未授权原文",
-          "input": "case+trace+rubric versions",
-          "output": "评分、失败分类、建议回归集",
-          "failure": "标记未评，不影响用户会话",
-          "status": "重构自现有 supervision 资产；非实时工具"
+          "name": "submit_supervision_review",
+          "owner": "Independent Supervisor",
+          "trigger": "每三轮、风险事件或含混边界",
+          "forbidden": "改写已发送回复、改动六层编码或人格",
+          "input": "conversationId+turnId+context+worksheet",
+          "output": "SupervisorDecision 与一次性检查点",
+          "failure": "普通失败不阻塞；安全失败使用确定性话术",
+          "status": "已接入"
         }
       }
     ],
@@ -886,7 +886,7 @@
           "probability": "中",
           "impact": "中",
           "signal": "P95>8秒或任务>1元",
-          "mitigation": "单Agent、确定性检索、调用预算、模型路由",
+          "mitigation": "同步主链最小化、确定性检索、调用预算、模型路由",
           "owner": "技术"
         }
       }
