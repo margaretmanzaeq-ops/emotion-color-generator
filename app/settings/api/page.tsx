@@ -132,7 +132,7 @@ export default function AgentRuntimePage() {
         <nav aria-label="评审资料导航">
           <Link href="/">返回对话 Demo</Link>
           <Link href="/theory">查看理论与编码</Link>
-          <Link href="/architecture">查看对话逻辑图</Link>
+          <Link href="/architecture">查看 Agent 系统架构</Link>
           <Link href="/prd">查看 Agent PRD</Link>
         </nav>
       </header>

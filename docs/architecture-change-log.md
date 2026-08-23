@@ -3,7 +3,7 @@
 ## 2026-08-23：原日志页升级为架构关联的系统运行日志
 
 - 评审入口统一使用“运行日志”，主路径改为 `/runtime-log`；`/debug` 仅保留为旧地址兼容页，页面标题与内容不再使用旧名称。
-- `DebugTurnRecord` 升级到 schema v3，并增加 `moodlens_runtime_turn_v1` 事件合同。每个事件直接引用新版对话逻辑图中的 `componentId`、执行位置、读写状态、证据和可评估维度。
+- `DebugTurnRecord` 升级到 schema v3，并增加 `moodlens_runtime_turn_v1` 事件合同。每个事件直接引用新版 Agent 系统架构中的 `componentId`、执行位置、读写状态、证据和可评估维度。
 - 调查工作表 Agent 现在记录模型、耗时、降级、requestId、revision 和工具/状态提交；氛围观察 Agent 的异步结果按同一 `conversationId:turnId` 回写，并分别呈现 Agent、工具和视觉状态写入。
 - 咨询师主链增加安全门、材料路由、返回守卫、画布工具链与画布提交事件；督察链区分调度、模型审阅、工具校验、检查点保存和 stale 拒绝。
 - IndexedDB 的并发更新改为单一 read-write transaction，避免氛围与督察几乎同时结束时相互覆盖证据。

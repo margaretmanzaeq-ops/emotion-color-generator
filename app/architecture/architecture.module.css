@@ -38,7 +38,7 @@
 
 .truthBanner { display: grid; grid-template-columns: 270px 1fr; gap: 25px; max-width: 1492px; margin: 22px auto 0; border: 1px solid #b79a67; padding: 18px 20px; background: rgba(255, 249, 236, .9); box-shadow: 7px 7px 0 rgba(143, 113, 62, .08); }
 .truthBanner > strong { align-self: center; color: #725a33; font: 600 17px Georgia, "Songti SC", serif; }
-.truthBanner > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: #ddcfb5; }
+.truthBanner > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: #ddcfb5; }
 .truthBanner p { margin: 0; padding: 12px; color: #6c624f; background: #fffdf6; font-size: 10px; line-height: 1.65; }
 .truthBanner p span { display: block; margin-bottom: 5px; color: #a47f43; font: 800 9px ui-monospace, monospace; }
 

@@ -41,8 +41,8 @@ export const architectureCategories: Array<{
   eyebrow: string;
   description: string;
 }> = [
-  { id: "agents", label: "模型 Agent", eyebrow: "Model reasoning", description: "通过模型 API 推理，但只能在各自工具与输出合同内行动。" },
-  { id: "orchestration", label: "运行编排", eyebrow: "Control plane", description: "决定调用顺序、上下文、并发、检查点与下一轮约束。" },
+  { id: "agents", label: "逻辑 Agent 角色", eyebrow: "Role-bound model workers", description: "由角色、提示合同、工具权限、输出 Schema 与状态边界定义；API 只是模型调用接口。" },
+  { id: "orchestration", label: "Agent Harness", eyebrow: "Deterministic control plane", description: "由确定性代码决定调用顺序、上下文、同步/异步路径、检查点与状态写入。" },
   { id: "toolchains", label: "工具与模型服务", eyebrow: "Bounded capabilities", description: "提供受限函数合同或专用模型能力；工具执行本身多为确定性代码。" },
   { id: "knowledge", label: "规则与知识", eyebrow: "Deterministic guardrails", description: "本体、技能、证据门和语言护栏，不需要额外模型 API 也能执行。" },
   { id: "state", label: "状态与存储", eyebrow: "State ownership", description: "保存对话、画布、旁路结果与可观测记录；明确谁拥有正式状态。" },
@@ -51,7 +51,7 @@ export const architectureCategories: Array<{
 
 export const architectureNodes: ArchitectureNode[] = [
   {
-    id: "consultant_agent", index: "A1", category: "agents", name: "咨询师 Agent", shortName: "咨询师", kind: "唯一面向用户的主 Agent", status: "live",
+    id: "consultant_agent", index: "A1", category: "agents", name: "咨询师 Agent", shortName: "咨询师", kind: "主对话 Agent · bounded tool loop", status: "live",
     execution: "服务端 /api/chat", api: "OpenAI-compatible Chat Completions · function calling",
     summary: "拥有自然语言回应权，结合单对话上下文、锁定人格、六层技能与一次性督察约束完成当前轮。",
     responsibility: ["理解当前用户表达并保持语义连续", "自主组合观察、观点、澄清和推进", "按条件请求画布、边界督察或词条共识标记", "整理轮中执行证据受限的画布工具链"],
@@ -62,7 +62,7 @@ export const architectureNodes: ArchitectureNode[] = [
     evidence: ["app/api/chat/route.ts", "lib/consultant-skill.ts", "lib/agent-charter.ts"],
   },
   {
-    id: "worksheet_agent", index: "A2", category: "agents", name: "调查工作表 Agent", shortName: "记录表", kind: "后台结构化记录 Agent", status: "live",
+    id: "worksheet_agent", index: "A2", category: "agents", name: "调查工作表 Agent", shortName: "记录表", kind: "结构化 Worker Agent · single-shot", status: "live",
     execution: "服务端 /api/worksheet", api: "OpenAI-compatible Chat Completions · forced tool",
     summary: "在主 Agent 之前把最新用户原话整理成证据、修正、拒绝、层级锚点和候选，但不直接回复用户。",
     responsibility: ["记录最新一轮证据增量", "区分新增、确认、纠正、拒绝和边界", "检索理论候选并维护工作表版本", "模型失败时使用确定性追加降级"],
@@ -73,7 +73,7 @@ export const architectureNodes: ArchitectureNode[] = [
     evidence: ["app/api/worksheet/route.ts", "lib/investigation-worksheet.ts"],
   },
   {
-    id: "supervisor_agent", index: "A3", category: "agents", name: "督察 Agent", shortName: "督察", kind: "独立质量与边界 Agent", status: "live",
+    id: "supervisor_agent", index: "A3", category: "agents", name: "督察 Agent", shortName: "督察", kind: "Evaluator Agent · single-shot", status: "live",
     execution: "服务端 /api/supervision + /api/chat 内同步边界请示", api: "OpenAI-compatible Chat Completions · forced tool",
     summary: "同一模型角色有两种调用模式：边界含混时同步给出约束；普通质量审阅在主回复后异步生成下一轮检查点。",
     responsibility: ["审阅连续性、主动权、证据、边界与安全", "对含混职能边界给出同步决定", "按轮次或风险事件生成事后检查点", "只向下一轮发送白名单约束"],
@@ -84,7 +84,7 @@ export const architectureNodes: ArchitectureNode[] = [
     evidence: ["app/api/supervision/route.ts", "app/api/chat/route.ts", "lib/supervision.ts"],
   },
   {
-    id: "atmosphere_agent", index: "A4", category: "agents", name: "氛围观察 Agent", shortName: "氛围观察", kind: "独立只读旁路 Agent", status: "live",
+    id: "atmosphere_agent", index: "A4", category: "agents", name: "氛围观察 Agent", shortName: "氛围观察", kind: "只读 Sidecar Agent · bounded tool loop", status: "live",
     execution: "服务端 /api/atmosphere-observation", api: "OpenAI-compatible Chat Completions · bounded tool loop",
     summary: "异步观察用户证据与已验证画布，把结果映射为界面色彩、亮度、动势和密度，不参与正式心理编码。",
     responsibility: ["查询独立氛围码本", "输出 change、hold、abstain、repair 或 settle", "为每条信号保留证据引用与不确定性", "驱动前端环境状态"],
@@ -95,10 +95,10 @@ export const architectureNodes: ArchitectureNode[] = [
     evidence: ["app/api/atmosphere-observation/route.ts", "lib/atmosphere-observer.ts", "lib/atmosphere-observer-core.ts"],
   },
   {
-    id: "turn_runtime", index: "O1", category: "orchestration", name: "统一对话运行时", shortName: "轮次编排", kind: "浏览器侧流程编排器", status: "live",
+    id: "turn_runtime", index: "O1", category: "orchestration", name: "确定性 Multi-Agent Harness", shortName: "Harness", kind: "客户端控制平面", status: "live",
     execution: "React 客户端", api: "顺序调用多个站内 API",
-    summary: "一轮对话的真实总控：先更新工作表，同时启动氛围旁路，再请求咨询师；回复完成后异步触发督察和本地记账。",
-    responsibility: ["生成 conversationId、turnId 与 turnNumber", "控制同步/异步调用顺序", "合并 Agent 返回的版本化状态", "处理失败、重试、画布展示和气泡节奏"],
+    summary: "一轮对话的真实总控：以代码而非模型决定执行图，先更新工作表，同时启动氛围旁路，再请求咨询师；回复完成后异步触发督察和本地记账。",
+    responsibility: ["生成 conversationId、turnId 与 turnNumber", "控制同步/异步调用顺序与局部 Tool Loop 上限", "合并 Agent 返回的版本化状态", "处理失败、重试、画布展示和气泡节奏"],
     boundaries: ["这是 MVP 的客户端编排，不是持久化工作流引擎", "页面刷新依赖本地状态恢复", "不能把异步旁路结果写回已开始的旧轮次"],
     inputs: ["用户操作", "当前 Thread 状态", "本地检查点", "Agent API 返回"],
     outputs: ["完整 Turn Envelope", "UI 状态", "运行事件", "下一轮输入"],
@@ -309,7 +309,7 @@ export const architectureNodes: ArchitectureNode[] = [
   {
     id: "qa_pipeline", index: "I4", category: "infrastructure", name: "测试、知识校验与评估流水线", shortName: "质量流水线", kind: "Node Test + ESLint + Build Gates", status: "governance",
     execution: "本地/CI 可执行", api: "不进入用户运行时",
-    summary: "构建前校验来源卡和知识编译；测试覆盖 22 项界面/纯函数与 140 项服务端/产品行为，并验证生产构建。",
+    summary: "构建前校验来源卡和知识编译；测试覆盖 22 项界面/纯函数与 141 项服务端/产品行为，共 163 项，并验证生产构建。",
     responsibility: ["回归测试", "协议失败与降级测试", "知识渠道校验", "架构消融与模型评估脚本"], boundaries: ["通过测试不等同于临床有效性", "专业知识发布仍需要人工审核"],
     inputs: ["Source", "Fixtures", "Knowledge Cards"], outputs: ["Build Artifact", "Test Report", "Evaluation Results"], tools: [], evidence: ["tests/", "scripts/", "package.json"],
   },

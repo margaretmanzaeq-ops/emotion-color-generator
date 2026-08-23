@@ -43,7 +43,7 @@
 ### 已有能力
 
 - 记录四个模型 Agent、关键确定性装置、工具合同和状态写入的请求编号、模型、耗时、token、错误与证据。
-- 每条运行事件引用对话逻辑图的 componentId，区分 complete、degraded、failed、skipped、stale 和旧合同缺失。
+- 每条运行事件引用 Agent 系统架构的 componentId，区分 complete、degraded、failed、skipped、stale 和旧合同缺失。
 - 本地 IndexedDB retention，避免运行账本无限增长；并发异步结果在同一 read-write transaction 内合并。
 - 运行日志页呈现行动链、读写状态、评估维度和旧版记录兼容边界。
 - Node tests、lint、build 和知识编译形成一定回归门槛。

@@ -3059,15 +3059,15 @@ export default function Home() {
         </div>
       </header>
 
-      <aside className="reviewRail" aria-label="评审资料入口">
+      <aside className="reviewRail" aria-label="产品说明入口">
         <header>
-          <div><span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} /><strong>评审导航</strong></div>
+          <div><span className={`statusDot ${apiState.configured ? "statusReady" : ""}`} /><strong>产品说明</strong></div>
           <small>{apiState.checked ? apiState.configured ? `${apiState.model} · Agent 已接入` : "Agent 等待配置" : "正在读取运行状态"}</small>
         </header>
         <nav>
           <Link href="/settings/api"><span>01</span><strong>Agent API 配置</strong><small>任务 · 关联 · 模型连接</small></Link>
           <Link href="/theory"><span>02</span><strong>理论基础</strong><small>文献 · 编码 · 完整词表</small></Link>
-          <Link href="/architecture"><span>03</span><strong>对话逻辑图</strong><small>查看完整运行链路</small></Link>
+          <Link href="/architecture"><span>03</span><strong>Agent 系统架构</strong><small>角色 · 编排 · 工具 · 状态</small></Link>
           <Link href="/runtime-log"><span>04</span><strong>运行日志</strong><small>核验 Agent 与装置行动</small></Link>
           <Link href="/prd"><span>05</span><strong>Agent PRD</strong><small>产品合同与评测设计</small></Link>
         </nav>

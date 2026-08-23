@@ -37,7 +37,7 @@ test("server-renders the single self-understanding conversation entry", async ()
   assert.match(html, /userExperience/);
   assert.match(html, /conversationEnvironment/);
   assert.match(html, /reviewRail/);
-  assert.match(html, /评审导航/);
+  assert.match(html, /产品说明/);
   assert.match(html, /任务 · 关联 · 模型连接/);
   assert.match(html, /理论基础/);
   assert.match(html, /文献 · 编码 · 完整词表/);
@@ -576,15 +576,18 @@ test("renders a code-audited interactive Agent architecture, coupling explorer, 
   const architectureData = await readFile(new URL("../app/architecture/architecture-data.ts", import.meta.url), "utf8");
   const supervisionSource = await readFile(new URL("../lib/supervision.ts", import.meta.url), "utf8");
   const pageSource = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
-  assert.match(html, /Agent 协同与后端装置架构/);
+  assert.match(html, /Agent 系统架构与运行编排/);
   assert.match(html, /基于当前运行代码重新审计/);
-  assert.match(html, /模型 Agent/);
+  assert.match(html, /逻辑 Agent 角色/);
+  assert.match(html, /确定性 Multi-Agent Harness/);
+  assert.match(html, /API 是调用接口，不是 Agent 身份/);
+  assert.match(html, /163/);
   assert.match(html, /函数工具合同/);
   assert.match(html, /服务器数据库/);
   assert.match(html, /安全督察是确定性状态机/);
-  assert.match(html, /系统装置图/);
+  assert.match(html, /系统组件与耦合/);
   assert.match(html, /直接耦合/);
-  assert.match(html, /统一对话运行时/);
+  assert.match(html, /确定性 Multi-Agent Harness/);
   for (const agent of ["咨询师 Agent", "调查工作表 Agent", "督察 Agent", "氛围观察 Agent"]) {
     assert.match(architectureData, new RegExp(agent));
   }

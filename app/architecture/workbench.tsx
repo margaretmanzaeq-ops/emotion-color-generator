@@ -119,8 +119,8 @@ export default function ArchitectureWorkbench() {
   return (
     <section className={styles.workbench} aria-label="MoodLens 后端架构交互工具台">
       <div className={styles.viewTabs} role="tablist" aria-label="架构查看方式">
-        <button type="button" role="tab" aria-selected={view === "map"} onClick={() => setView("map")}><span>01</span><strong>系统装置图</strong><small>分类、职责与耦合</small></button>
-        <button type="button" role="tab" aria-selected={view === "flow"} onClick={() => setView("flow")}><span>02</span><strong>Agent 协同流程</strong><small>同步主链与异步旁路</small></button>
+        <button type="button" role="tab" aria-selected={view === "map"} onClick={() => setView("map")}><span>01</span><strong>系统组件与耦合</strong><small>角色、Harness、工具与状态</small></button>
+        <button type="button" role="tab" aria-selected={view === "flow"} onClick={() => setView("flow")}><span>02</span><strong>Agent 执行时序</strong><small>同步主链与异步旁路</small></button>
         <button type="button" role="tab" aria-selected={view === "stack"} onClick={() => setView("stack")}><span>03</span><strong>技术栈与演进</strong><small>当前真实状态与生产路线</small></button>
       </div>
 
@@ -235,8 +235,8 @@ export default function ArchitectureWorkbench() {
       {view === "flow" && (
         <div className={styles.flowView}>
           <header className={styles.sectionIntro}>
-            <div><span>Runtime collaboration</span><h2>一轮请求如何穿过四个 Agent 与确定性装置</h2></div>
-            <p>这里区分“用户必须等待的同步主链”和“不会阻塞回复的异步旁路”。选择不同场景可查看调用顺序与状态所有权。</p>
+            <div><span>Runtime orchestration</span><h2>单轮 Agent 执行时序与状态流</h2></div>
+            <p>这里展示 Harness 如何区分“用户必须等待的同步主链”和“不会阻塞回复的异步旁路”。选择不同场景可查看调用顺序、局部 Tool Loop 与状态所有权。</p>
           </header>
           <div className={styles.scenarioTabs} role="tablist" aria-label="协同场景">
             {collaborationScenarios.map((scenario) => <button type="button" role="tab" aria-selected={scenario.id === activeScenario.id} onClick={() => setScenarioId(scenario.id)} key={scenario.id}>{scenario.label}</button>)}
@@ -287,7 +287,8 @@ export default function ArchitectureWorkbench() {
           <section className={styles.pmDecisions}>
             <div className={styles.inspectorTitle}><h3>关键产品架构判断</h3><span>适合 AI 产品经理面试的决策表达</span></div>
             <div>
-              <article><strong>为什么拆成四个 Agent？</strong><p>不是为了“多 Agent”标签，而是隔离四种不同权力：用户回应、证据记录、质量约束和视觉旁路。每种权力拥有不同工具、时序和写入边界。</p></article>
+              <article><strong>为什么可以定义为四个逻辑 Agent？</strong><p>不是因为存在四条 API，而是因为四个角色分别拥有独立提示合同、输入输出 Schema、工具权限、调度策略和状态边界，用于隔离用户回应、证据记录、质量约束和视觉旁路四种权力。</p></article>
+              <article><strong>为什么系统级路线是 Harness？</strong><p>调用图、同步与异步、失败降级、版本校验和状态写入都由确定性代码控制；只有咨询师与氛围观察在自己的受限路径内运行 bounded Tool Loop，因此它不是自由运行的自治 Agent swarm。</p></article>
               <article><strong>为什么保留大量确定性装置？</strong><p>模型擅长理解与生成，但证据校验、状态写入、版本时效和安全硬边界必须可测试、可复现、可审计。</p></article>
               <article><strong>为什么旁路异步？</strong><p>氛围和事后督察能增加体验与质量，但不应该扩大用户等待时间；只有真正影响当前安全或职能边界的决定进入同步路径。</p></article>
               <article><strong>为什么公开说明 MVP 缺口？</strong><p>当前 localStorage/IndexedDB 适合无登录评审 Demo，但不伪装成生产数据库。明确 Beta、Workflow 与 Production 路线本身就是产品成熟度。</p></article>

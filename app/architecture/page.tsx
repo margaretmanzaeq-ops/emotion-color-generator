@@ -7,17 +7,17 @@ import { requestOrigin } from "@/lib/request-origin";
 export async function generateMetadata(): Promise<Metadata> {
   const origin = await requestOrigin();
   return {
-    title: "MoodLens Agent 协同与后端装置架构",
-    description: "基于真实代码审计的四 Agent、工具链、确定性装置、状态存储、技术栈与生产演进架构。",
+    title: "MoodLens Agent 系统架构与运行编排",
+    description: "基于真实代码审计的四个逻辑 Agent 角色、确定性 Multi-Agent Harness、受限 Tool Loop、工具合同、状态存储与生产演进架构。",
     openGraph: {
-      title: "MoodLens Agent 协同与后端装置架构",
-      description: "点击查看每个 Agent 和装置的职责、输入输出、耦合关系与真实技术边界。",
-      images: [{ url: `${origin}/og.png`, width: 1536, height: 805, alt: "MoodLens AI Agent 协同与后端装置架构" }],
+      title: "MoodLens Agent 系统架构与运行编排",
+      description: "点击查看每个逻辑 Agent、Harness 与装置的职责、执行时序、耦合关系和真实技术边界。",
+      images: [{ url: `${origin}/og.png`, width: 1536, height: 805, alt: "MoodLens AI Agent 系统架构与运行编排" }],
     },
     twitter: {
       card: "summary_large_image",
-      title: "MoodLens Agent 协同与后端装置架构",
-      description: "四 Agent、受限工具、确定性护栏与状态所有权的交互式审计视图。",
+      title: "MoodLens Agent 系统架构与运行编排",
+      description: "四个逻辑 Agent 角色、确定性 Harness、受限工具循环与状态所有权的交互式审计视图。",
       images: [`${origin}/og.png`],
     },
   };
@@ -28,10 +28,10 @@ export default function ArchitecturePage() {
     <main className={styles.page}>
       <header className={styles.hero}>
         <div className={styles.heroCopy}>
-          <p className="eyebrow">MoodLens · Code-audited system architecture</p>
+          <p className="eyebrow">MoodLens · Code-audited multi-agent harness</p>
           <div className={styles.auditBadge}><span />基于当前运行代码重新审计</div>
-          <h1>Agent 协同与后端装置架构</h1>
-          <p>这不是概念图，而是一份围绕真实调用顺序、工具权限、状态所有权和部署边界建立的交互式架构说明。点击任意 Agent 或装置，可以检查它与其它模块的直接耦合、输入输出和明确边界。</p>
+          <h1>Agent 系统架构与运行编排</h1>
+          <p>这不是概念图，而是一份围绕真实执行时序、工具权限、状态所有权和部署边界建立的交互式架构说明。点击任意逻辑 Agent、Harness 或装置，可以检查它与其它模块的直接耦合、输入输出和明确边界。</p>
         </div>
         <nav aria-label="架构页面导航">
           <Link href="/">体验对话 Demo</Link>
@@ -43,19 +43,20 @@ export default function ArchitecturePage() {
       </header>
 
       <section className={styles.metrics} aria-label="当前系统事实">
-        <div><span>模型 Agent</span><strong>4</strong><small>咨询师 · 记录表 · 督察 · 氛围</small></div>
+        <div><span>逻辑 Agent 角色</span><strong>4</strong><small>咨询师 · 记录表 · 督察 · 氛围</small></div>
         <div><span>函数工具合同</span><strong>12</strong><small>所有参数经服务端验证</small></div>
         <div><span>理论本体条目</span><strong>173</strong><small>六层共享语义源</small></div>
         <div><span>服务器数据库</span><strong>0</strong><small>当前为浏览器本地持久化</small></div>
-        <div><span>自动化测试</span><strong>162</strong><small>行为、协议、构建与边界</small></div>
+        <div><span>自动化测试</span><strong>163</strong><small>行为、协议、构建与边界</small></div>
       </section>
 
       <section className={styles.truthBanner}>
-        <strong>先澄清三个容易误判的结构</strong>
+        <strong>架构定性与术语边界</strong>
         <div>
-          <p><span>01</span>安全督察是确定性状态机，不是第五个模型 Agent。</p>
-          <p><span>02</span>混元生图是受控模型服务，不拥有对话与状态决策权。</p>
-          <p><span>03</span>Function Tool 由模型选择调用，但实际检索、校验和写入由本地服务端代码完成。</p>
+          <p><span>01 · SYSTEM PATTERN</span>系统级路线是确定性 Multi-Agent Harness；只有咨询师与氛围观察的局部路径使用有上限的 Tool Loop。</p>
+          <p><span>02 · AGENT CRITERIA</span>API 是调用接口，不是 Agent 身份。四个逻辑 Agent 由独立角色、提示合同、工具权限、输出 Schema、状态边界与调度策略定义。</p>
+          <p><span>03 · NOT AUTONOMOUS SWARM</span>四个 Agent 不等于四个模型或四个自治服务；工作表与督察是 single-shot 专职 Agent，由 Harness 按确定时序调用。</p>
+          <p><span>04 · NON-AGENT PARTS</span>安全督察是确定性状态机；混元生图与 Function Tool 也不是额外 Agent。检索、校验和写入仍由确定性代码执行。</p>
         </div>
       </section>
 

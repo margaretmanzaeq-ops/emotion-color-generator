@@ -207,7 +207,7 @@ export default function RuntimeLogWorkbench() {
         </div>
         <nav>
           <Link href="/">体验对话</Link>
-          <Link href="/architecture">对话逻辑图</Link>
+          <Link href="/architecture">Agent 系统架构</Link>
           <Link href="/theory">理论与编码</Link>
           <Link href="/prd">Agent PRD</Link>
         </nav>
@@ -224,7 +224,7 @@ export default function RuntimeLogWorkbench() {
       </section>
 
       <section className="runtimeCoverage" aria-labelledby="runtime-coverage-title">
-        <header><div><span>ARCHITECTURE CORRESPONDENCE</span><h2 id="runtime-coverage-title">与对话逻辑图共用同一组装置标识</h2></div><p>每条事件都带 architecture componentId。评委可以从这里看到“本轮发生了什么”，再到对话逻辑图检查该装置的职责、边界与耦合。</p><Link href="/architecture">打开完整对话逻辑图 →</Link></header>
+        <header><div><span>ARCHITECTURE CORRESPONDENCE</span><h2 id="runtime-coverage-title">与 Agent 系统架构共用同一组装置标识</h2></div><p>每条事件都带 architecture componentId。评委可以从这里看到“本轮发生了什么”，再到 Agent 系统架构检查该角色或装置的职责、边界与耦合。</p><Link href="/architecture">打开 Agent 系统架构 →</Link></header>
         <div className="runtimeCoverageTable" role="table" aria-label="运行日志架构覆盖">
           <div role="row"><strong role="columnheader">Agent / 装置</strong><strong role="columnheader">执行位置</strong><strong role="columnheader">本轮记录证据</strong><strong role="columnheader">架构节点</strong></div>
           {coverageRows.map((row) => <div role="row" key={row[0]}><span>{row[0]}</span><span>{row[1]}</span><span>{row[2]}</span><code>{row[3]}</code></div>)}
