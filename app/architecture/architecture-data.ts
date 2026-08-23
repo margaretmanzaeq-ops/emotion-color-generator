@@ -309,7 +309,7 @@ export const architectureNodes: ArchitectureNode[] = [
   {
     id: "qa_pipeline", index: "I4", category: "infrastructure", name: "测试、知识校验与评估流水线", shortName: "质量流水线", kind: "Node Test + ESLint + Build Gates", status: "governance",
     execution: "本地/CI 可执行", api: "不进入用户运行时",
-    summary: "构建前校验来源卡和知识编译；测试覆盖 22 项界面/纯函数与 139 项服务端/产品行为，并验证生产构建。",
+    summary: "构建前校验来源卡和知识编译；测试覆盖 22 项界面/纯函数与 140 项服务端/产品行为，并验证生产构建。",
     responsibility: ["回归测试", "协议失败与降级测试", "知识渠道校验", "架构消融与模型评估脚本"], boundaries: ["通过测试不等同于临床有效性", "专业知识发布仍需要人工审核"],
     inputs: ["Source", "Fixtures", "Knowledge Cards"], outputs: ["Build Artifact", "Test Report", "Evaluation Results"], tools: [], evidence: ["tests/", "scripts/", "package.json"],
   },

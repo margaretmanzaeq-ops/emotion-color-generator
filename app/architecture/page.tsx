@@ -47,7 +47,7 @@ export default function ArchitecturePage() {
         <div><span>函数工具合同</span><strong>12</strong><small>所有参数经服务端验证</small></div>
         <div><span>理论本体条目</span><strong>173</strong><small>六层共享语义源</small></div>
         <div><span>服务器数据库</span><strong>0</strong><small>当前为浏览器本地持久化</small></div>
-        <div><span>自动化测试</span><strong>161</strong><small>行为、协议、构建与边界</small></div>
+        <div><span>自动化测试</span><strong>162</strong><small>行为、协议、构建与边界</small></div>
       </section>
 
       <section className={styles.truthBanner}>

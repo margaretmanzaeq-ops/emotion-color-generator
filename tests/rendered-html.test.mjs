@@ -1678,6 +1678,201 @@ test("reports empty consultant canvas decisions as a protocol failure instead of
   }
 });
 
+test("restarts the complete canvas decision chain after a failed submission without carrying partial state", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.CONSULTANT_API_KEY;
+  process.env.CONSULTANT_API_KEY = "canvas-resubmission-test-key";
+  const emptyCanvas = { "1": [], "2": [], "3": [], "4": [], "5": [], "6": [] };
+  const worksheet = {
+    schemaVersion: 1,
+    conversationId: "canvas-resubmission-conversation",
+    revision: 1,
+    sourceThroughTurnNumber: 1,
+    evidence: [{
+      id: "evidence-1",
+      turnId: "canvas-resubmission-turn-1",
+      turnNumber: 1,
+      quote: "我很烦躁",
+      kind: "new",
+      status: "active",
+      layers: ["3"],
+    }],
+    anchors: [],
+    candidates: [{ evidenceId: "evidence-1", layer: "3", code: "3.04.01", status: "candidate" }],
+    formalCodes: [],
+    lastUpdate: { turnId: "canvas-resubmission-turn-1", status: "model" },
+  };
+  let phase = "fail";
+  let failedCalls = 0;
+  const retryToolChoices = [];
+
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    const toolName = body.tool_choice?.function?.name;
+    if (phase === "fail") {
+      failedCalls += 1;
+      assert.equal(toolName, "select_theory_codes");
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+          id: `failed-canvas-select-${failedCalls}`,
+          type: "function",
+          function: { name: "select_theory_codes", arguments: JSON.stringify({ decisions: [] }) },
+        }] } }],
+      });
+    }
+
+    retryToolChoices.push(toolName);
+    assert.equal(body.messages.some((message) =>
+      message.content?.includes("worksheet_completion_handoff_v1") &&
+      message.content?.includes("我很烦躁") &&
+      message.content?.includes("3.04.01")), true);
+    assert.equal(body.messages.some((message) =>
+      message.content?.includes("完整历史用户原话档案") && message.content?.includes("我很烦躁")), true);
+
+    if (toolName === "select_theory_codes") {
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+          id: "retry-canvas-select",
+          type: "function",
+          function: { name: "select_theory_codes", arguments: JSON.stringify({
+            selections: [{
+              clueId: "worksheet-evidence-1-3",
+              code: "3.04.01",
+              confidence: "high",
+              rationale: "用户直接使用烦躁，符合词条定义与边界",
+            }],
+            removals: [],
+            abstentions: [],
+          }) },
+        }] } }],
+        usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      });
+    }
+
+    assert.equal(toolName, "compose_emotion_summary");
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+        id: "retry-canvas-summary",
+        type: "function",
+        function: { name: "compose_emotion_summary", arguments: JSON.stringify({
+          context: { text: "正在谈论当下的烦躁", evidence: "我很烦躁" },
+          narrativeUnits: [
+            {
+              domain: "scene",
+              text: "你正在谈论此刻的状态。",
+              evidence: ["我很烦躁"],
+              relatedCodes: [],
+              certainty: "confirmed",
+              relationToPrevious: "opens",
+              linkEvidence: "",
+              paragraph: 1,
+            },
+            {
+              domain: "experience",
+              text: "你直接提到自己很烦躁。",
+              evidence: ["我很烦躁"],
+              relatedCodes: ["3.04.01"],
+              certainty: "confirmed",
+              inferenceLevel: "evidence",
+              relationToPrevious: "parallel",
+              linkEvidence: "",
+              paragraph: 1,
+            },
+          ],
+          changes: [],
+          unknowns: [],
+          note: "根据同一份证据重新完成整理",
+        }) },
+      }] } }],
+      usage: { prompt_tokens: 14, completion_tokens: 7, total_tokens: 21 },
+    });
+  };
+
+  try {
+    const firstMessages = [
+      { role: "user", content: "我很烦躁" },
+      { role: "assistant", content: "这份烦躁已经持续了一阵。" },
+      { role: "user", content: "整理六层画布并继续对话" },
+    ];
+    const firstResponse = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: firstMessages,
+        canvas: emptyCanvas,
+        mode: "assessment",
+        turnNumber: 2,
+        sessionCommand: "checkpoint",
+        context: {
+          conversationId: "canvas-resubmission-conversation",
+          turnId: "canvas-resubmission-turn-2",
+          contextVersion: 2,
+          recentMessages: firstMessages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: firstMessages.length,
+          estimatedCharacters: 32,
+          semanticThread: {},
+        },
+        investigationWorksheet: worksheet,
+      }),
+    });
+    assert.equal(firstResponse.status, 502);
+    const firstResult = await firstResponse.json();
+    assert.equal(firstResult.code, "model_tool_protocol_invalid");
+    assert.equal("canvas" in firstResult, false);
+    assert.equal(failedCalls, 3);
+
+    phase = "retry";
+    const retryMessages = [
+      ...firstMessages,
+      { role: "assistant", content: "【本轮处理未完成】已经保留此前的对话和画布记录，你可以直接重试。" },
+      { role: "user", content: "整理六层画布并继续对话" },
+    ];
+    const retryResponse = await render("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: retryMessages,
+        canvas: emptyCanvas,
+        mode: "assessment",
+        turnNumber: 2,
+        sessionCommand: "checkpoint",
+        context: {
+          conversationId: "canvas-resubmission-conversation",
+          turnId: "canvas-resubmission-turn-3",
+          contextVersion: 3,
+          recentMessages: retryMessages,
+          compactedSummary: "",
+          archivedUserEvidence: [],
+          compactedMessageCount: 0,
+          totalMessageCount: retryMessages.length,
+          estimatedCharacters: 74,
+          semanticThread: {},
+        },
+        investigationWorksheet: worksheet,
+      }),
+    });
+    assert.equal(retryResponse.status, 200);
+    const retryResult = await retryResponse.json();
+    assert.deepEqual(retryToolChoices, ["select_theory_codes", "compose_emotion_summary"]);
+    assert.equal(retryResult.canvas["3"].length, 1);
+    assert.equal(retryResult.canvas["3"][0].code, "3.04.01");
+    assert.equal(retryResult.canvasPresentation.status, "ready");
+    assert.equal(retryResult.sessionComplete, false);
+    assert.equal(retryResult.diagnostics.pendingTheoryClues, 0);
+    assert.deepEqual(retryResult.diagnostics.modelCalls.map((item) => item.phase), [
+      "select_theory_codes",
+      "compose_emotion_summary",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.CONSULTANT_API_KEY;
+    else process.env.CONSULTANT_API_KEY = originalKey;
+  }
+});
+
 test("keeps the consultant free of a private working-note ledger", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
