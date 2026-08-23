@@ -261,7 +261,7 @@ const defaultPreferences: UserPreferences = {
   style: createConsultantStyleSnapshot("calm_analyst", false),
 };
 
-const firstVisitDemoTimestamp = "2026-08-23T03:40:00+08:00";
+const firstVisitDemoTimestamp = "2026-08-23T03:40:00";
 const firstVisitDemoCanvasMessageId = "first-visit-demo-canvas";
 
 function firstVisitDemoCanvasItem(
