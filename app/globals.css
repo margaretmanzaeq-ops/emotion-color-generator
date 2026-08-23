@@ -322,6 +322,9 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .conversationThreadControls .threadNewButton:hover { border-color: #285a54; color: #fff; background: #285a54; }
 .conversationThreadControls .threadDeleteButton { color: #95645b; background: #fcf8f6; }
 .conversationThreadControls .threadExportButton { min-width: 78px; color: #4e655f; }
+.demoConversationMeta { display: grid; gap: 3px; min-width: 148px; border: 1px solid #aabdb8; border-radius: 8px; padding: 8px 11px; color: #345e58; background: rgba(247, 250, 247, .9); }
+.demoConversationMeta strong { font-size: 10px; }
+.demoConversationMeta small { color: #71827e; font-size: 8px; }
 .viewSwitch { display: inline-flex; border: 1px solid #afbfbc; padding: 2px; background: #f3f6f3; }
 .viewSwitch button { border: 0; padding: 6px 9px; color: #6a7977; background: transparent; font-size: 9px; }
 .viewSwitch .viewActive { color: #fff; background: var(--teal); }
@@ -346,6 +349,14 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .styleSetupFooter button { border: 1px solid var(--teal); padding: 10px 22px; color: #fff; background: var(--teal); font-size: 11px; font-weight: 700; }
 
 .chatViewport { min-width: 0; }
+.firstVisitDemoLead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; margin-top: 13px; border: 1px solid #a9beb8; border-left: 4px solid #3f756d; border-radius: 8px; padding: 13px 14px; color: #365d57; background: rgba(248, 251, 247, .9); box-shadow: 0 8px 24px rgba(40, 73, 68, .055); }
+.firstVisitDemoLead > div:first-child { display: grid; gap: 4px; }
+.firstVisitDemoLead span { font-size: 10px; font-weight: 750; }
+.firstVisitDemoLead p { margin: 0; color: #70807d; font-size: 9px; line-height: 1.5; }
+.firstVisitDemoLead > div:last-child { display: flex; gap: 8px; }
+.firstVisitDemoLead button { min-height: 34px; border: 1px solid #8da9a3; border-radius: 7px; padding: 0 12px; color: #38615b; background: #fff; font-size: 9px; font-weight: 750; white-space: nowrap; }
+.firstVisitDemoLead .firstVisitDemoPrimary { border-color: #356c65; color: #fff; background: #356c65; }
+.firstVisitDemoLead button:hover, .firstVisitDemoLead button:focus-visible { border-color: #285a54; outline: 0; box-shadow: 0 0 0 3px rgba(53, 108, 101, .13); }
 .wechatFrame { margin-top: 18px; border: 1px solid #c9cfcd; background: var(--wechat); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8); }
 .phoneStatus { display: none; }
 .wechatTitlebar { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid #d2d2d2; padding: 11px 15px; color: #333; background: #f5f5f5; }
@@ -538,6 +549,7 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
 .recordDetailActions button:first-child, .recordEditActions button:first-child { color: #fff; background: var(--teal); }
 .recordDetailActions .discussRecordAction { border-color: #806452; color: #6c5041; background: #f9f3ee; }
 .recordDetailActions .dangerAction { margin-left: auto; border-color: #c6a09a; color: #8e4f46; }
+.canvasRecordDetail .recordReadOnlyNote { margin-top: 16px; border: 1px solid #c6d4d0; border-radius: 8px; padding: 10px 11px; color: #60736f; background: #f3f7f4; }
 .recordEditForm { display: grid; gap: 12px; border-top: 1px solid #d3ddda; padding-top: 14px; }
 .recordEditForm label { display: grid; gap: 6px; color: #526a66; font-size: 9px; font-weight: 700; }
 .recordEditForm select, .recordEditForm textarea { width: 100%; border: 1px solid #b8c7c4; padding: 9px; color: #314945; background: #fff; font: inherit; resize: vertical; }
@@ -1267,6 +1279,9 @@ h2 { margin: 0; font: 600 23px/1.25 Georgia, "Songti SC", serif; }
   .userExperience .chatHeaderActions { align-items: flex-start; }
   .conversationThreadControls { min-width: 0; }
   .conversationThreadControls label { min-width: 0; }
+  .firstVisitDemoLead { grid-template-columns: 1fr; }
+  .firstVisitDemoLead > div:last-child { display: grid; grid-template-columns: 1fr 1fr; }
+  .firstVisitDemoLead button { width: 100%; }
   .userExperience .wechatFrame { border-radius: 15px; }
   .userExperience .messageList { height: max(440px, calc(100dvh - 370px)); padding: 20px 12px 28px; }
   .responsePresence { margin-inline: 2px; }

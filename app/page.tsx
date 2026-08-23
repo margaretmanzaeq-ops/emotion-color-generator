@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -259,6 +260,139 @@ const defaultPreferences: UserPreferences = {
   customInstruction: "",
   style: createConsultantStyleSnapshot("calm_analyst", false),
 };
+
+const firstVisitDemoTimestamp = "2026-08-23T03:40:00+08:00";
+const firstVisitDemoCanvasMessageId = "first-visit-demo-canvas";
+
+function firstVisitDemoCanvasItem(
+  id: string,
+  code: string,
+  evidenceQuote: string,
+  rationale: string,
+  status: CanvasItemStatus = "user_confirmed",
+): CanvasItem {
+  return {
+    id,
+    code,
+    evidence: evidenceQuote,
+    source: "user",
+    relation: "enacted",
+    evidenceQuotes: [evidenceQuote],
+    confidence: "high",
+    rationale,
+    status,
+    sourceTurnIds: ["first-visit-demo-user-1", "first-visit-demo-user-2"],
+    updatedAt: firstVisitDemoTimestamp,
+  };
+}
+
+const firstVisitDemoCanvas: EmotionCanvas = {
+  "1": [firstVisitDemoCanvasItem(
+    "first-visit-demo-1",
+    "1.03.01",
+    "我能察觉到这些状态的起伏，也知道这些情绪的来源",
+    "用户能够辨认状态变化及其来源，因此记录当前体验的清晰程度。",
+  )],
+  "2": [firstVisitDemoCanvasItem(
+    "first-visit-demo-2",
+    "2.02.01",
+    "在写完的一瞬间，这些紧绷感也有所松绑",
+    "原话直接呈现持续紧绷及书写后的变化，只记录身体与注意力难以松开的部分。",
+  )],
+  "3": [firstVisitDemoCanvasItem(
+    "first-visit-demo-3",
+    "3.05.04",
+    "我害怕自己不受控将这些依赖重演，并搞砸一些在意的关系或者事情",
+    "用户明确使用“害怕”描述可能伤及重要关系的体验。",
+  )],
+  "4": [firstVisitDemoCanvasItem(
+    "first-visit-demo-4",
+    "4.03.02",
+    "害怕自己不受控将这些依赖重演，并搞砸一些在意的关系或者事情",
+    "用户担心重要关系在未来受损，记录为可能失去，不把尚未发生的结果写成事实。",
+  )],
+  "5": [firstVisitDemoCanvasItem(
+    "first-visit-demo-5",
+    "5.06.00",
+    "压力大时会反复确认对方是不是还在意我",
+    "用户修正了“依赖”的表述，保留其对关系回应和稳定连接的需要。",
+    "user_corrected",
+  )],
+  "6": [firstVisitDemoCanvasItem(
+    "first-visit-demo-6",
+    "6.02.01",
+    "我现在能做的就是把这些历程记录下来，给你看一看",
+    "用户已经通过书写把经历外化，并明确感到紧绷有所松动。",
+  )],
+};
+
+const firstVisitDemoPreferences: UserPreferences = {
+  ...defaultPreferences,
+  style: createConsultantStyleSnapshot("calm_analyst", true),
+};
+
+const firstVisitDemoMessages: ChatMessage[] = [
+  {
+    id: "first-visit-demo-welcome",
+    role: "assistant",
+    content: "你可以先把这段经历完整放在这里。我会把原话、暂定理解和仍不确定的部分分开。",
+    sentAt: "2026-08-23T03:40:00+08:00",
+    speaker: "consultant",
+  },
+  {
+    id: "first-visit-demo-user-1",
+    role: "user",
+    content: "我发现我最近状态非常差，但我能察觉到这些状态的起伏，也知道这些情绪的来源。似乎自己知道这些来源，暂时也摆脱不了，因为我还在这些环境下奔着某个目标前进。自己只能在这样低压、负面的状态下找个平衡，让自己暂时稳住。\n\n在这种状态里，我也能发现自己对人际关系抱有负面和悲观的想法，并且会潜移默化地影响我的关系。我确实害怕把这些情绪在没有得到正向引导的情况下倾倒给他人，对他人产生一种情绪缓解、强求回应和认同的依赖。这些我都能意识到，也害怕自己不受控地将这些依赖重演，搞砸一些在意的关系或者事情，让自己负面交加，陷入循环直至绝望。\n\n我现在能做的就是把这些历程记录下来，给你看一看。在写完的一瞬间，这些紧绷感也有所松绑。",
+    sentAt: "2026-08-23T03:41:00+08:00",
+  },
+  {
+    id: "first-visit-demo-assistant-1",
+    role: "assistant",
+    content: "你已经看见了几条同时发生的线索：环境压力暂时难以离开；你在目标推进中努力维持平衡；关系里的悲观预期和对回应的需要，让你警惕自己会把压力带给重要的人。写下来以后，紧绷感出现了一点松动，我们先把这点变化留住。\n\n此刻最值得先照看的，是哪一段最容易把你重新拉进循环？",
+    sentAt: "2026-08-23T03:42:00+08:00",
+    speaker: "consultant",
+  },
+  {
+    id: "first-visit-demo-user-2",
+    role: "user",
+    content: "最担心的是把对回应和认同的需要压到在意的人身上。“依赖”这个词太重了，我更愿意说，我在压力大时会反复确认对方是不是还在意我。",
+    sentAt: "2026-08-23T03:43:00+08:00",
+  },
+  {
+    id: "first-visit-demo-assistant-2",
+    role: "assistant",
+    content: "这个修正很重要。记录里会保留“压力大时反复确认关系是否稳定”，暂不写成依赖。你担心确认越来越密集，给关系增加额外压力；你希望保护关系，也希望守住自己的分寸。\n\n现有证据已经足够做一次暂定整理。你可以继续谈，也可以先看画布。",
+    sentAt: "2026-08-23T03:44:00+08:00",
+    speaker: "consultant",
+  },
+  {
+    id: "first-visit-demo-revision",
+    role: "assistant",
+    kind: "canvas_event",
+    content: "已将“情绪缓解依赖”调整为“压力升高时反复确认关系是否稳定”；用户修正和原话证据均已保留。",
+    sentAt: "2026-08-23T03:44:30+08:00",
+    speaker: "consultant",
+  },
+  {
+    id: "first-visit-demo-summary",
+    role: "assistant",
+    kind: "summary",
+    content: "【此时此刻的完整描述】\n你正在一个暂时难以离开的环境里推进目标，能够看清情绪的起伏和来源，也在努力维持可承受的平衡。压力升高时，你会反复确认重要关系是否稳定，并担心这种确认给关系增加负担。你想守住关系，也想守住自己的分寸。把历程写下来已经让紧绷感松开一点；这份记录保留当前能确认的部分，之后仍可继续修正。",
+    sentAt: "2026-08-23T03:45:00+08:00",
+    speaker: "consultant",
+  },
+  {
+    id: firstVisitDemoCanvasMessageId,
+    role: "assistant",
+    kind: "canvas",
+    content: "根据原话与一次用户修正形成的当前版本",
+    canvasSnapshot: firstVisitDemoCanvas,
+    canvasStatus: "ready",
+    canvasVersionStatus: "current",
+    sentAt: "2026-08-23T03:45:30+08:00",
+    speaker: "consultant",
+  },
+];
 
 const legacyPreferenceStorageKey = "emotion-canvas-preferences-v1";
 const legacyWorkspaceStorageKey = "moodlens-local-workspace-v2";
@@ -1123,6 +1257,8 @@ function ConversationTranscript({
   onDownloadImage,
   endRef,
   exportMode = false,
+  inlineAfterMessageId,
+  inlineContent,
   children,
 }: {
   messages: ChatMessage[];
@@ -1135,13 +1271,16 @@ function ConversationTranscript({
   onDownloadImage: (metadata: GeneratedImageMetadata, imageUrl: string) => void;
   endRef?: RefObject<HTMLDivElement | null>;
   exportMode?: boolean;
+  inlineAfterMessageId?: string;
+  inlineContent?: ReactNode;
   children?: ReactNode;
 }) {
   const latestCanvasMessageId = messages.findLast((message) => message.kind === "canvas")?.id;
   return (
     <div className={`messageList${exportMode ? " conversationExportMessages" : ""}`} aria-live={exportMode ? "off" : "polite"}>
       {messages.map((message) => (
-        <article className={`message message-${message.role}${message.kind === "canvas" ? " message-canvas" : ""}${message.kind === "canvas_event" ? " message-canvas-event" : ""}${message.kind === "image" ? " message-image" : ""}${message.speaker === "safety_supervisor" ? " message-safety" : ""}`} key={message.id}>
+        <Fragment key={message.id}>
+        <article className={`message message-${message.role}${message.kind === "canvas" ? " message-canvas" : ""}${message.kind === "canvas_event" ? " message-canvas-event" : ""}${message.kind === "image" ? " message-image" : ""}${message.speaker === "safety_supervisor" ? " message-safety" : ""}`} data-message-id={message.id}>
           <ChatAvatar role={message.role} speaker={message.speaker} />
           <div className="messageBody">
             <span className="messageName">
@@ -1172,6 +1311,8 @@ function ConversationTranscript({
             </div>
           </div>
         </article>
+        {message.id === inlineAfterMessageId && inlineContent}
+        </Fragment>
       ))}
       {children}
       {endRef && <div ref={endRef} />}
@@ -1183,6 +1324,7 @@ function CanvasRecordDetail({
   layer,
   item,
   inquiryActive,
+  readOnly = false,
   onBack,
   onConfirm,
   onDiscuss,
@@ -1191,6 +1333,7 @@ function CanvasRecordDetail({
   layer: LayerId;
   item: CanvasItem;
   inquiryActive: boolean;
+  readOnly?: boolean;
   onBack: () => void;
   onConfirm: () => void;
   onDiscuss: () => void;
@@ -1240,22 +1383,27 @@ function CanvasRecordDetail({
         <p>{item.rationale || (item.source === "user" ? "这项由你直接选择，尚未经过自我理解助手的理论匹配。" : "没有单独保存选择理由。")}</p>
       </section>
       {references.length > 0 && <small className="recordReferences">理论来源：{references.slice(0, 3).join("；")}</small>}
-      <div className="recordDetailActions">
-        {item.status !== "user_confirmed" && <button type="button" onClick={onConfirm}>确认记录</button>}
-        <button className="discussRecordAction" type="button" onClick={onDiscuss}>
-          {inquiryActive ? "返回对话继续探讨" : "对此有疑问，继续谈"}
-        </button>
-        <button className="dangerAction" type="button" onClick={onDelete}>撤下记录</button>
-      </div>
+      {readOnly ? (
+        <p className="recordReadOnlyNote">固定案例仅展示证据、编码与修正结果；不会写入你的工作区。</p>
+      ) : (
+        <div className="recordDetailActions">
+          {item.status !== "user_confirmed" && <button type="button" onClick={onConfirm}>确认记录</button>}
+          <button className="discussRecordAction" type="button" onClick={onDiscuss}>
+            {inquiryActive ? "返回对话继续探讨" : "对此有疑问，继续谈"}
+          </button>
+          <button className="dangerAction" type="button" onClick={onDelete}>撤下记录</button>
+        </div>
+      )}
     </div>
   );
 }
 
 export default function Home() {
-  const [messages, setMessages] = useState<ChatMessage[]>(assessmentWelcome);
+  const [firstVisitDemo, setFirstVisitDemo] = useState(true);
+  const [messages, setMessages] = useState<ChatMessage[]>(firstVisitDemoMessages);
   const [input, setInput] = useState("");
-  const [canvas, setCanvas] = useState<EmotionCanvas>(() => createEmptyCanvas());
-  const [preferences, setPreferences] = useState<UserPreferences>(defaultPreferences);
+  const [canvas, setCanvas] = useState<EmotionCanvas>(firstVisitDemoCanvas);
+  const [preferences, setPreferences] = useState<UserPreferences>(firstVisitDemoPreferences);
   const [conversationState, setConversationState] = useState<ConversationState>(() => createConversationState());
   const [supervisionCheckpoint, setSupervisionCheckpoint] = useState<SupervisionCheckpoint | null>(null);
   const [supervisionStatus, setSupervisionStatus] = useState<ConversationThread["supervisionStatus"]>("idle");
@@ -1493,6 +1641,7 @@ export default function Home() {
         const thread = workspace.threads[activeId];
         conversationWorkspaceRef.current = workspace;
         queueMicrotask(() => {
+          setFirstVisitDemo(false);
           setConversationWorkspace(workspace);
           loadConversationThread(thread);
           setWorkspaceHydrated(true);
@@ -1516,6 +1665,7 @@ export default function Home() {
           conversationWorkspaceRef.current = migrated.workspace;
           const thread = migrated.workspace.threads[migrated.activeConversationId];
           queueMicrotask(() => {
+            setFirstVisitDemo(false);
             setConversationWorkspace(migrated.workspace);
             loadConversationThread(thread);
             setWorkspaceHydrated(true);
@@ -1540,7 +1690,7 @@ export default function Home() {
   }, [atmosphereMotion]);
 
   useEffect(() => {
-    if (!workspaceHydrated) return;
+    if (!workspaceHydrated || firstVisitDemo) return;
     const existing = conversationWorkspace.threads[activeConversationId];
     if (!existing) return;
     const thread: ConversationThread = {
@@ -1582,6 +1732,7 @@ export default function Home() {
     return () => window.clearTimeout(saveTimer);
   }, [
     workspaceHydrated,
+    firstVisitDemo,
     canvas,
     canvasHistory,
     canvasTombstones,
@@ -1628,6 +1779,7 @@ export default function Home() {
   }, [generatedAssetIds, generatedAssetKey]);
 
   useEffect(() => {
+    if (messages[0]?.id === "first-visit-demo-welcome") return;
     messageEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages, isSending, showConvergenceActions, consultantInteraction]);
 
@@ -1838,6 +1990,44 @@ export default function Home() {
     installConversationWorkspace(nextWorkspace);
     loadConversationThread(thread);
     setNotice("已新建空白对话；不会读取其他对话的消息、画布或总结");
+  }
+
+  function startOwnConversation() {
+    if (isSending) return;
+    const workspace = createConversationWorkspace();
+    const threadId = workspace.activeByMode.assessment;
+    const baseThread = workspace.threads[threadId];
+    const now = new Date().toISOString();
+    const thread: ConversationThread = {
+      ...baseThread,
+      title: formatConversationTitle(now),
+      createdAt: now,
+      updatedAt: now,
+      messages: assessmentWelcome.map((message) => ({
+        ...message,
+        id: makeId("assessment-welcome"),
+        sentAt: now,
+        speaker: "consultant" as const,
+      })),
+      preferences: {
+        ...defaultPreferences,
+        style: createConsultantStyleSnapshot("calm_analyst", true),
+      },
+    };
+    const nextWorkspace: ConversationWorkspace = {
+      ...workspace,
+      threads: { [thread.id]: thread },
+    };
+    setFirstVisitDemo(false);
+    installConversationWorkspace(nextWorkspace);
+    loadConversationThread(thread);
+    setNotice("已进入你的独立对话；固定案例没有写入工作区");
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  function showFirstVisitDemoCanvas() {
+    document.querySelector(`[data-message-id="${firstVisitDemoCanvasMessageId}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   function deleteActiveConversation() {
@@ -2561,6 +2751,10 @@ export default function Home() {
   }
 
   function resetAll() {
+    if (firstVisitDemo) {
+      startOwnConversation();
+      return;
+    }
     createNewConversation();
     setUnseenCanvasUpdates(0);
     setNotice("已新建独立对话；之前的对话仍保留在对话列表中");
@@ -2961,6 +3155,14 @@ export default function Home() {
   }
 
   function conversationControls() {
+    if (firstVisitDemo) {
+      return (
+        <div className="demoConversationMeta" aria-label="固定典型案例">
+          <strong>典型案例</strong>
+          <small>只读 · 脱敏整理</small>
+        </div>
+      );
+    }
     return (
       <div className="conversationThreadControls">
         <label>
@@ -3024,7 +3226,7 @@ export default function Home() {
           <span><strong>编码</strong><small>{selectedCount} 线索 · {coverage}/6</small></span>
           {unseenCanvasUpdates > 0 && <b>{unseenCanvasUpdates > 9 ? "9+" : unseenCanvasUpdates}</b>}
         </button>
-        {preferences.style.locked && (
+        {preferences.style.locked && !firstVisitDemo && (
           <AtmosphereDock
             atmosphere={atmosphere}
             observing={atmospherePendingEventIds.some((eventId) => eventId.startsWith(`${activeConversationId}:`))}
@@ -3055,7 +3257,7 @@ export default function Home() {
           {apiState.demoMode && (
             <span className="demoBadge">招聘演示 · 非医疗研究原型 · 83 张来源卡待审核，运行时 0 条</span>
           )}
-          <button className="textButton" type="button" onClick={resetAll}>新建对话</button>
+          <button className="textButton" type="button" onClick={resetAll}>{firstVisitDemo ? "开始我的对话" : "新建对话"}</button>
         </div>
       </header>
 
@@ -3086,7 +3288,7 @@ export default function Home() {
         <span>{notice}</span>
       </section>}
 
-      {apiState.checked && !apiState.configured && (
+      {apiState.checked && !apiState.configured && !firstVisitDemo && (
         <section className="builtInDemoCallout" aria-label="无 API 配置演示">
           <div><strong>暂未配置模型 API</strong><span>仍可查看完整的固定 Harness 案例，不会写入你的工作区。</span></div>
           <Link href="/demo">查看内置演示</Link>
@@ -3099,7 +3301,7 @@ export default function Home() {
               <div className="conversationHeader">
                 <div>
                   <p className="eyebrow">Guided assessment</p>
-                  <h2>{modeMeta.assessment.title}</h2>
+                  <h2>{firstVisitDemo ? "典型案例 · 在压力中保护重要关系" : modeMeta.assessment.title}</h2>
                 </div>
                 <div className="chatHeaderActions">
                   {conversationControls()}
@@ -3152,11 +3354,25 @@ export default function Home() {
               ) : (
                 <>
                   <div className="chatViewport">
+                  {firstVisitDemo && (
+                    <section className="firstVisitDemoLead" aria-label="典型案例说明">
+                      <div>
+                        <span>固定案例 · 完整产品路径</span>
+                        <p>根据常见表达脱敏整理，不调用模型，也不会保存到你的工作区。</p>
+                      </div>
+                      <div>
+                        <button type="button" onClick={showFirstVisitDemoCanvas}>查看这次整理</button>
+                        <button className="firstVisitDemoPrimary" type="button" onClick={startOwnConversation}>开始我的对话</button>
+                      </div>
+                    </section>
+                  )}
                   <div className="wechatFrame">
                     <div className="wechatTitlebar">
-                      <span>{safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
+                      <span>{firstVisitDemo ? "自我理解助手 · 典型案例" : safetySupervisorVisible ? "安全督察" : consultantPersonaLabels[preferences.style.preset]}</span>
                       <small>
-                        {sessionComplete
+                        {firstVisitDemo
+                          ? "只读回放 · 原话、修正、收敛交接与画布"
+                          : sessionComplete
                           ? "本次访谈已结束"
                           : isSending
                             ? responsePhase === "received"
@@ -3181,10 +3397,23 @@ export default function Home() {
                       imageUrls={generatedImageUrls}
                       onInspectCanvas={inspectCanvasItem}
                       onDownloadCanvas={openCanvasExportDialog}
-                      onGenerateImage={openImageGenerationDialog}
+                      onGenerateImage={firstVisitDemo ? undefined : openImageGenerationDialog}
                       imageGenerationPending={imageGenerationPending}
                       onDownloadImage={downloadGeneratedImage}
                       endRef={messageEndRef}
+                      inlineAfterMessageId={firstVisitDemo ? "first-visit-demo-assistant-2" : undefined}
+                      inlineContent={firstVisitDemo ? (
+                        <aside className="closureOffer firstVisitClosureOffer" aria-label="对话收敛选择">
+                          <div>
+                            <strong>这段理解已经可以整理</strong>
+                            <span>Harness 已根据工作表证据、轮次负担和理解稳定度形成收敛交接。</span>
+                          </div>
+                          <div>
+                            <button type="button" onClick={showFirstVisitDemoCanvas}>整理画布，继续对话</button>
+                            <button className="finishButton" type="button" onClick={showFirstVisitDemoCanvas}>整理画布，结束对话</button>
+                          </div>
+                        </aside>
+                      ) : undefined}
                     >
                       {isSending && (
                         <ResponsePresence
@@ -3282,7 +3511,7 @@ export default function Home() {
                       </div>
                     </aside>
                   )}
-                  {sessionComplete ? (
+                  {firstVisitDemo ? null : sessionComplete ? (
                     <>
                     <AtmosphereEcho atmosphere={atmosphere} onFeedback={updateAtmosphereEchoFeedback} />
                     <div className="sessionCompleteCard">
@@ -3342,7 +3571,7 @@ export default function Home() {
                   )}
                   </div>
 
-                  {preferences.style.locked && (
+                  {preferences.style.locked && !firstVisitDemo && (
                     <div className="lockedStyleSummary" aria-label="本次自我理解助手表达风格">
                       <span>本次人格</span>
                       <strong>{consultantPersonaLabels[preferences.style.preset]}{preferences.style.customized ? " · 自定义" : ""}</strong>
@@ -3384,6 +3613,7 @@ export default function Home() {
                     layer={selectedCanvasRecord.layer}
                     item={selectedCanvasItem}
                     inquiryActive={canvasInquiry?.layer === selectedCanvasRecord.layer && canvasInquiry.code === selectedCanvasItem.code}
+                    readOnly={firstVisitDemo}
                     onBack={() => setSelectedCanvasRecord(null)}
                     onConfirm={() => confirmCanvasItem(selectedCanvasRecord.layer, selectedCanvasItem)}
                     onDiscuss={() => beginCanvasInquiry(selectedCanvasRecord.layer, selectedCanvasItem)}
