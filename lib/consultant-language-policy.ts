@@ -37,6 +37,45 @@ const reportLikeStructure = /(?:已经有的事实与体验|这几层之间的�
 const punctuationGlitch = /[，。！？；：,.!?;:]{2,}/u;
 const categoricalBinaryFrame = /(?:一个|一边)(?:是|属于).{1,100}(?:另一个|另一边)(?:是|属于)|这两(?:类|种|者).{0,80}(?:性质不同|指向.{0,16}不同)/u;
 
+const userSuppliedChoice = /(?:是|更像(?:是)?|更多是|选|选择|分不清|拿不准).{1,80}(?:还是|或是).{1,80}/u;
+const rejectedBinaryChoice = /(?:不想|不要|别|避免|拒绝).{0,20}(?:二选一|两种选择|选项|还是|或是)/u;
+const operationalBinaryChoice = /(?:继续(?:聊|讨论|说)?|结束(?:讨论|对话)?|暂停|先停|整理(?:并结束)?|生成画布).{0,36}(?:还是|或是).{0,36}(?:继续(?:聊|讨论|说)?|结束(?:讨论|对话)?|暂停|先停|整理(?:并结束)?|生成画布)/u;
+const safetyBinaryChoice = /(?:安全|危险|伤害自己|自伤|自杀|轻生|伤害他人|立即求助|紧急联系人).{0,80}(?:还是|或是)|(?:还是|或是).{0,80}(?:安全|危险|伤害自己|自伤|自杀|轻生|伤害他人|立即求助|紧急联系人)/u;
+
+function allowsBoundedBinaryChoice(text: string, userEvidence: string) {
+  const compactChoiceSide = (value: string) => value
+    .replace(/^(?:我|你)?(?:刚才)?(?:说|提到|觉得|认为|分不清|拿不准|选择|选)?(?:到底|究竟|现在)?(?:更多是|更像(?:是)?|是)?/u, "")
+    .replace(/[\s，,：:；;“”'"（）()]/gu, "")
+    .trim();
+  const choicePair = (value: string) => {
+    const clause = value.split(/[。！？?!\n]/u).find((item) => /(?:还是|或是)/u.test(item));
+    if (!clause) return null;
+    const parts = clause.split(/(?:还是|或是)/u, 2);
+    if (parts.length !== 2) return null;
+    const leftSegments = parts[0].split(/[，,：:；;]/u).map(compactChoiceSide).filter(Boolean);
+    const rightSegments = parts[1].split(/[，,：:；;]/u).map(compactChoiceSide).filter(Boolean);
+    const left = leftSegments.at(-1) ?? "";
+    const right = rightSegments[0] ?? "";
+    return left.length >= 2 && right.length >= 2 ? [left, right] as const : null;
+  };
+  const overlaps = (left: string, right: string) => {
+    if (left.includes(right) || right.includes(left)) return true;
+    const leftPairs = new Set([...left].slice(0, -1).map((character, index) => `${character}${[...left][index + 1]}`));
+    const rightPairs = new Set([...right].slice(0, -1).map((character, index) => `${character}${[...right][index + 1]}`));
+    const shared = [...leftPairs].filter((pair) => rightPairs.has(pair)).length;
+    return shared >= Math.max(1, Math.ceil(Math.min(leftPairs.size, rightPairs.size) * 0.4));
+  };
+  const userPair = userSuppliedChoice.test(userEvidence) && !rejectedBinaryChoice.test(userEvidence)
+    ? choicePair(userEvidence)
+    : null;
+  const assistantPair = choicePair(text);
+  const userOfferedOptions = Boolean(userPair && assistantPair && (
+    (overlaps(userPair[0], assistantPair[0]) && overlaps(userPair[1], assistantPair[1])) ||
+    (overlaps(userPair[0], assistantPair[1]) && overlaps(userPair[1], assistantPair[0]))
+  ));
+  return userOfferedOptions || operationalBinaryChoice.test(text) || safetyBinaryChoice.test(text);
+}
+
 function unique<T>(items: T[]) {
   return [...new Set(items)];
 }
@@ -94,7 +133,10 @@ export function inspectConsultantLanguage(
   if (mechanicalConfirmation.test(text)) issues.push("mechanical_confirmation");
   if (mechanicalConsultingPhrase.test(text)) issues.push("mechanical_consulting_phrase");
   if (internalProcessLanguage.test(text)) issues.push("internal_process_language");
-  if (binaryForcedChoice.test(text)) issues.push("binary_forced_choice");
+  const userEvidence = options.userEvidence?.replace(/\s+/g, "") ?? "";
+  if (binaryForcedChoice.test(text) && !allowsBoundedBinaryChoice(text, userEvidence)) {
+    issues.push("binary_forced_choice");
+  }
   if (emotionBinarySplit.test(text)) issues.push("emotion_binary_split");
   if (workflowLanguage.test(text)) issues.push("workflow_language");
   if (invalidCollocation.test(text)) issues.push("ungrammatical_collocation");
@@ -104,7 +146,6 @@ export function inspectConsultantLanguage(
   if (reportLikeStructure.test(text)) issues.push("report_like_structure");
   if (punctuationGlitch.test(text)) issues.push("punctuation_glitch");
   if (categoricalBinaryFrame.test(text)) issues.push("categorical_binary_frame");
-  const userEvidence = options.userEvidence?.replace(/\s+/g, "") ?? "";
   const introducedMetaphors = [...text.matchAll(abstractBodyMetaphor)]
     .map((match) => match[0])
     .filter((phrase) => !userEvidence.includes(phrase));
@@ -135,9 +176,12 @@ export function repairConsultantLanguage(
 
 const expressionRewriteIssues = new Set<ConsultantLanguageIssue>([
   "internal_process_language",
+  "binary_forced_choice",
+  "emotion_binary_split",
   "ungrammatical_collocation",
   "report_like_structure",
   "punctuation_glitch",
+  "categorical_binary_frame",
 ]);
 
 export function requiresExpressionRewrite(issues: readonly string[]) {

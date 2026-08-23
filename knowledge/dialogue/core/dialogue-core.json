@@ -44,7 +44,7 @@
     "pivot": {
       "label": "降低负担并转向",
       "purpose": "尊重局部边界，停止原问法，从较低负担的入口继续。",
-      "questionPolicy": "one_choice"
+      "questionPolicy": "one_open_question"
     },
     "organize": {
       "label": "阶段整理",

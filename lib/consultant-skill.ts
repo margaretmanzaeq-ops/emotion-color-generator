@@ -136,6 +136,11 @@ export function consultantSkillPrompt(
       subjectMatter: "respond_to_the_experience_not_turn_management",
       interactionNarration: false,
       questionIsOptional: true,
+      binaryChoicePolicy: {
+        default: "non_exclusive_hypotheses_and_one_open_question",
+        allowedOnlyWhen: ["user_supplied_options", "bounded_session_operation", "safety_confirmation"],
+        assistantInventedExclusiveAlternatives: false,
+      },
     },
     completion: {
       readiness: ["core_experience_supported", "no_outcome_changing_unknown"],

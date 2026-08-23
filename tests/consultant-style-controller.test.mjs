@@ -141,12 +141,12 @@ test("style analysis rejects binary emotion classification and forced two-option
   const diagnostics = analyzeConsultantStyle("这个累不是情绪本身。你的烦更多是冲着汇报，还是冲着反复检查？");
   assert.ok(diagnostics.issues.includes("emotion_binary_split"));
   assert.ok(diagnostics.issues.includes("binary_forced_choice"));
-  assert.equal(diagnostics.rewriteSuggested, false);
+  assert.equal(diagnostics.rewriteSuggested, true);
   const repaired = repairConsultantLanguage([
     "这个累不是情绪本身。你说的烦更多是冲着汇报，还是冲着反复检查？还是两者都有？",
   ], { maxQuestions: 1 });
   assert.match(repaired.messages.join(""), /情绪本身|还是/);
-  assert.equal(requiresExpressionRewrite(repaired.issues), false);
+  assert.equal(requiresExpressionRewrite(repaired.issues), true);
 });
 
 test("language repair reports malformed and binary drafts without deleting them", () => {
@@ -159,7 +159,36 @@ test("language repair reports malformed and binary drafts without deleting them"
   ]);
   assert.ok(binary.issues.includes("binary_forced_choice"));
   assert.match(binary.messages.join(""), /失控|失望|前者|后者/);
-  assert.equal(requiresExpressionRewrite(binary.issues), false);
+  assert.equal(requiresExpressionRewrite(binary.issues), true);
+});
+
+test("binary policy preserves only user-supplied, operational, and safety choices", () => {
+  const userSupplied = repairConsultantLanguage([
+    "现在更像失控，还是更像失望？",
+  ], { userEvidence: "我分不清到底是失控，还是失望。" });
+  assert.equal(userSupplied.issues.includes("binary_forced_choice"), false);
+
+  const unrelatedOptions = repairConsultantLanguage([
+    "现在更像外部压力，还是更像内部标准？",
+  ], { userEvidence: "我分不清到底是失控，还是失望。" });
+  assert.ok(unrelatedOptions.issues.includes("binary_forced_choice"));
+
+  const rejected = repairConsultantLanguage([
+    "现在更像失控，还是更像失望？",
+  ], { userEvidence: "我不想做失控还是失望的二选一。" });
+  assert.ok(rejected.issues.includes("binary_forced_choice"));
+
+  const operational = repairConsultantLanguage(["你想继续聊，还是先结束讨论？"]);
+  assert.equal(operational.issues.includes("binary_forced_choice"), false);
+
+  const safety = repairConsultantLanguage(["你现在是安全的，还是有伤害自己的打算？"]);
+  assert.equal(safety.issues.includes("binary_forced_choice"), false);
+
+  const invented = repairConsultantLanguage([
+    "是外面有人或事压着你、躲不掉，还是你自己也认了某种该做的标准，所以走不掉？",
+  ], { userEvidence: "我总觉得自己走不掉。" });
+  assert.ok(invented.issues.includes("binary_forced_choice"));
+  assert.equal(requiresExpressionRewrite(invented.issues), true);
 });
 
 test("style analysis flags assistant-introduced abstract body metaphors", () => {
@@ -226,6 +255,8 @@ test("expression rewrite sees the full dialogue and preserves the original actio
   assert.match(prompt, /这次游戏没有带来原本期待的放松/);
   assert.match(prompt, /是的/);
   assert.match(prompt, /expression_only_rewrite/);
+  assert.match(prompt, /non_exclusive_hypotheses/);
+  assert.match(prompt, /binary_forced_choice/);
   assert.equal(styleRewritePreservesMeaning(
     "你的烦更像失控，还是更像失望？",
     "这份烦躁还可以沿着你自己的感受继续展开。",

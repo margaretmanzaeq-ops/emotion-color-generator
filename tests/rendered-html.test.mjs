@@ -3210,7 +3210,7 @@ test("does not convert quoted praise into a deterministic confirmation transitio
         choices: [{
           message: {
             role: "assistant",
-            content: "这种预先判定，会让作品还没成形就先背上结果。它已经在影响你继续做下去时的状态。",
+            content: "这种预先判定，会让作品还没成形就先背上结果。它怎样影响了你继续做下去或拿出来给别人看时的状态？",
           },
         }],
         usage: { prompt_tokens: 24, completion_tokens: 12, total_tokens: 36 },
@@ -3270,9 +3270,12 @@ test("does not convert quoted praise into a deterministic confirmation transitio
     assert.notEqual(result.conversationState.semanticThread.relation, "agreement");
     assert.equal(result.dialoguePlan.responseContract.somaticProbeAllowed, false);
     assert.doesNotMatch(result.reply, /作品(?:没有|不会有).*价值|作品不会满意|心口|发紧|身体/);
+    assert.doesNotMatch(result.reply, /还是|或是/);
+    assert.match(result.reply, /作品还没成形|继续做下去/);
     assert.equal(result.diagnostics.phase, "complete");
-    assert.equal(modelCalls, 1);
-    assert.equal(result.styleDiagnostics.regenerationUsed, false);
+    assert.equal(modelCalls, 2);
+    assert.equal(result.styleDiagnostics.regenerationUsed, true);
+    assert.ok(result.styleDiagnostics.detectedIssues.includes("binary_forced_choice"));
     assert.equal(result.styleDiagnostics.technicalFallbackUsed, false);
   } finally {
     globalThis.fetch = originalFetch;

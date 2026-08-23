@@ -298,12 +298,13 @@ export function analyzeConsultantStyle(
     } else if (
       issue === "binary_forced_choice" ||
       issue === "emotion_binary_split" ||
-      issue === "categorical_binary_frame" ||
-      issue === "multiple_questions" ||
-      issue === "consecutive_questioning"
+      issue === "categorical_binary_frame"
     ) {
-      // A single binary question or a longer reply is a valid consultant move.
-      // Keep it visible for diagnostics, but it must not take over the turn.
+      // Assistant-invented exclusive alternatives narrow the user's account.
+      // Bounded user-supplied, operational, and safety choices are filtered earlier.
+      issues.push(issue);
+      score += 2;
+    } else if (issue === "multiple_questions" || issue === "consecutive_questioning") {
       issues.push(issue);
       score += 0;
     } else if (issue === "workflow_language") {
@@ -440,21 +441,24 @@ export function consultantReplyRegenerationPrompt(
         "coherent",
         "natural",
         "open_expression_space",
+        "non_exclusive_hypotheses",
         "subject_matter_first",
         "no_turn_management_narration",
       ],
       preserve: ["user_facts", "current_topic", "uncertainty", "professional_boundaries", "user_agency", "closure_intent", "conversational_move", "question_count"],
-      flexible: ["wording", "sentence_structure", "length", "rhythm"],
+      flexible: ["wording", "sentence_structure", "question_form", "length", "rhythm"],
       rewriteScope: {
         carryForward: ["reply_action", "question_count", "topic", "closure_intent"],
-        edit: ["wording", "sentence_structure", "length", "rhythm"],
+        edit: ["wording", "sentence_structure", "question_form", "length", "rhythm"],
+      },
+      binaryChoicePolicy: {
+        default: "state_plausible_alternatives_as_non_exclusive_then_ask_one_open_question",
+        allowedOnlyWhen: ["user_supplied_options", "bounded_session_operation", "safety_confirmation"],
+        prohibited: "assistant_invented_exclusive_alternatives",
       },
       draftPolicy: "expression_only_rewrite",
       output: "final_reply_only",
       issueCodes: issues.filter((issue) => ![
-        "binary_forced_choice",
-        "emotion_binary_split",
-        "categorical_binary_frame",
         "multiple_questions",
         "consecutive_questioning",
       ].includes(issue)),
