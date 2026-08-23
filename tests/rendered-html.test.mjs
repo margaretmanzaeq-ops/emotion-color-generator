@@ -1603,6 +1603,14 @@ test("reports empty consultant canvas decisions as a protocol failure instead of
   globalThis.fetch = async (_input, init) => {
     call += 1;
     const body = JSON.parse(String(init?.body));
+    if (body.tool_choice === "none") {
+      assert.equal(call, 3);
+      assert.equal("tools" in body, false);
+      assert.match(body.messages.at(-1).content, /forced_tool_content_json_recovery_v1/);
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: JSON.stringify({ decisions: [] }) } }],
+      });
+    }
     assert.deepEqual(body.tool_choice, {
       type: "function",
       function: { name: "select_theory_codes" },
@@ -1714,6 +1722,14 @@ test("restarts the complete canvas decision chain after a failed submission with
     const toolName = body.tool_choice?.function?.name;
     if (phase === "fail") {
       failedCalls += 1;
+      if (body.tool_choice === "none") {
+        assert.equal(failedCalls, 3);
+        assert.equal("tools" in body, false);
+        assert.match(body.messages.at(-1).content, /forced_tool_content_json_recovery_v1/);
+        return Response.json({
+          choices: [{ message: { role: "assistant", content: JSON.stringify({ decisions: [] }) } }],
+        });
+      }
       assert.equal(toolName, "select_theory_codes");
       return Response.json({
         choices: [{ message: { role: "assistant", content: null, tool_calls: [{
@@ -2020,25 +2036,27 @@ test("treats a direct canvas request as a real checkpoint and codes from user ev
     }
     if (call === 2) {
       assert.deepEqual(body.tool_choice, { type: "function", function: { name: "select_theory_codes" } });
+      assert.equal(body.temperature, 0.1);
+      assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ["decisions", "note"]);
+      assert.equal(body.tools[0].function.description, undefined);
+      return Response.json({ error: { message: "invoke model error: codec Extra data" } }, { status: 400 });
+    }
+    if (call === 3) {
+      assert.deepEqual(body.tool_choice, { type: "function", function: { name: "select_theory_codes" } });
+      assert.equal(body.temperature, 0);
+      assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ["decisions", "note"]);
+      return Response.json({ error: { message: "invoke model error: codec Extra data" } }, { status: 400 });
+    }
+    if (call === 4) {
+      assert.equal(body.tool_choice, "none");
+      assert.equal("tools" in body, false);
+      assert.match(body.messages.at(-1).content, /forced_tool_content_json_recovery_v1/);
       return Response.json({
-        choices: [{ message: { role: "assistant", content: null, tool_calls: [{
-          id: "direct-canvas-select",
-          type: "function",
-          function: { name: "select_theory_codes", arguments: JSON.stringify({
-            selections: [{
-              clueId: "add-1-1",
-              code: "3.04.01",
-              confidence: "high",
-              rationale: "用户直接使用烦躁，符合手册定义",
-            }],
-            removals: [],
-            abstentions: [],
-          }) },
-        }] } }],
+        choices: [{ message: { role: "assistant", content: "工具参数仍未形成有效 JSON" } }],
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       });
     }
-    assert.equal(call === 3 || call === 4, true);
+    assert.equal(call === 5 || call === 6, true);
     assert.deepEqual(body.tool_choice, { type: "function", function: { name: "compose_emotion_summary" } });
     return Response.json({
       choices: [{ message: { role: "assistant", content: null, tool_calls: [{
@@ -2097,6 +2115,8 @@ test("treats a direct canvas request as a real checkpoint and codes from user ev
     assert.equal(result.canvas["3"][0].code, "3.04.01");
     assert.equal(result.canvasPresentation.status, "ready");
     assert.equal(result.sessionComplete, false);
+    assert.equal(result.traces.some((trace) => trace.tool === "tool_protocol_recovery"), true);
+    assert.equal(result.diagnostics.theoryProtocolFailures, 1);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
@@ -2216,7 +2236,7 @@ test("retries truncated forced-tool arguments without exposing provider details"
   }
 });
 
-test("adds page actions when the consultant expresses closure without a tool call", async () => {
+test("converges worksheet, turn burden, and dialogue stability into the same closure offer", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.DEEPSEEK_API_KEY;
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -2229,14 +2249,18 @@ test("adds page actions when the consultant expresses closure without a tool cal
       choices: [{
         message: {
           role: "assistant",
-          content: "我觉得现在的理解已经足够稳了，不需要再追问。",
+          content: "你已经说到委屈，也提到自己卡在怎样回应，这些内容可以先保留在这里。",
         },
       }],
       usage: { prompt_tokens: 8, completion_tokens: 7, total_tokens: 15 },
     });
   };
   try {
-    const messages = [{ role: "user", content: "这件事让我委屈，也不知道该怎么回应。" }];
+    const messages = [
+      { role: "user", content: "这件事让我委屈。" },
+      { role: "assistant", content: "这份委屈和被否定有关。你当时怎样回应了？" },
+      { role: "user", content: "我也不知道该怎么回应。" },
+    ];
     const response = await render("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -2245,15 +2269,36 @@ test("adds page actions when the consultant expresses closure without a tool cal
         mode: "assessment",
         context: {
           conversationId: "text-closure-conversation",
-          turnId: "text-closure-turn-1",
+          turnId: "text-closure-turn-6",
           contextVersion: 1,
           recentMessages: messages,
           compactedSummary: "",
           archivedUserEvidence: [],
           compactedMessageCount: 0,
-          totalMessageCount: 1,
-          estimatedCharacters: 20,
+          totalMessageCount: messages.length,
+          estimatedCharacters: 60,
           semanticThread: {},
+        },
+        turnNumber: 6,
+        conversationState: {
+          closureReadiness: "nearly_ready",
+          consecutiveQuestions: 2,
+          formulationStatus: "testable",
+          centralPattern: "被否定后感到委屈，同时卡在怎样回应",
+        },
+        investigationWorksheet: {
+          schemaVersion: 1,
+          conversationId: "text-closure-conversation",
+          revision: 2,
+          sourceThroughTurnNumber: 6,
+          evidence: [
+            { id: "e1", turnId: "t1", turnNumber: 1, quote: "这件事让我委屈", kind: "new", status: "active", layers: ["3"] },
+            { id: "e2", turnId: "t6", turnNumber: 6, quote: "我也不知道该怎么回应", kind: "new", status: "active", layers: ["6"] },
+          ],
+          anchors: [],
+          candidates: [],
+          formalCodes: [],
+          lastUpdate: { turnId: "t6", status: "unchanged" },
         },
       }),
     });
@@ -2261,6 +2306,7 @@ test("adds page actions when the consultant expresses closure without a tool cal
     const result = await response.json();
     assert.equal(result.diagnostics.phase, "autonomous_closure_offer");
     assert.equal(result.interaction.type, "closure_offer");
+    assert.match(result.traces[0].detail, /worksheet_ready \+ turn_burden \+ dialogue_stable/);
     assert.deepEqual(result.interaction.actions, [
       "generate_canvas",
       "continue_chat",

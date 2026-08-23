@@ -53,10 +53,12 @@ test("completion hands worksheet evidence to the formal theory selector", async 
   assert.match(route, /工作表内容不会直接成为画布事实/);
   assert.match(route, /pendingTheoryClues\.set\(clue\.id, clue\)/);
   assert.match(route, /select_theory_codes/);
-  assert.match(route, /const attemptProfiles = \[/);
+  assert.match(route, /const attemptProfiles = forcedTheoryDecision/);
+  assert.match(route, /forced_tool_content_json_recovery_v1/);
+  assert.match(route, /focusedTheoryDecisionToolDefinition/);
   assert.match(route, /isDotsModelGateway/);
   assert.match(route, /dotsTheoryToolDefinition/);
-  assert.match(route, /const requestTools = selectedTools\.map/);
+  assert.match(route, /const requestTools = focusedTools\.map/);
   assert.match(route, /profile\.compactSchema \? compactToolDefinition\(tool\) : tool/);
   assert.match(route, /forcedToolArgumentFailure/);
   assert.match(route, /tool_arguments_invalid_json/);

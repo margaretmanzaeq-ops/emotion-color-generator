@@ -2501,6 +2501,71 @@ function closureInteraction(args: Record<string, unknown>) {
   };
 }
 
+function deterministicClosureHandoff(input: {
+  worksheet: InvestigationWorksheet | null;
+  state: ConversationState;
+  workDecision: ConsultantWorkDecision;
+  turnNumber: number;
+  intent: ConversationIntent;
+  canvasInquiry: CanvasInquiry | null;
+}) {
+  if (
+    !input.worksheet ||
+    input.canvasInquiry ||
+    input.intent === "pause" ||
+    input.intent === "topic_skip" ||
+    input.intent === "checkpoint" ||
+    input.intent === "finish" ||
+    input.workDecision.reasonCodes.includes("user_correction")
+  ) {
+    return { offer: false, signalCodes: [] as string[], args: {} as Record<string, unknown> };
+  }
+
+  const worksheet = sanitizeInvestigationWorksheet(input.worksheet);
+  const activeEvidence = worksheet.evidence.filter((entry) => entry.status === "active");
+  const evidenceTurns = new Set(activeEvidence.map((entry) => entry.turnNumber));
+  const worksheetReady = activeEvidence.length >= 2 &&
+    worksheet.sourceThroughTurnNumber >= Math.max(2, input.turnNumber - 1);
+  const turnBurden = input.turnNumber >= 6 ||
+    input.state.consecutiveQuestions >= 2 ||
+    input.state.engagement === "low_bandwidth" ||
+    input.state.engagement === "overloaded" ||
+    input.workDecision.reasonCodes.includes("question_burden");
+  const recentUpdates = input.state.updateHistory.slice(-2);
+  const stableUpdates = recentUpdates.length === 2 && recentUpdates.every((value) => value === 0);
+  const worksheetStable = worksheet.lastUpdate.status === "unchanged" && evidenceTurns.size >= 2;
+  const dialogueStable = input.state.converged ||
+    input.state.closureReadiness === "ready" ||
+    input.state.closureReadiness === "nearly_ready" ||
+    input.state.formulationStatus === "testable" ||
+    input.state.formulationStatus === "confirmed" ||
+    input.state.topicClosure === "ready" ||
+    stableUpdates ||
+    worksheetStable;
+
+  if (!worksheetReady || !turnBurden || !dialogueStable) {
+    return { offer: false, signalCodes: [] as string[], args: {} as Record<string, unknown> };
+  }
+
+  const openLayers = [...new Set(worksheet.anchors.flatMap((anchor) =>
+    anchor.connections
+      .filter((connection) => connection.status === "open")
+      .map((connection) => connection.layer),
+  ))].slice(0, 4);
+  const confirmedUnderstanding = input.state.centralPattern.trim()
+    ? [input.state.centralPattern.trim().slice(0, 160)]
+    : [];
+  return {
+    offer: true,
+    signalCodes: ["worksheet_ready", "turn_burden", "dialogue_stable"],
+    args: {
+      readinessCode: "natural_pause",
+      confirmedUnderstanding,
+      remainingUnknowns: openLayers.map((layer) => `${layerLabels[layer]}尚未确认`),
+    },
+  };
+}
+
 function canvasInquiryInteraction(inquiry: CanvasInquiry, args: Record<string, unknown>) {
   const resolution = args.resolution === "retain" || args.resolution === "remove" ||
     args.resolution === "replace" || args.resolution === "supplement"
@@ -2773,6 +2838,53 @@ function compactToolDefinition<T>(tool: T): T {
   return compactSchemaValue(tool) as T;
 }
 
+function focusedTheoryDecisionToolDefinition<T>(tool: T): T {
+  if (!tool || typeof tool !== "object" || Array.isArray(tool)) return tool;
+  const rawTool = tool as Record<string, unknown>;
+  const fn = rawTool.function && typeof rawTool.function === "object" && !Array.isArray(rawTool.function)
+    ? rawTool.function as Record<string, unknown>
+    : null;
+  if (!fn || fn.name !== "select_theory_codes") return tool;
+  const parameters = fn.parameters && typeof fn.parameters === "object" && !Array.isArray(fn.parameters)
+    ? fn.parameters as Record<string, unknown>
+    : null;
+  const properties = parameters?.properties && typeof parameters.properties === "object" && !Array.isArray(parameters.properties)
+    ? parameters.properties as Record<string, unknown>
+    : null;
+  if (!properties?.decisions) return tool;
+  return {
+    ...rawTool,
+    function: {
+      ...fn,
+      description: "为每个 remainingClueId 提交且只提交一个决定；无法区分时使用 abstain。",
+      parameters: {
+        type: "object",
+        properties: {
+          decisions: properties.decisions,
+          ...(properties.note ? { note: properties.note } : {}),
+        },
+        required: ["decisions"],
+      },
+    },
+  } as T;
+}
+
+function forcedToolContentJsonPrompt(toolName: string, tool: unknown, previousFailure: string) {
+  const rawTool = tool && typeof tool === "object" && !Array.isArray(tool)
+    ? tool as Record<string, unknown>
+    : {};
+  const fn = rawTool.function && typeof rawTool.function === "object" && !Array.isArray(rawTool.function)
+    ? rawTool.function as Record<string, unknown>
+    : {};
+  return JSON.stringify({
+    schema: "forced_tool_content_json_recovery_v1",
+    task: toolName,
+    previousFailure,
+    instruction: "原生工具通道未形成有效协议。本次不要调用工具，只输出一个 JSON 对象，内容必须等同于该工具的 arguments；不要输出代码围栏、说明、第二个对象或尾随文本。",
+    argumentsSchema: compactSchemaValue(fn.parameters),
+  });
+}
+
 class ConsultantCallError extends Error {
   constructor(
     readonly code: "model_api_unavailable" | "model_output_invalid" | "model_tool_protocol_invalid",
@@ -2844,24 +2956,50 @@ async function callConsultant(
     max_tokens: consultantOutputBudget(toolChoice),
   };
   let lastError = "";
-  const attemptProfiles = [
-    { compactSchema: false, temperature: requestBody.temperature, maxTokens: requestBody.max_tokens },
-    { compactSchema: true, temperature: 0.3, maxTokens: requestBody.max_tokens },
-    { compactSchema: true, temperature: 0.1, maxTokens: Math.max(requestBody.max_tokens, 3_600) },
-  ];
+  const forcedTheoryDecision = typeof toolChoice === "object" &&
+    toolChoice.function.name === "select_theory_codes";
+  const attemptProfiles = forcedTheoryDecision
+    ? [
+        { compactSchema: true, temperature: 0.1, maxTokens: requestBody.max_tokens, contentJson: false },
+        { compactSchema: true, temperature: 0, maxTokens: requestBody.max_tokens, contentJson: false },
+        { compactSchema: true, temperature: 0, maxTokens: Math.max(requestBody.max_tokens, 3_600), contentJson: true },
+      ]
+    : [
+        { compactSchema: false, temperature: requestBody.temperature, maxTokens: requestBody.max_tokens, contentJson: false },
+        { compactSchema: true, temperature: 0.3, maxTokens: requestBody.max_tokens, contentJson: false },
+        { compactSchema: true, temperature: 0.1, maxTokens: Math.max(requestBody.max_tokens, 3_600), contentJson: false },
+      ];
   for (let attempt = 0; attempt < attemptProfiles.length; attempt += 1) {
     const profile = attemptProfiles[attempt];
-    const requestTools = selectedTools.map((tool) => (
+    const focusedTools = selectedTools.map((tool) => (
+      forcedTheoryDecision ? focusedTheoryDecisionToolDefinition(tool) : tool
+    ));
+    const requestTools = focusedTools.map((tool) => (
       isDotsModelGateway(config) ? dotsTheoryToolDefinition(tool) : tool
     )).map((tool) => profile.compactSchema ? compactToolDefinition(tool) : tool);
+    const requestMessages = profile.contentJson && typeof toolChoice === "object"
+      ? [
+          ...messages,
+          {
+            role: "system" as const,
+            content: forcedToolContentJsonPrompt(
+              toolChoice.function.name,
+              requestTools[0],
+              lastError || "native_tool_protocol_invalid",
+            ),
+          },
+        ]
+      : messages;
     const response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: "POST",
       headers: modelGatewayHeaders(config),
       body: JSON.stringify({
         ...requestBody,
+        messages: requestMessages,
         ...(selectedTools.length
-          ? { tools: requestTools }
+          ? { tools: profile.contentJson ? undefined : requestTools }
           : {}),
+        ...(profile.contentJson ? { tool_choice: "none" as const } : {}),
         temperature: profile.temperature,
         max_tokens: profile.maxTokens,
       }),
@@ -3913,6 +4051,17 @@ export async function POST(request: Request) {
 
       const rawReply = embeddedTools.content?.trim() || message.content?.trim();
       if (!rawReply) throw new Error("咨询师返回了空回复");
+      const deterministicHandoff = deterministicClosureHandoff({
+        worksheet: investigationWorksheet,
+        state: conversationState,
+        workDecision,
+        turnNumber,
+        intent: conversationIntent,
+        canvasInquiry,
+      });
+      const interaction = (suggestsClosureOffer(rawReply) || deterministicHandoff.offer) && !canvasInquiry
+        ? closureInteraction(deterministicHandoff.offer ? deterministicHandoff.args : {})
+        : null;
       const initialReplyMessages = splitReplyMessages(rawReply, true).slice(0, 3);
       const styleResult = await finalizeConsultantReply({
         config,
@@ -3924,9 +4073,9 @@ export async function POST(request: Request) {
         conversationMessages: clientMessages,
         compiledStyle,
         enabled: styleControlEnabled,
-        sourcePath: "normal",
+        sourcePath: interaction ? "closure" : "normal",
         recentQuestionTurns: conversationState.consecutiveQuestions,
-        maxQuestions: conversationState.consecutiveQuestions >= 2 ? 0 : 1,
+        maxQuestions: interaction || conversationState.consecutiveQuestions >= 2 ? 0 : 1,
         protectedUserText: latestUserContent,
       });
       const replyMessages = styleResult.replyMessages;
@@ -3935,16 +4084,13 @@ export async function POST(request: Request) {
         completionTokens: autonomousUsage.completionTokens + styleResult.usage.completionTokens,
         totalTokens: autonomousUsage.totalTokens + styleResult.usage.totalTokens,
       };
-      const interaction = suggestsClosureOffer(rawReply) && !canvasInquiry
-        ? closureInteraction({})
-        : null;
       const traces: ToolTrace[] = [{
         tool: "consultant_autonomy",
-        label: interaction?.type === "canvas_inquiry_ready"
-          ? `完成“${canvasInquiry?.label || "当前编码"}”的集中探讨`
-          : interaction ? "咨询师建议进入整理" : "自主咨询师回应",
+        label: interaction ? "咨询师建议进入整理" : "自主咨询师回应",
         detail: interaction
-          ? "咨询师已经表达收束意图，页面同步提供整理、继续和结束选择"
+          ? deterministicHandoff.offer
+            ? `现有 Harness 由 ${deterministicHandoff.signalCodes.join(" + ")} 收敛到统一 closure_offer`
+            : "咨询师已经表达收束意图，页面同步提供整理、继续和结束选择"
           : "六层理论以内置技能包提供方向，本轮未调用动态编码或督查工具",
       }];
       const asksQuestion = replyMessages.some((item) => /[？?]/.test(item));
@@ -3981,12 +4127,10 @@ export async function POST(request: Request) {
         coverage: canvasCoverage(currentCanvas),
         conversationIntent,
         interaction,
-        convergenceReminder: Boolean(interaction && interaction.type !== "canvas_inquiry_ready"),
+        convergenceReminder: Boolean(interaction),
           diagnostics: {
           requestId,
-          phase: interaction?.type === "canvas_inquiry_ready"
-            ? "canvas_inquiry_ready"
-            : interaction ? "autonomous_closure_offer" : "autonomous_consultant",
+          phase: interaction ? "autonomous_closure_offer" : "autonomous_consultant",
           materialRoute: {
             primary: materialRoute.primary,
             secondary: materialRoute.secondary,
@@ -4200,11 +4344,89 @@ export async function POST(request: Request) {
           : summaryRequested
             ? { type: "function", function: { name: "compose_emotion_summary" } }
             : "none";
-      const completion = await callConsultant(
-        config,
-        modelMessages,
-        toolChoice,
-      );
+      let completion: ChatCompletionResponse;
+      try {
+        completion = await callConsultant(
+          config,
+          modelMessages,
+          toolChoice,
+        );
+      } catch (error) {
+        const transportProtocolFailure = typeof toolChoice === "object" &&
+          toolChoice.function.name === "select_theory_codes" &&
+          error instanceof ConsultantCallError &&
+          error.code === "model_tool_protocol_invalid" &&
+          /forced_tool_call_missing|tool_arguments_(?:invalid_json|empty|not_object)|model_output_truncated/.test(error.message);
+        if (!transportProtocolFailure) throw error;
+
+        let exactSelections = 0;
+        let authoritativeRemovals = 0;
+        let safeAbstentions = 0;
+        for (const pending of pendingTheoryClues.values()) {
+          if (pending.kind === "revision" && pending.removeCodes.length) {
+            const previousLength = currentCanvas[pending.layer].length;
+            currentCanvas[pending.layer] = currentCanvas[pending.layer].filter(
+              (item) => !pending.removeCodes.includes(item.code),
+            );
+            authoritativeRemovals += previousLength - currentCanvas[pending.layer].length;
+          }
+          const evidenceText = `${pending.evidence}${pending.observation}`
+            .toLocaleLowerCase("zh-CN")
+            .replace(/[\s，。；、！!？?：“”'（）()—-]/g, "");
+          const exactCandidates = pending.candidates.filter((candidate) => {
+            const label = candidate.label.toLocaleLowerCase("zh-CN")
+              .replace(/[\s，。；、！!？?：“”'（）()—-]/g, "");
+            return label.length >= 2 && evidenceText.includes(label);
+          });
+          const exactCandidate = pending.certainty === "explicit" && exactCandidates.length === 1
+            ? exactCandidates[0]
+            : null;
+          if (exactCandidate) {
+            if (pending.layer === "1") {
+              currentCanvas[pending.layer] = currentCanvas[pending.layer].filter(
+                (item) => entryByCode.get(item.code)?.groupCode !== exactCandidate.groupCode,
+              );
+            }
+            if (exactCandidate.parentCode) {
+              currentCanvas[pending.layer] = currentCanvas[pending.layer].filter(
+                (item) => item.code !== exactCandidate.parentCode,
+              );
+            }
+            currentCanvas = applyCanvasChanges(currentCanvas, [{
+              layer: pending.layer,
+              codes: [exactCandidate.code],
+              mode: "add",
+              evidence: pending.evidence,
+              evidenceQuotes: [pending.evidence],
+              confidence: "high",
+              rationale: "结构化通道失败后，仅接受用户原词与唯一候选标签的直接匹配",
+              relation: "enacted",
+              relationEvidence: "",
+              status: "proposed",
+              sourceTurnIds: [contextPacket?.turnId || requestId],
+            }], "ai");
+            exactSelections += 1;
+          } else {
+            safeAbstentions += 1;
+            summaryUncertainties.push({
+              domain: pending.layer,
+              description: pending.observation || `${summaryDomainLabels[pending.layer]}的具体含义`,
+              reason: "结构化工具通道没有形成可验证决定，确定性收敛只保留未确认项",
+              competingCodes: pending.candidates.slice(0, 4).map((candidate) => candidate.code),
+            });
+          }
+        }
+        pendingTheoryClues.clear();
+        theoryProtocolFailures += 1;
+        theorySelectionAttempts += 1;
+        convergenceFinalized = false;
+        traces.push({
+          tool: "tool_protocol_recovery",
+          label: "画布决定完成确定性收敛",
+          detail: `唯一原词匹配 ${exactSelections} 项 · 用户否认移除 ${authoritativeRemovals} 项 · 安全留空 ${safeAbstentions} 项`,
+        });
+        continue;
+      }
       responseModel = completion.model || responseModel;
       usage.promptTokens += completion.usage?.prompt_tokens ?? 0;
       usage.completionTokens += completion.usage?.completion_tokens ?? 0;
