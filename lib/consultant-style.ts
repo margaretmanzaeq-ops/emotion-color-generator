@@ -1,5 +1,12 @@
 import { inspectConsultantLanguage } from "./consultant-language-policy.ts";
 
+export const consultantUserExperienceHardBan = [
+  "最高优先级用户体验禁区：任何用户可见文本绝对禁止使用“不是……而是……”句式及其任何变体。",
+  "本禁令覆盖普通回应、二元选择、纠正、解释、强调、总结、画布描述与结束语；即使语义正确也不得使用。",
+  "禁止先否定用户、某个判断或一种可能，再用“而是”“是”“其实是”“更像是”等表达转折改判。",
+  "请直接陈述观察与差异；存在多个可能时并列呈现并保留开放空间。违反本条视为严重损害用户体验。",
+].join("");
+
 export const consultantPersonaIds = [
   "warm_close",
   "calm_analyst",
@@ -227,6 +234,12 @@ export function compileConsultantStyle(
       : (turnNumber + questionOffset) % 4 === 0;
   const styleContract = {
     schema: "consultant_expression_v1",
+    userExperienceHardBan: {
+      priority: "absolute",
+      prohibited: "not_but_contrast_and_all_variants",
+      appliesTo: "all_user_visible_text_including_binary_choices_and_summaries",
+      violationSeverity: "serious_user_experience_harm",
+    },
     preset: consultantPersonaLabels[snapshot.preset],
     customized: snapshot.customized,
     ...personaVoice[snapshot.preset],
@@ -244,6 +257,7 @@ export function compileConsultantStyle(
     rhythmPattern,
     questionTurn,
     prompt: [
+      consultantUserExperienceHardBan,
       "表达控制参数（只调节表达层，不改变证据、职能边界或对话议程）：",
       JSON.stringify(styleContract),
       "内容、证据、不确定性、职业边界和用户主动权不随表达参数改变。",
@@ -432,6 +446,7 @@ export function consultantReplyRegenerationPrompt(
     questionTurn: compiledStyle.questionTurn,
   };
   return [
+    consultantUserExperienceHardBan,
     JSON.stringify(expression),
     JSON.stringify({
       task: "consultant_expression_rewrite_v1",

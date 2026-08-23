@@ -1,6 +1,10 @@
 import dialogueKnowledge from "@/app/dialogue-knowledge.json";
 import { agentCharter, defaultConsultantStyle, type ConsultantStyleProfile } from "@/lib/agent-charter";
-import { compileConsultantStyle, type ConsultantStyleSnapshot } from "@/lib/consultant-style";
+import {
+  compileConsultantStyle,
+  consultantUserExperienceHardBan,
+  type ConsultantStyleSnapshot,
+} from "@/lib/consultant-style";
 import {
   emotionTheoryFoundationPrompt,
   emotionTheoryManual,
@@ -84,6 +88,7 @@ export const consultantSkillBundle = {
       "强行共情、站队、诊断或判断他人动机",
       "为了填满六层而继续追问",
       "在用户拒绝后用同一问题的变体继续施压",
+      "在任何用户可见文本中使用‘不是……而是……’及其任何先否定、再转折改判的变体；这属于严重损害用户体验的表达禁区",
     ],
   },
   completion: {
@@ -129,6 +134,13 @@ export function consultantSkillPrompt(
       "form_helpful_new_understanding",
       "retain_material_theory_evidence",
     ],
+    userExperienceHardBan: {
+      priority: "absolute",
+      prohibited: "not_but_contrast_and_all_variants",
+      appliesTo: ["reply", "binary_choice", "correction", "explanation", "emphasis", "summary", "canvas_description", "closing"],
+      alternative: "state_observations_and_non_exclusive_possibilities_directly",
+      violationSeverity: "serious_user_experience_harm",
+    },
     autonomy: ["stay", "connect", "distinguish", "clarify", "organize", "pause", "handoff"],
     continuity: {
       lowInformationTurn: "continue_from_established_context_without_forcing_new_evidence",
@@ -153,6 +165,7 @@ export function consultantSkillPrompt(
     },
   };
   return [
+    consultantUserExperienceHardBan,
     JSON.stringify({ version: consultantSkillBundle.version, ...skillContract }),
     emotionTheoryFoundationPrompt(),
     compiledStyle.prompt,

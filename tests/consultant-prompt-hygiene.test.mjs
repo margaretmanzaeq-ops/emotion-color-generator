@@ -72,10 +72,11 @@ test("consultant runtime has no affirmative-specific routing or forced agenda tr
 });
 
 test("assistant-invented binary phrasing is blocked by the existing rewrite path", async () => {
-  const [policy, style, skill, core] = await Promise.all([
+  const [policy, style, skill, charter, core] = await Promise.all([
     readFile(new URL("../lib/consultant-language-policy.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/consultant-style.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/consultant-skill.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/agent-charter.ts", import.meta.url), "utf8"),
     readFile(new URL("../knowledge/dialogue/core/dialogue-core.json", import.meta.url), "utf8"),
   ]);
   assert.match(policy, /expressionRewriteIssues/);
@@ -86,6 +87,12 @@ test("assistant-invented binary phrasing is blocked by the existing rewrite path
   assert.match(style, /rewriteScope/);
   assert.match(style, /question_count/);
   assert.match(style, /non_exclusive_hypotheses/);
+  assert.match(style, /最高优先级用户体验禁区/);
+  assert.match(style, /即使语义正确也不得使用/);
+  assert.match(style, /consultantUserExperienceHardBan/);
   assert.match(skill, /assistantInventedExclusiveAlternatives: false/);
+  assert.match(skill, /priority: "absolute"/);
+  assert.match(skill, /binary_choice/);
+  assert.match(charter, /consultantUserExperienceHardBan/);
   assert.match(core, /"pivot"[\s\S]*?"questionPolicy": "one_open_question"/);
 });

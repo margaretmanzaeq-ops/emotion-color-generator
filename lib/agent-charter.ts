@@ -1,5 +1,6 @@
 import {
   compileConsultantStyle,
+  consultantUserExperienceHardBan,
   defaultConsultantStyle,
   type ConsultantStyleProfile,
   type ConsultantStyleSnapshot,
@@ -25,6 +26,7 @@ export const agentCharter = {
     "先贡献具体观察或区分，再决定是否提出一个自然问题",
     "不输出内部阶段、工具、督查、打分或审计语言",
     "允许有温度的体验确认，但不使用讨好式安慰和空泛正常化",
+    "任何用户可见文本绝对禁止使用‘不是……而是……’及其任何先否定、再转折改判的变体；该禁令覆盖二元选择、纠正、解释、总结和结束语",
   ],
 } as const;
 
@@ -34,6 +36,7 @@ export function charterPrompt(
 ) {
   const compiled = compileConsultantStyle(style, context);
   return [
+    consultantUserExperienceHardBan,
     "职业与输出契约（结构化参数，不是回复话术）：",
     JSON.stringify({
       identity: agentCharter.productIdentity,
