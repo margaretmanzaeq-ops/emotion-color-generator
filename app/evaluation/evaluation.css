@@ -1,0 +1,177 @@
+.evaluationPage {
+  min-height: 100vh;
+  padding: 30px 5vw 60px;
+  color: #1d2a2c;
+}
+
+.evaluationLoading { padding: 60px 0; color: #687779; font-size: 13px; }
+
+.evaluationHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  max-width: 1060px;
+  margin: 0 auto;
+  border-bottom: 1px solid #aebdba;
+  padding-bottom: 24px;
+}
+.evaluationHeader h1 { margin: 4px 0 8px; font: 600 clamp(28px, 4vw, 44px)/1.15 Georgia, "Songti SC", serif; }
+.evaluationHeader p:not(.eyebrow) { max-width: 660px; margin: 0; color: #60726f; font-size: 12px; line-height: 1.7; }
+.evaluationHeader nav { display: flex; gap: 9px; flex-wrap: wrap; }
+.evaluationHeader nav a { border: 1px solid #879f99; padding: 9px 12px; color: #315957; background: #fff; font-size: 10px; font-weight: 700; text-decoration: none; }
+.evaluationHeader nav a:hover { border-color: #356b65; background: #edf4f0; }
+
+.evaluationProgress {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 1060px;
+  margin: 18px auto 0;
+}
+.evaluationProgress button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #c3cfcc;
+  padding: 11px 13px;
+  color: #5b6f6c;
+  background: #fbfcf8;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.evaluationProgress button span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid #a9bbb6;
+  border-radius: 50%;
+  color: #71817e;
+  font: 700 10px/1 ui-monospace, monospace;
+}
+.evaluationProgress button.progressActive { border-color: #356b65; color: #fff; background: #315f5b; }
+.evaluationProgress button.progressActive span { border-color: #dfecea; color: #fff; }
+
+.storageNote { max-width: 1060px; margin: 10px auto 0; color: #2e6f62; font-size: 10px; font-weight: 700; }
+
+.evaluationStage {
+  max-width: 1060px;
+  margin: 22px auto 0;
+  border: 1px solid #b9c8c4;
+  background: #fbfcf8;
+  padding: 28px;
+}
+.stageHeading { display: flex; align-items: flex-start; gap: 16px; border-bottom: 1px solid #d4ddda; padding-bottom: 16px; }
+.stageHeading > span { color: #b08b4f; font: 800 26px/1 ui-monospace, monospace; }
+.stageHeading h2 { margin: 2px 0 6px; color: #285450; font: 600 22px/1.25 Georgia, "Songti SC", serif; }
+.stageHeading p { margin: 0; color: #74847f; font-size: 11px; line-height: 1.65; }
+
+.disclosureList { margin: 18px 0; padding-left: 20px; color: #526b66; font-size: 12px; line-height: 1.9; }
+.disclosureList li::marker { color: #b59155; font-weight: 700; }
+
+.formGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 6px; }
+.field { display: grid; gap: 7px; }
+.field > span { color: #3c5d58; font-size: 11px; font-weight: 750; }
+.field > input { border: 1px solid #bdc8c5; border-radius: 2px; padding: 10px 11px; color: #294846; background: #fff; font-size: 12px; }
+.field > input:disabled { color: #84948f; background: #eef2ef; }
+.field > small { color: #84948f; font-size: 9px; }
+.field textarea { min-height: 76px; border: 1px solid #bdc8c5; border-radius: 2px; padding: 10px 11px; color: #294846; background: #fff; font: inherit; font-size: 12px; line-height: 1.6; resize: vertical; }
+
+.consentBox, .backgroundBox, .openBlock, .submitBox { margin-top: 18px; border-top: 3px solid #b59155; padding: 15px 16px; background: #eef3f0; }
+.consentBox h3, .backgroundBox h3, .submitBox h3 { margin: 0 0 10px; color: #375e59; font-size: 13px; }
+.consentBox { display: grid; gap: 8px; }
+.backgroundBox { display: grid; gap: 13px; }
+
+.toggleRow { display: flex; align-items: flex-start; gap: 9px; color: #4a625e; font-size: 12px; line-height: 1.5; cursor: pointer; }
+.toggleRow input { margin-top: 3px; accent-color: #315f5b; }
+.radioGroup { display: flex; flex-wrap: wrap; gap: 7px; }
+.radioPill { display: inline-flex; align-items: center; }
+.radioPill input { position: absolute; opacity: 0; pointer-events: none; }
+.radioPill span { border: 1px solid #aab8b5; border-radius: 999px; padding: 6px 11px; color: #4a625e; background: #fff; font-size: 11px; cursor: pointer; }
+.radioPill input:checked + span { border-color: #356b65; color: #fff; background: #315f5b; font-weight: 700; }
+
+.stageActions { display: flex; justify-content: flex-end; margin-top: 20px; }
+.stageActionsBetween { justify-content: space-between; }
+.buttonPrimary, .buttonGhost, .buttonDanger {
+  border-radius: 2px;
+  padding: 10px 16px;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.buttonPrimary { border: 1px solid #356b65; color: #fff; background: #315f5b; }
+.buttonPrimary:hover:not(:disabled) { background: #285450; }
+.buttonPrimary:disabled { border-color: #aab8b5; color: #7a8a86; background: #e3e9e6; cursor: not-allowed; }
+.buttonGhost { border: 1px solid #9aaca8; color: #315957; background: #fff; }
+.buttonGhost:hover { border-color: #477873; background: #edf4f0; }
+.buttonDanger { border: 1px solid #c89b96; color: #9d4f46; background: #fff; }
+.buttonDanger:hover { background: #fdf1ef; }
+
+.taskCard { margin-top: 18px; border: 1px solid #b9c8c4; background: #fff; }
+.taskCard > header { display: flex; align-items: flex-start; gap: 14px; border-bottom: 1px solid #d5dfdc; padding: 15px 17px; background: #f5f7f4; }
+.taskCode { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #b59155; color: #fff; background: #b59155; font: 800 15px/1 Georgia, serif; }
+.taskCard header h3 { margin: 1px 0 5px; color: #285450; font-size: 14px; }
+.taskCard header p { margin: 0; color: #5d716d; font-size: 11px; line-height: 1.65; }
+.taskBody { display: grid; gap: 13px; padding: 15px 17px; }
+.recordList { display: grid; gap: 8px; }
+
+.scaleRow { display: flex; align-items: center; gap: 5px; }
+.scaleRow button {
+  width: 30px;
+  height: 30px;
+  border: 1px solid #aab8b5;
+  border-radius: 50%;
+  color: #4a625e;
+  background: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+.scaleRow button:hover:not(.scaleActive) { border-color: #477873; background: #edf4f0; }
+.scaleRow button.scaleActive { border-color: #356b65; color: #fff; background: #315f5b; font-weight: 700; }
+.scaleRowCompact button { width: 26px; height: 26px; font-size: 10px; }
+.scaleHint { margin-left: 7px; color: #84948f; font-size: 9px; }
+
+.counterRow { display: flex; align-items: center; gap: 6px; }
+.counterRow button { min-width: 32px; height: 30px; border: 1px solid #aab8b5; border-radius: 2px; color: #4a625e; background: #fff; font-size: 11px; cursor: pointer; }
+.counterRow button.counterActive { border-color: #356b65; color: #fff; background: #315f5b; font-weight: 700; }
+
+.scaleBlock { margin-top: 18px; border: 1px solid #b9c8c4; background: #fff; }
+.scaleBlock > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid #d5dfdc; padding: 14px 17px; background: #f5f7f4; }
+.scaleBlock header h3 { margin: 0 0 4px; color: #285450; font-size: 14px; }
+.scaleBlock header p { margin: 0; color: #5d716d; font-size: 10px; }
+.susScore { color: #315f5b; font: 700 13px/1 ui-monospace, monospace; white-space: nowrap; }
+.questionList { list-style: none; margin: 0; padding: 0; }
+.questionList > li { display: flex; align-items: center; justify-content: space-between; gap: 18px; border-bottom: 1px solid #e5eae7; padding: 12px 17px; }
+.questionList > li:last-child { border-bottom: 0; }
+.questionList li p { margin: 0; color: #3c5d58; font-size: 12px; line-height: 1.55; }
+.questionList li p span { display: inline-block; min-width: 24px; margin-right: 6px; color: #b08b4f; font: 700 10px/1 ui-monospace, monospace; }
+
+.colorQuestionList > li { align-items: flex-start; }
+.colorQuestion { flex-wrap: wrap; }
+.colorSwatchWrap { display: flex; align-items: center; gap: 11px; }
+.colorSwatch { width: 42px; height: 42px; border: 1px solid rgba(29, 42, 44, 0.18); border-radius: 9px; flex-shrink: 0; }
+.colorSwatchWrap strong { display: block; color: #285450; font-size: 13px; }
+.colorSwatchWrap small { display: block; margin-top: 2px; color: #84948f; font-size: 9px; }
+
+.openBlock { display: grid; gap: 14px; border-top-color: #b9c8c4; background: #fff; }
+.submitBox p { margin: 6px 0 0; color: #5d716d; font-size: 11px; line-height: 1.6; }
+.privacyWarn { color: #9d4f46 !important; font-weight: 700; }
+.submitActions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 13px; }
+.uploadOk { color: #2e6f62 !important; font-weight: 700; }
+.uploadFail { color: #9d4f46 !important; }
+
+.evaluationFooter { max-width: 1060px; margin: 20px auto 0; border-top: 1px solid #b9c6c3; padding-top: 13px; }
+.evaluationFooter p { margin: 0; color: #74827f; font-size: 9px; line-height: 1.55; }
+
+@media (max-width: 760px) {
+  .evaluationPage { padding: 22px 14px 44px; }
+  .evaluationHeader { align-items: flex-start; flex-direction: column; gap: 16px; }
+  .evaluationProgress { grid-template-columns: 1fr 1fr; }
+  .evaluationStage { padding: 18px 14px; }
+  .formGrid { grid-template-columns: 1fr; }
+  .questionList > li { align-items: flex-start; flex-direction: column; gap: 9px; }
+  .scaleRow { flex-wrap: wrap; }
+}

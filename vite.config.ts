@@ -32,9 +32,17 @@ export default defineConfig(async () => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
-    server: isCodexSeatbeltSandbox
-      ? { watch: { useFsEvents: false, usePolling: true } }
-      : undefined,
+    server: {
+      ...(isCodexSeatbeltSandbox
+        ? { watch: { useFsEvents: false, usePolling: true } }
+        : null),
+      allowedHosts: [
+        "moodlens.xinlizhu.club",
+        "moodlens.local",
+        "localhost",
+        "127.0.0.1",
+      ],
+    },
     plugins: [
       vinext(),
       sites(),

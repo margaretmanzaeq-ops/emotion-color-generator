@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "MoodLens AI 系统架构",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "repository": { "url": "https://github.com/margaretmanzaeq-ops/emotion-color-generator", "revision": "28d9b816c0f508128565f41ff5de400808bdc239" },
+    "viewBox": [1380, 860],
+    "views": [
+      { "id": "execution-order", "label": "请求与 Agent 主链", "focus": ["user_browser", "chat_bff", "runtime_harness", "consultant_agent", "model_gateway", "external_models"], "note": "主链从左向右：浏览器请求进入 Chat BFF，经运行时进入咨询师，再由主模型网关访问外部模型。" },
+      { "id": "agent-gateways", "label": "四个 Agent 的外部调用", "focus": ["worksheet_agent", "consultant_agent", "supervisor_agent", "atmosphere_agent", "model_gateway", "atmosphere_gateway", "external_models"], "note": "工作表、咨询师、督察连接主模型网关；氛围观察连接独立旁路网关。" },
+      { "id": "shared-knowledge", "label": "共享知识", "focus": ["worksheet_agent", "consultant_agent", "ontology_knowledge"], "note": "工作表与咨询师共同读取六层理论本体；对话知识主要注入咨询师技能包。" }
+    ]
+  },
+  "components": [
+    { "id": "user_browser", "type": "external", "label": "用户浏览器", "sublabel": "会话与画布", "pos": [40, 320], "size": [170, 76], "sources": [{ "path": "app/page.tsx", "label": "产品主界面" }] },
+    { "id": "chat_bff", "type": "backend", "label": "Chat BFF", "sublabel": "请求编排", "pos": [260, 320], "size": [180, 76], "sources": [{ "path": "app/api/chat/route.ts", "label": "主请求入口" }] },
+    { "id": "runtime_harness", "type": "backend", "label": "Multi-Agent Harness", "sublabel": "同步调度主链", "pos": [490, 320], "size": [210, 76], "sources": [{ "path": "lib/conversation-runtime.ts", "label": "运行编排" }] },
+    { "id": "consultant_agent", "type": "backend", "label": "咨询师 Agent", "sublabel": "回复与画布决定", "pos": [730, 320], "size": [180, 76], "sources": [{ "path": "lib/consultant-skill.ts", "label": "技能合同" }] },
+    { "id": "model_gateway", "type": "cloud", "label": "主模型网关", "sublabel": "咨询师 / 工作表 / 督察", "tag": "Agent 外部调用", "pos": [950, 320], "size": [178, 76], "sources": [{ "path": "lib/model-gateway.ts", "label": "网关适配" }, { "path": "app/api/model-gateway/route.ts", "label": "配置接口" }] },
+    { "id": "external_models", "type": "external", "label": "外部模型服务", "sublabel": "OpenAI-compatible API", "pos": [1190, 320], "size": [168, 76], "sources": [{ "path": ".env.example", "label": "运行配置合同" }] },
+    { "id": "worksheet_agent", "type": "backend", "label": "工作表 Agent", "sublabel": "同步提取证据", "tag": "先更新", "pos": [970, 90], "size": [180, 76], "sources": [{ "path": "app/api/worksheet/route.ts", "label": "工作表调用" }] },
+    { "id": "supervisor_agent", "type": "security", "label": "督察 Agent", "sublabel": "边界与质量检查", "pos": [1160, 90], "size": [190, 76], "sources": [{ "path": "app/api/supervision/route.ts", "label": "督察入口" }] },
+    { "id": "ontology_knowledge", "type": "database", "label": "本体与对话知识板块", "sublabel": "共享六层本体", "pos": [730, 90], "size": [200, 76], "sources": [{ "path": "app/emotion-ontology.json", "label": "情绪本体" }, { "path": "app/dialogue-knowledge.json", "label": "编译知识" }] },
+    { "id": "atmosphere_agent", "type": "backend", "label": "氛围观察 Agent", "sublabel": "回复后异步旁路", "tag": "不阻塞", "pos": [480, 650], "size": [210, 76], "sources": [{ "path": "app/api/atmosphere-observation/route.ts", "label": "观察入口" }] },
+    { "id": "atmosphere_gateway", "type": "cloud", "label": "氛围模型网关", "sublabel": "独立旁路配置", "tag": "Agent 外部调用", "pos": [850, 650], "size": [178, 76], "sources": [{ "path": "lib/atmosphere-model-gateway.ts", "label": "氛围网关适配" }] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "MoodLens 应用运行边界", "wraps": ["chat_bff", "runtime_harness", "consultant_agent", "model_gateway", "worksheet_agent", "supervisor_agent", "ontology_knowledge", "atmosphere_agent", "atmosphere_gateway"] },
+    { "kind": "security-group", "label": "用户浏览器边界", "wraps": ["user_browser"] }
+  ],
+  "connections": [
+    { "id": "user_request", "from": "user_browser", "to": "chat_bff", "label": "对话请求", "variant": "emphasis", "labelDy": -52 },
+    { "id": "bff_dispatch", "from": "chat_bff", "to": "runtime_harness", "label": "验证并调度", "variant": "emphasis", "labelDy": -52 },
+    { "id": "harness_consultant", "from": "runtime_harness", "to": "consultant_agent", "label": "进入咨询师", "variant": "emphasis", "labelDy": -52 },
+    { "id": "consultant_gateway", "from": "consultant_agent", "to": "model_gateway", "label": "咨询师调用", "variant": "emphasis", "labelDy": -52 },
+    { "id": "gateway_models", "from": "model_gateway", "to": "external_models", "label": "主模型请求", "variant": "emphasis", "labelDy": -52 },
+    { "id": "knowledge_consultant", "from": "ontology_knowledge", "to": "consultant_agent", "label": "共享本体 + 对话知识", "fromSide": "bottom", "toSide": "top", "via": [[830, 220], [800, 220], [800, 280], [820, 280]], "labelAt": [850, 205] },
+    { "id": "knowledge_worksheet", "from": "ontology_knowledge", "to": "worksheet_agent", "label": "共享六层本体", "variant": "dashed", "labelDy": -32 },
+    { "id": "worksheet_gateway", "from": "worksheet_agent", "to": "model_gateway", "label": "工作表调用", "variant": "emphasis", "fromSide": "bottom", "toSide": "top", "via": [[1060, 190], [1039, 190]], "labelAt": [1060, 180] },
+    { "id": "supervisor_gateway", "from": "supervisor_agent", "to": "model_gateway", "label": "督察调用", "variant": "security", "fromSide": "bottom", "toSide": "top", "via": [[1255, 260], [1039, 260]], "labelAt": [1170, 250] },
+    { "id": "atmosphere_gateway_call", "from": "atmosphere_agent", "to": "atmosphere_gateway", "label": "氛围观察 → 网关", "variant": "dashed", "labelDy": -32 },
+    { "id": "atmosphere_models", "from": "atmosphere_gateway", "to": "external_models", "label": "旁路模型请求", "variant": "dashed", "fromSide": "right", "toSide": "bottom", "via": [[1120, 688], [1120, 500], [1274, 500]], "labelAt": [1080, 688] }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "主运行链",
+      "items": [
+        "BFF -> Harness -> 咨询师 -> 主网关 -> 外部模型"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Agent 与网关",
+      "items": [
+        "三 Agent 共用主网关；氛围观察异步旁路"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "共享知识与边界",
+      "items": [
+        "工作表与咨询师共享六层本体与对话知识"
+      ]
+    }
+  ]
+}

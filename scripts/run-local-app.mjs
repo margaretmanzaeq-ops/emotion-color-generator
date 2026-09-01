@@ -15,6 +15,7 @@ const directory = join(root, ".moodlens");
 const modelGatewayFile = join(directory, "model-gateways.local.json");
 const atmosphereGatewayFile = join(directory, "atmosphere-gateway.local.json");
 const imageGenerationFile = join(directory, "image-generation.local.json");
+const evaluationRecordsFile = join(directory, "evaluation-records.local.json");
 const packageJson = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 
 if (packageJson.name !== "moodlens-ai-local-lab") {
@@ -61,6 +62,13 @@ function resolveStorageTarget(pathname) {
       localFile: imageGenerationFile,
       isValid: (value) => value?.version === 1 && value?.config && value?.usage,
       invalidCode: "invalid_local_image_generation_file",
+    };
+  }
+  if (pathname === "/evaluation") {
+    return {
+      localFile: evaluationRecordsFile,
+      isValid: (value) => value?.version === 1 && Array.isArray(value?.records),
+      invalidCode: "invalid_local_evaluation_file",
     };
   }
   return null;

@@ -348,7 +348,7 @@ const firstVisitDemoMessages: ChatMessage[] = [
   {
     id: "first-visit-demo-assistant-1",
     role: "assistant",
-    content: "你已经看见了几条同时发生的线索：环境压力暂时难以离开；你在目标推进中努力维持平衡；关系里的悲观预期和对回应的需要，让你警惕自己会把压力带给重要的人。写下来以后，紧绷感出现了一点松动，我们先把这点变化留住。\n\n此刻最值得先照看的，是哪一段最容易把你重新拉进循环？",
+    content: "你说自己知道这些情绪从哪里来，却暂时离不开那个环境，还要继续往目标走。明白原因没有让压力立刻松开，所以你一边往前，一边努力把自己稳住。写下来以后，紧绷感确实松了一点，这个变化值得先留在这里。\n\n现在最牵动你的，还是担心自己把对回应的需要压到在意的人身上吗？",
     sentAt: "2026-08-23T03:42:00",
     speaker: "consultant",
   },
@@ -361,7 +361,7 @@ const firstVisitDemoMessages: ChatMessage[] = [
   {
     id: "first-visit-demo-assistant-2",
     role: "assistant",
-    content: "这个修正很重要。记录里会保留“压力大时反复确认关系是否稳定”，暂不写成依赖。你担心确认越来越密集，给关系增加额外压力；你希望保护关系，也希望守住自己的分寸。\n\n现有证据已经足够做一次暂定整理。你可以继续谈，也可以先看画布。",
+    content: "你把“依赖”改成了“压力大时会反复确认对方是不是还在意我”。这个词的分寸很重要：你在意这段关系，也在意自己别让确认变成对方的负担。\n\n现在已经可以先整理一次。你可以继续说，也可以先看画布。",
     sentAt: "2026-08-23T03:44:00",
     speaker: "consultant",
   },
@@ -377,7 +377,7 @@ const firstVisitDemoMessages: ChatMessage[] = [
     id: "first-visit-demo-summary",
     role: "assistant",
     kind: "summary",
-    content: "【此时此刻的完整描述】\n你正在一个暂时难以离开的环境里推进目标，能够看清情绪的起伏和来源，也在努力维持可承受的平衡。压力升高时，你会反复确认重要关系是否稳定，并担心这种确认给关系增加负担。你想守住关系，也想守住自己的分寸。把历程写下来已经让紧绷感松开一点；这份记录保留当前能确认的部分，之后仍可继续修正。",
+    content: "【此时此刻的完整描述】\n你说，自己知道这些状态从哪里来，却还得留在原来的环境里继续往目标走。明白原因没有让处境立刻松开，你只能一边往前，一边把自己稳住。压力升高时，你会反复确认对方是不是还在意你，同时担心确认太多会给这段关系添负担。你想保住关系，也想保住自己的分寸。把这些写下来时，紧绷感确实松了一点；“依赖”这个词已经按你的修正撤下，后面仍可以继续改。",
     sentAt: "2026-08-23T03:45:00",
     speaker: "consultant",
   },
@@ -3258,6 +3258,7 @@ export default function Home() {
             <span className="demoBadge">招聘演示 · 非医疗研究原型 · 83 张来源卡待审核，运行时 0 条</span>
           )}
           <button className="textButton" type="button" onClick={resetAll}>{firstVisitDemo ? "开始我的对话" : "新建对话"}</button>
+          <Link href="/evaluation" className="architectureLink">测评入口</Link>
         </div>
       </header>
 

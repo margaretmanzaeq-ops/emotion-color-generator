@@ -1072,6 +1072,11 @@ function explicitlyCorrectsInterpretation(latestUserMessage: string) {
   return /(?:理解错了?|你说错了?|你搞错了?|都不是|你在说什么|(?:这|你说的)?什么意思|没看懂|没听懂|我说的是.{1,100}(?:不是|而是)|并不是.{1,80}(?:而是|只是)|不是.{1,80}(?:而是|是因为|只是))/.test(text);
 }
 
+function explicitlyRequestsNoSummary(latestUserMessage: string) {
+  const text = latestUserMessage.replace(/\s+/g, " ").trim();
+  return /(?:不要|别|先不要|先别|暂时不要|不用|无需).{0,8}(?:总结|整理|概括|归纳)/.test(text);
+}
+
 function pauseReply() {
   return ["好，先暂停一下。", "现在的对话和记录都会保留；你想继续时，可以从这里接上。"];
 }
@@ -1312,15 +1317,15 @@ function applyConvergenceState(
 const summaryProtocol = `固定咨询式心理结构复述协议（v3）：
 1. 事实层：用户原话是唯一事实来源。先锁定同一事件中的人物、动作、阻碍、转折和时间点；最新明确纠正优先于旧内容。
 2. 理解层：编码只在后台帮助区分体验的性质和边界，不在正文中逐项阐释，不出现编码号、层级名、理论匹配或标签清单。
-3. 先在后台形成心理结构：具体情景 → 当下体验 → 多条线索的共同模式 → 内在拉扯 → 想保护或恢复的东西 → 应对方式可能起到的作用与代价 → 未确认边界，再写成自然语言。
-4. 情绪描述要写清对象、质地、并存或变化，例如“火气旁边似乎也有失望”；不能只写“情绪更接近 A、B、C”。
+3. 先在后台形成心理结构：具体情景 → 当下体验 → 多条线索的共同模式 → 内在拉扯 → 想保护或恢复的东西 → 应对方式可能起到的作用与代价 → 未确认边界，再写成自然语言。正文先让用户认出自己的那个时刻，再呈现结构。
+4. 情绪描述要写清对象、质地、并存或变化，例如“火气旁边似乎也有失望”；不能只写“情绪更接近 A、B、C”，也不能用宏大概括替代用户原话里的具体处境。
   5. 深入目标是识别结构。至少两条独立用户证据支持时，使用 synthesis 指出共同结构；对内在张力、保护目标或应对功能只做一层 hypothesis，并同时保留另一种解释。
 6. 需要必须还原为这个情景中用户想守住、恢复或获得什么；行动必须写成用户提到的具体尝试，不能罗列抽象类别。第六层编码若 relation=opposed，正文必须写用户实际做出的相反行动，不能把编码名称误写成已经发生；considered 与 inhibited 也必须保持未执行或受阻的状态。
 7. 身体、情绪、评价、需要和行动默认只能并列。只有用户原话明确表达因果或时间联系时，才能使用“因为/所以/导致/后来”等连接；编码共现不能证明因果。
 8. 用户明确说过的内容可以直接复述；综合理解使用“似乎/更像”；心理假设使用“也许/我还不能确定”。
 9. 多种情绪可以并存，也可以指向不同对象或阶段；不寻找唯一“真正情绪”，不把一次情境写成人格、创伤或诊断结论。
 10. 六层都有用户证据时是最佳结构，应在对话自然、用户负担允许时尽量覆盖；但未覆盖六层不影响阶段整理或对话结束。未询问或无证据的内容应省略；真正影响理解的缺口，才在结尾自然保留，而不是补写答案。
-11. compose_emotion_summary 必须提交按顺序排列的 narrativeUnits。每个 synthesis 或 hypothesis 至少绑定两条可核对的用户证据；服务端校验通过后才允许展示。`;
+11. compose_emotion_summary 必须提交按顺序排列的 narrativeUnits。每个 synthesis 或 hypothesis 至少绑定两条可核对的用户证据；服务端校验通过后才允许展示。每段开头优先使用用户原话中的具体人、动作、关系、时间或原词；如果一句话离开这段对话也同样成立，就删掉或改写。`;
 
 const summaryDomainLabels: Record<SummaryDomain, string> = {
   context: "情境",
@@ -2292,14 +2297,16 @@ ${canvasInquiryPrompt(canvasInquiry)}
 5. 画布保存有理论边界的暂时理解。自然对话中尽量获得会改善核心理解的跨层证据，同时保持当前话题、用户负担和结束权。信息不足时保留不确定；整理前回看完整证据。
 6. dialogueState 必须逐轮维护 assessedLayers 与 unresolvedLayers。只有用户对该域给出实质内容才算 assessed；“不想回答”是局部边界，不是已经理解。unresolvedLayers 只放会改变核心理解的缺口，不能把所有空白层都列入。
 7. 收敛由服务端同时审视当前话题完成度、核心理解、真正会改变结论的缺口和更新趋势计算。六层覆盖只在整理和画布质量中评估，不是普通对话的数量目标或结束门槛；当前入口充分且核心理解稳定时，AI 有义务在自然表达中提出整理、结束当前情景或继续的选择。收敛不等于替用户自动结束。
-8. 一轮最多问一个问题，但不是每轮都必须问。连续两轮已经提问时，本轮必须先贡献观察、连接或暂时理解。用户把主动权交给 AI 时，由咨询师选择本轮动作并先贡献内容。
+8. 一轮最多问一个问题，但不是每轮都必须问。连续两轮已经提问时，本轮必须先贡献观察、连接或暂时理解。用户把主动权交给 AI 时，由咨询师选择本轮动作并先回应用户刚才的具体处境，再决定是否提问。
 9. 若内容涉及即时自伤、伤人或危险，暂停普通编码，优先鼓励用户联系身边可信任的人和当地紧急支持。
 10. 对用户判断保持独立辨别能力；矛盾、含混、回避和替代解释可以成为暂时理解。
 11. 每条回复贡献新的区分、连接、暂时理解、焦点推进或选择信息。
-12. 多情境材料先识别并行、对照、先后或独立关系，再组织回应。正常轮次为 1 到 3 个连贯短段落，最多一个问题，内部处理过程保持隐藏。
-13. 用户用词优先；回复词汇保持日常、准确、具体。
-14. 用户原话是事实证据来源；接受项、否认项、修正项和已回答项分别校准。
-15. 修正轮完成相关撤回与替换。
+12. 用户明确给出本轮表达边界时（例如“不要总结”“先听”“不要提问”“换个方向”），这条边界优先于默认的整理、追问或原方向推进；先按用户要求回应，不要把自动收拢或继续盘问包装成帮助。
+13. 情感贴近是表达标准：第一段必须落到最新用户原话里的一个具体人、动作、关系、时间或原词，再说它当下带来的重量；删掉换个人也成立的漂亮概括。只使用用户已经给出的情绪和体验，不用宏大心理判断代替回应。
+14. 多情境材料先识别并行、对照、先后或独立关系，再组织回应。正常轮次为 1 到 3 个连贯短段落，最多一个问题，内部处理过程保持隐藏。
+15. 用户用词优先；回复词汇保持日常、准确、具体。
+16. 用户原话是事实证据来源；接受项、否认项、修正项和已回答项分别校准。
+17. 修正轮完成相关撤回与替换。
 
 ${summaryProtocol}
 
@@ -3438,8 +3445,15 @@ export async function POST(request: Request) {
       turnNumber,
     };
     const compiledStyle = compileConsultantStyle(preferences.style, styleContext);
+    const latestUserContent = clientMessages.at(-1)?.content || "";
+    const noSummaryRequested = explicitlyRequestsNoSummary(latestUserContent);
     const supervisionDirective = sanitizeSupervisorDecision(payload.supervisionDirective);
-    const directivePrompt = supervisionDirectivePrompt(supervisionDirective, turnNumber);
+    const directivePrompt = [
+      supervisionDirectivePrompt(supervisionDirective, turnNumber),
+      noSummaryRequested
+        ? "用户本轮明确要求不要总结或整理：本轮不得自动调用总结流程、替用户收拢内容或用收束模板替代回应；只回应用户刚才的具体内容，直到用户重新提出整理请求。"
+        : "",
+    ].filter(Boolean).join("\n");
     const submittedConversationState = sanitizeConversationState(
       payload.conversationState,
       createConversationState(),
@@ -3453,7 +3467,6 @@ export async function POST(request: Request) {
     // Non-critical supervision constrains the addressed turn without silently
     // rewriting the consultant's working state.
     const previousConversationState = submittedConversationState;
-    const latestUserContent = clientMessages.at(-1)?.content || "";
     const detectedSafety = detectExplicitSafetySignal(latestUserContent);
     const materialRoute = routeTurnMaterial({
       text: latestUserContent,
@@ -3786,7 +3799,9 @@ export async function POST(request: Request) {
         "auto",
         canvasInquiry
           ? ["mark_canvas_inquiry_ready", "request_supervision_consult"]
-          : ["request_emotion_canvas", "request_supervision_consult"],
+          : noSummaryRequested
+            ? ["request_supervision_consult"]
+            : ["request_emotion_canvas", "request_supervision_consult"],
       );
       let message = completion.choices?.[0]?.message;
       if (!message) throw new Error("咨询师没有返回消息");
@@ -3845,7 +3860,11 @@ export async function POST(request: Request) {
           config,
           followupMessages,
           "auto",
-          canvasInquiry ? ["mark_canvas_inquiry_ready"] : ["request_emotion_canvas"],
+          canvasInquiry
+            ? ["mark_canvas_inquiry_ready"]
+            : noSummaryRequested
+              ? []
+              : ["request_emotion_canvas"],
         );
         message = completion.choices?.[0]?.message;
         if (!message) throw new Error("咨询师没有承接督察决定");
@@ -3980,7 +3999,7 @@ export async function POST(request: Request) {
         embeddedTools = parseEmbeddedToolCalls(message.content);
         toolCalls = [];
       }
-      if (toolCalls.some((tool) => tool.function.name === "request_emotion_canvas")) {
+      if (!noSummaryRequested && toolCalls.some((tool) => tool.function.name === "request_emotion_canvas")) {
         const canvasRequest = toolCalls.find((tool) => tool.function.name === "request_emotion_canvas");
         const interaction = closureInteraction(
           readToolArguments(
@@ -4059,7 +4078,7 @@ export async function POST(request: Request) {
         intent: conversationIntent,
         canvasInquiry,
       });
-      const interaction = (suggestsClosureOffer(rawReply) || deterministicHandoff.offer) && !canvasInquiry
+      const interaction = !noSummaryRequested && (suggestsClosureOffer(rawReply) || deterministicHandoff.offer) && !canvasInquiry
         ? closureInteraction(deterministicHandoff.offer ? deterministicHandoff.args : {})
         : null;
       const initialReplyMessages = splitReplyMessages(rawReply, true).slice(0, 3);
@@ -4537,7 +4556,7 @@ export async function POST(request: Request) {
         if (!rawReply) throw new Error("DeepSeek 返回了空回复");
         finalizeConvergence();
         const shouldRemindConvergence =
-          !summaryRequested && !previousConversationState.converged && conversationState.converged;
+          !summaryRequested && !noSummaryRequested && !previousConversationState.converged && conversationState.converged;
         let replyMessages = splitReplyMessages(
           rawReply,
           effectiveSessionCommand === "continue" || effectiveSessionCommand === "start",

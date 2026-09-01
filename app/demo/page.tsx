@@ -11,7 +11,7 @@ export default function DemoPage() {
           <h1>可修正的自我理解对话</h1>
           <p>面向想把一件具体经历说清楚、又不希望被 AI 擅自定义的人。当前是可审阅研究原型，不是医疗、诊断或治疗产品。</p>
         </div>
-        <nav><a href="#case">查看固定案例</a><Link href="/theory">理论与编码</Link><Link href="/evidence">完整证据账本</Link><Link href="/architecture">查看架构台</Link><Link href="/prd">查看 PRD</Link><Link href="/">返回主页</Link></nav>
+        <nav><a href="#case">查看固定案例</a><Link href="/theory">理论与编码</Link><Link href="/evidence">完整证据账本</Link><Link href="/architecture">查看架构台</Link><Link href="/prd">查看 PRD</Link><Link href="/evaluation">测评入口</Link><Link href="/">返回主页</Link></nav>
       </header>
 
       <section className="demoReviewIntro" aria-label="一分钟项目说明">

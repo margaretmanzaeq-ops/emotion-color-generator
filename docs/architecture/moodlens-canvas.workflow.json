@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "MoodLens 对话到六层画布工作流",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1705, 1100],
+    "legend": { "mode": "hidden" },
+    "views": [
+      { "id": "conversation-loop", "label": "多轮对话循环", "focus": ["user_turn", "run_turn", "worksheet", "consultant_reply", "readiness", "closure_offer"], "note": "每轮先更新工作表，再由咨询师回复；达到三项条件后才提供整理选择。" },
+      { "id": "canvas-chain", "label": "整理与画布提交", "focus": ["closure_offer", "history_evidence", "ontology_codes", "canvas_audit", "canvas_commit", "canvas_render"], "note": "用户选择整理后，以完整历史登记证据、检索本体、选择理论编码，经审计后提交正式画布。" },
+      { "id": "evidence-boundary", "label": "证据边界", "focus": ["history_evidence", "ontology_codes", "canvas_audit"], "note": "每条编码保留证据与 certainty；证据不足时保留未知，不强行写入。" }
+    ]
+  },
+  "lanes": [
+    { "id": "user", "label": "用户输入与选择" },
+    { "id": "runtime", "label": "前台对话运行时" },
+    { "id": "evidence", "label": "工作表与证据" },
+    { "id": "ontology", "label": "本体检索与选码" },
+    { "id": "governance", "label": "收束与画布审计" },
+    { "id": "storage", "label": "正式画布版本" },
+    { "id": "output", "label": "浏览器输出" },
+    { "id": "exceptions", "label": "对话恢复", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "explore", "label": "多轮探索", "fromCol": 0, "toCol": 2, "variant": "emphasis" },
+    { "id": "stabilize", "label": "稳定与收束", "fromCol": 3, "toCol": 4 },
+    { "id": "commit", "label": "证据到画布", "fromCol": 5, "toCol": 5, "variant": "emphasis" }
+  ],
+  "groups": [
+    { "id": "turn_loop", "label": "每轮同步链", "lane": "runtime", "fromCol": 0, "toCol": 4, "variant": "emphasis" },
+    { "id": "canvas_toolchain", "label": "整理轮工具链", "lane": "ontology", "fromCol": 5, "toCol": 5, "variant": "emphasis" }
+  ],
+  "mainPath": ["user_turn", "run_turn", "worksheet", "consultant_reply", "readiness", "closure_offer", "history_evidence", "ontology_codes", "canvas_audit", "canvas_commit", "canvas_render"],
+  "nodes": [
+    { "id": "user_turn", "lane": "user", "col": 0, "type": "external", "label": "用户消息" },
+    { "id": "run_turn", "lane": "runtime", "col": 1, "type": "backend", "label": "runTurn 编排" },
+    { "id": "worksheet", "lane": "evidence", "col": 2, "type": "backend", "label": "工作表证据" },
+    { "id": "consultant_reply", "lane": "runtime", "col": 3, "type": "backend", "label": "咨询师回复" },
+    { "id": "readiness", "lane": "governance", "col": 4, "type": "security", "label": "收束判断" },
+    { "id": "closure_offer", "lane": "user", "col": 5, "type": "security", "label": "收束选择" },
+    { "id": "continue_dialogue", "lane": "exceptions", "col": 4, "type": "messagebus", "label": "继续交流" },
+    { "id": "history_evidence", "lane": "evidence", "col": 5, "type": "backend", "label": "完整证据" },
+    { "id": "ontology_codes", "lane": "ontology", "col": 5, "type": "database", "label": "本体选码" },
+    { "id": "canvas_audit", "lane": "governance", "col": 5, "type": "security", "label": "画布审计" },
+    { "id": "canvas_commit", "lane": "storage", "col": 5, "type": "database", "label": "画布提交" },
+    { "id": "canvas_render", "lane": "output", "col": 5, "type": "frontend", "label": "六层画布" }
+  ],
+  "edges": [
+    { "id": "input-run", "from": "user_turn", "to": "run_turn", "label": "提交一轮", "variant": "emphasis", "role": "main" },
+    { "id": "run-worksheet", "from": "run_turn", "to": "worksheet", "label": "先同步更新", "variant": "emphasis", "role": "main" },
+    { "id": "worksheet-consultant", "from": "worksheet", "to": "consultant_reply", "label": "交接证据快照", "variant": "emphasis", "role": "main" },
+    { "id": "consultant-readiness", "from": "consultant_reply", "to": "readiness", "label": "累计对话状态", "role": "main" },
+    { "id": "readiness-offer", "from": "readiness", "to": "closure_offer", "label": "三条件满足", "variant": "emphasis", "role": "main" },
+    { "id": "offer-continue", "from": "closure_offer", "to": "continue_dialogue", "label": "继续", "variant": "dashed", "role": "branch", "route": "outside-right", "fromSide": "right", "toSide": "right" },
+    { "id": "continue-next", "from": "continue_dialogue", "to": "user_turn", "label": "下一轮", "variant": "dashed", "role": "return", "route": "return-left", "fromSide": "left", "toSide": "left" },
+    { "id": "offer-organize", "from": "closure_offer", "to": "history_evidence", "label": "整理", "variant": "emphasis", "role": "main", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "evidence-ontology", "from": "history_evidence", "to": "ontology_codes", "label": "登记后检索候选", "variant": "emphasis", "role": "main", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "ontology-audit", "from": "ontology_codes", "to": "canvas_audit", "label": "提交理论选码", "variant": "security", "role": "main", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "audit-commit", "from": "canvas_audit", "to": "canvas_commit", "label": "通过审计", "variant": "emphasis", "role": "main", "route": "drop", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "commit-render", "from": "canvas_commit", "to": "canvas_render", "label": "提交新 revision", "variant": "emphasis", "role": "main", "route": "drop", "fromSide": "bottom", "toSide": "top" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "收束条件",
+      "items": [
+        "ready、burden、stable 同时满足才出现整理选择；继续交流返回下一轮"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "画布提交契约",
+      "items": [
+        "完整证据 -> 本体选码 -> 画布审计 -> 提交 revision -> 浏览器渲染"
+      ]
+    }
+  ]
+}

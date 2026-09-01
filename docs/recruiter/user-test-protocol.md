@@ -94,7 +94,7 @@
 
 | 字段 | 记录 |
 | --- | --- |
-| participant_id | P01–P08 |
+| participant_id | 自由称号（≤40 字，留空记为 anonymous） |
 | scene_type | 提供情境 / 自愿低敏事件 |
 | core_task_completed_without_prompt | yes / no |
 | correction_found | yes / no |

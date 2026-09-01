@@ -56,6 +56,20 @@ test("model-facing dialogue plans expose codes instead of internal phrase lists"
   assert.doesNotMatch(knowledge, /不是.{0,40}而是/);
 });
 
+test("explicit no-summary requests stay inside the existing dialogue boundary", async () => {
+  const [route, skill, core] = await Promise.all([
+    readFile(new URL("../app/api/chat/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/consultant-skill.ts", import.meta.url), "utf8"),
+    readFile(new URL("../knowledge/dialogue/core/dialogue-core.json", import.meta.url), "utf8"),
+  ]);
+  assert.match(route, /function explicitlyRequestsNoSummary/);
+  assert.match(route, /用户本轮明确要求不要总结或整理/);
+  assert.match(route, /!noSummaryRequested && \(suggestsClosureOffer/);
+  assert.match(route, /!summaryRequested && !noSummaryRequested/);
+  assert.match(skill, /用户明确给出本轮表达边界时/);
+  assert.match(core, /用户明确给出本轮表达边界时/);
+});
+
 test("consultant runtime has no affirmative-specific routing or forced agenda transition", async () => {
   const [route, policy, skill] = await Promise.all([
     readFile(new URL("../app/api/chat/route.ts", import.meta.url), "utf8"),

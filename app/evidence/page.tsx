@@ -75,7 +75,7 @@ export default function EvidencePage() {
       <section className="demoBand">
         <div className="demoSectionTitle"><span>04</span><div><h2>复核路径</h2><p>建议按“用户价值 → 固定案例 → 架构取舍 → PRD → 评测原始数据”的顺序检查。</p></div></div>
         <div className="demoRuntimeGrid">
-          <article className="demoSupervisor"><header><strong>版本锚点</strong><span>{evaluation.dataVersion}</span></header><p>模型 Prompt、规则和案例版本会随原始 JSON 一起保存；估算成本在未锁定价格源时保持 null。</p><small>用户测试只保存参与者编号、任务结果、量表与脱敏观察。</small></article>
+          <article className="demoSupervisor"><header><strong>版本锚点</strong><span>{evaluation.dataVersion}</span></header><p>模型 Prompt、规则和案例版本会随原始 JSON 一起保存；估算成本在未锁定价格源时保持 null。</p><small>用户测试只保存参与者称号、任务结果、量表与脱敏观察。</small></article>
           <ol>
             <li><b>01</b><div><code>/demo</code><p>三分钟固定回放与证据边界</p></div></li>
             <li><b>02</b><div><code>/architecture</code><p>五节点主链、权限、状态与失败</p></div></li>

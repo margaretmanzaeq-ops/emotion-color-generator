@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "MoodLens 单轮对话时序",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [1700, 1080],
+    "views": [
+      { "id": "foreground-turn", "label": "前台单轮主链", "focus": ["browser", "chat_route", "harness", "worksheet_agent", "consultant_agent", "gateway"], "note": "一轮消息先更新工作表，再由咨询师经网关生成回复。" },
+      { "id": "governance-branch", "label": "同轮治理分支", "focus": ["consultant_agent", "supervisor_agent", "chat_route"], "note": "咨询师可在同轮请示督察并吸收 follow-up 指令。" },
+      { "id": "async-observers", "label": "回复后异步旁路", "focus": ["chat_route", "supervisor_agent", "atmosphere_agent", "gateway"], "note": "主回复返回后，督察与氛围观察按条件旁路调度。" }
+    ]
+  },
+  "participants": [
+    { "id": "browser", "type": "external", "label": "用户浏览器" },
+    { "id": "chat_route", "type": "backend", "label": "Chat BFF" },
+    { "id": "harness", "type": "backend", "label": "Harness" },
+    { "id": "worksheet_agent", "type": "backend", "label": "工作表 Agent" },
+    { "id": "consultant_agent", "type": "backend", "label": "咨询师 Agent" },
+    { "id": "supervisor_agent", "type": "security", "label": "督察 Agent" },
+    { "id": "atmosphere_agent", "type": "backend", "label": "氛围观察 Agent" },
+    { "id": "gateway", "type": "cloud", "label": "模型网关" },
+    { "id": "external_models", "type": "external", "label": "外部模型" }
+  ],
+  "messages": [
+    { "id": "submit-turn", "from": "browser", "to": "chat_route", "y": 180, "label": "提交本轮消息", "variant": "emphasis" },
+    { "id": "dispatch-harness", "from": "chat_route", "to": "harness", "y": 222, "label": "runTurn(input)", "variant": "emphasis" },
+    { "id": "call-worksheet", "from": "harness", "to": "worksheet_agent", "y": 264, "label": "调用 /api/worksheet", "variant": "emphasis" },
+    { "id": "worksheet-model", "from": "worksheet_agent", "to": "gateway", "y": 306, "label": "submit_worksheet_update", "variant": "emphasis" },
+    { "id": "gateway-worksheet", "from": "gateway", "to": "external_models", "y": 348, "label": "chat/completions", "variant": "default" },
+    { "id": "worksheet-result", "from": "gateway", "to": "worksheet_agent", "y": 390, "label": "结构化证据更新", "variant": "return" },
+    { "id": "handoff-snapshot", "from": "worksheet_agent", "to": "consultant_agent", "y": 432, "label": "worksheet snapshot + history", "variant": "emphasis" },
+    { "id": "consultant-model", "from": "consultant_agent", "to": "gateway", "y": 474, "label": "对话回复 / 工具调用", "variant": "emphasis" },
+    { "id": "gateway-consultant", "from": "gateway", "to": "external_models", "y": 516, "label": "文本推理请求", "variant": "default" },
+    { "id": "consultant-response", "from": "gateway", "to": "consultant_agent", "y": 558, "label": "回复与 tool_calls", "variant": "return" },
+    { "id": "supervision-consult", "from": "consultant_agent", "to": "supervisor_agent", "y": 620, "label": "可选 request_supervision_consult", "variant": "security" },
+    { "id": "supervisor-model", "from": "supervisor_agent", "to": "gateway", "y": 662, "label": "边界决定 / 检查点", "variant": "security" },
+    { "id": "supervisor-directive", "from": "supervisor_agent", "to": "consultant_agent", "y": 704, "label": "follow-up directive", "variant": "return" },
+    { "id": "return-browser", "from": "chat_route", "to": "browser", "y": 766, "label": "主回复 + 交互信号", "variant": "return" },
+    { "id": "schedule-supervision", "from": "chat_route", "to": "supervisor_agent", "y": 850, "label": "回复后异步质量审阅", "variant": "dashed" },
+    { "id": "schedule-atmosphere", "from": "chat_route", "to": "atmosphere_agent", "y": 892, "label": "异步氛围观察", "variant": "dashed" },
+    { "id": "atmosphere-model", "from": "atmosphere_agent", "to": "gateway", "y": 934, "label": "emit_atmosphere_event", "variant": "dashed" },
+    { "id": "atmosphere-external", "from": "gateway", "to": "external_models", "y": 976, "label": "旁路模型请求", "variant": "dashed" },
+    { "id": "atmosphere-state", "from": "atmosphere_agent", "to": "chat_route", "y": 990, "label": "环境状态写入", "variant": "return" }
+  ],
+  "activations": [
+    { "participant": "chat_route", "from": 176, "to": 786, "type": "backend" },
+    { "participant": "harness", "from": 218, "to": 448, "type": "backend" },
+    { "participant": "worksheet_agent", "from": 260, "to": 410, "type": "backend" },
+    { "participant": "consultant_agent", "from": 428, "to": 730, "type": "backend" },
+    { "participant": "supervisor_agent", "from": 616, "to": 718, "type": "security" },
+    { "participant": "gateway", "from": 302, "to": 572, "type": "cloud" },
+    { "participant": "atmosphere_agent", "from": 888, "to": 1032, "type": "backend" }
+  ],
+  "cards": []
+}
