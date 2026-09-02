@@ -49,6 +49,9 @@ next-env.d.ts
 /releases/
 /资料/
 /.moodlens/
+/dist.bak-*/
+/tmp/
+/output/
 
 # Private, full-text literature generated from local MinerU exports.
 /knowledge/dialogue/private-sources/
