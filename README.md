@@ -4,7 +4,7 @@ MoodLens AI 是一个围绕具体经历展开的自我理解对话系统。它�
 
 产品关注一个具体问题：当人们只能说出“有点不对劲”“很乱”或“说不清”时，怎样借助自然语言逐步形成更准确的自我理解，同时保留“不知道”“我不同意”和“先不回答”的空间。
 
-[在线体验](https://emotion-color-layers-0727.alicelidream.chatgpt.site/) · [产品概览](https://emotion-color-layers-0727.alicelidream.chatgpt.site/demo) · [系统架构](https://emotion-color-layers-0727.alicelidream.chatgpt.site/architecture) · [理论基础](https://emotion-color-layers-0727.alicelidream.chatgpt.site/theory) · [运行日志](https://emotion-color-layers-0727.alicelidream.chatgpt.site/runtime-log) · [Agent PRD](https://emotion-color-layers-0727.alicelidream.chatgpt.site/prd)
+[国内站](https://moodlens.xinlizhu.club/) · [在线体验](https://emotion-color-layers-0727.alicelidream.chatgpt.site/) · [产品概览](https://emotion-color-layers-0727.alicelidream.chatgpt.site/demo) · [系统架构](https://emotion-color-layers-0727.alicelidream.chatgpt.site/architecture) · [理论基础](https://emotion-color-layers-0727.alicelidream.chatgpt.site/theory) · [运行日志](https://emotion-color-layers-0727.alicelidream.chatgpt.site/runtime-log) · [Agent PRD](https://emotion-color-layers-0727.alicelidream.chatgpt.site/prd)
 
 ## 产品要解决的问题
 
